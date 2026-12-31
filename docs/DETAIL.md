@@ -43,3 +43,15 @@ Recovery treats the event log as the source of truth. `open()` replays the commi
 `host/application/` owns the single-writer project Actor. Every mutating command carries `type`, `operationId`, `payload`, and an optional `expectedRevision`. Commands run through one mailbox in call order. The Actor checks `operationId` against durable receipts before checking revision: an identical retry returns the original result with `replayed: true`, a different command under the same `operationId` is refused with `operation_conflict`, and a stale `expectedRevision` is refused with `stale_revision`.
 
 Each command produces its domain event(s), generated entity IDs where the command creates a run or entity, and its derived outbox effects (for example `run.deliver` after assignment or review request). The event batch, outbox effects, and operation receipt commit atomically. A failed or rejected command writes nothing and does not consume its `operationId`. A retry after a durable write whose response was lost finds the stored receipt and returns the committed result instead of executing again. `tests/actor.test.mjs` covers idempotency across process restart, concurrent mailbox ordering, a full execute→review→done command flow, post-write failure recovery, and failed-command retry.
+
+## DSH adapters (M0-4)
+
+The adapter layer isolates the application from DSH-specific request, signal, and storage shapes. The methods below were checked against the running DSH `0.4.0-alpha.1` service declarations with `cordis_inspect`.
+
+- `DshTableStorage` in `host/adapters/storage.js` adapts a DSH storage-domain KV table (`get`/`put`) to the storage port expected by `CommitStore`. It clones values at the boundary. `openDshTableStorage` opens a named DSH domain and table and returns the storage port plus a close function; `layout` may be `single` or `per-record`. The core engine's domain name and table composition are decided when it is wired in M0-5 so the legacy goals/tasks domain is not opened twice.
+- `DshSessionAdapter` in `host/adapters/sessions.js` wraps `sessionController.create`, `prompt`, `resumeQueue`, `state`, `wait`, and `cancel`. It builds DSH request objects, generates a text prompt request id when the caller omits one, and supplies/passes an `AbortSignal` where the DSH method accepts one. Event observation and tool-call tools are deferred to M1.
+- `DshToolsAdapter` in `host/adapters/tools.js` wraps `register`, `restrict`, and `guard` from a scoped tools service such as `agent.ctx.tools`; it returns DSH's own disposers. Scoping stays with the caller.
+- `DshTokenMeterAdapter` in `host/adapters/token-meter.js` wraps `tokenMeter.contextPressure(session)` and returns the service result without inventing missing fields.
+- `tests-support/fake-adapters.mjs` provides controllable in-memory session, tools, token-meter, and KV-table fakes for engine tests.
+
+Real DSH Host integration, crash injection against the actual backend, and lifecycle tests are scheduled in M0-6/M0-7. The adapter unit tests use fake DSH services and a fake KV table; they do not claim the production plugin has already switched to the new engine.
