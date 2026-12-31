@@ -61,5 +61,5 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - M1-2 当时 Outbox 只入队不投递；M1-3 已实现投递、回执与对账，并在同一隔离数据上清理了旧 pending 效果，见 [VERIFICATION-M1-3.md](VERIFICATION-M1-3.md)。
 - 评审请求已要求 `review` 能力与容量，但评审席位的自动选择、独立评审 Run 工作流与 `matrix_review` 工具仍属于 M1-5。
 - 协调者计划 Run、`matrix_plan`、依赖自动解锁、claim 模式与移动端 390px 验证仍未实现。
-- 本轮未重复执行进程级崩溃注入；自动分派事件与基础事件使用同一 CommitStore 提交批次，M0-6 的崩溃一致性证据继续适用。M1-8 将补 M1 目标的端到端崩溃恢复。
+- 本轮未重复执行进程级崩溃注入；自动分派事件与基础事件使用同一 CommitStore 提交批次，M0-6 的崩溃一致性证据继续适用。M1 目标的端到端崩溃恢复已由 M1-8 完成，见 [VERIFICATION-M1-8.md](VERIFICATION-M1-8.md)。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。

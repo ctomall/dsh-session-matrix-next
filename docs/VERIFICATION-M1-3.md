@@ -58,5 +58,5 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - 仅实现 `run.deliver` 效果类型；其他未来效果类型会被 Worker 忽略。
 - 失效效果的仅 Outbox 清理不推进 `commitSeq`/`lastSeq`；当前工作台通过刷新读取，尚未提供实时 Outbox 诊断订阅。
 - Worker 为单实例；租约字段已持久化并用于状态记录，但未实现多 Worker fencing。
-- 本轮没有在真实 DSH 上执行 Worker 崩溃注入；自动化测试通过预先领取为 inflight、历史有/无回执两种路径验证对账与幂等。进程级提交崩溃注入仍由 M0-6 覆盖，M1-8 将补 M1 目标端到端崩溃演练。
+- 本轮没有在真实 DSH 上执行 Worker 崩溃注入；自动化测试通过预先领取为 inflight、历史有/无回执两种路径验证对账与幂等。进程级提交崩溃注入仍由 M0-6 覆盖，M1 目标端到端崩溃演练已由 M1-8 完成，见 [VERIFICATION-M1-8.md](VERIFICATION-M1-8.md)。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。

@@ -1,0 +1,125 @@
+# M1-8 脚本化模型端到端与崩溃恢复验证记录
+
+验证时间：2027-01-01（Asia/Shanghai，UTC+8）；证据生成于 `2026-12-31T18:33:26Z`。<br>
+DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
+验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失。
+
+## 实现与验证范围
+
+- **本轮不新增宿主业务命令、领域状态或工作台 UI**。M1-8 把 M1-1 至 M1-7 的计划、自动分派、Outbox、`matrix_work`/`matrix_review`、依赖解锁、持久 Timer 与异常收件箱串在真实 DSH 和模型驱动的 Turn 上验证；既有实现未发现需要修改的业务逻辑。前端没有变更，因此本轮没有新的 `ui-motion` / `unslop` 界面实现或截图。
+- **新增可复现验证环境** `tests-e2e/m1-8/`：
+  - `model-server.mjs`：只监听本机回环地址的 OpenAI Chat Completions 兼容脚本化模型，按请求中的工作单和工具列表确定性返回 `matrix_work read`、`matrix_work report` 或 `matrix_review pass`；含 `/control` 接口用于在模型响应前暂停。
+  - `probe/index.js`：临时 DSH 插件，负责创建执行/评审会话、为两个会话选择 `scripted/scripted-model`、按场景包装 `sessionController.prompt` 注入“DSH 接受前阻塞”或“DSH 接受后阻塞”，并周期性审计会话历史。
+  - `run.mjs`：创建临时 `DSH_HOME` 与 profile、安装当前插件、启动脚本化模型与 DSH、通过 DSH Operator Connect + Owner API 设置目标/计划/席位、注入 `SIGKILL`、重启并断言结果，最后生成脱敏证据。
+- **脚本化模型配置**（写在临时 profile 的 `cordis.patch.yml`，不在插件默认配置中）：provider `scripted`，model `scripted-model`，`api: openai-completions`，`baseURL` 指向本机回环模型服务，`apiKeyEnv: SCRIPTED_API_KEY`（启动 DSH 时提供哑值），不需要真实模型 API key。
+- **自动续跑配置**：临时 profile 在 `dsh.profile.bundles` 中显式启用 DSH 自带的实验性 bundle `@deepseek-ai/dsh-session-auto-resume`，配置为 `policy: resume`、`unsettledPolicy: resume`、`settleMs: 1000`、`concurrency: 4`。
+- **真实 Agent loop**：`matrix_work`/`matrix_review` 的调用由真实 DSH 的 Agent loop 执行；探针只创建/选择会话、注入崩溃和审计，不代模型调用插件工具。Owner API 只用于建立目标、计划、席位和读取验证结果。
+- `package.json` 增加 `test:e2e:m1-8` 脚本，并把 `tests-e2e/m1-8/**` 的语法检查纳入 `pnpm run check`；`files` 仍不包含 `tests-e2e`，验证环境不进入发布包。
+
+## 自动化与端到端结果
+
+- `pnpm test`：**105 项通过**，0 失败。
+- `pnpm run check`：通过（含 `tests-e2e/m1-8/run.mjs`、`model-server.mjs` 与探针的 `node --check`）。
+- `node tests-e2e/m1-8/run.mjs`：**5 个场景全部通过，共 145 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
+- 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。
+
+### 场景结果总览
+
+| 场景 | 崩溃点 | 杀进程前 | 最终结果 | 投递效果 attempts | 自动续跑次数（执行/评审） |
+|---|---|---|---|---|---|
+| `baseline` | 不崩溃 | 两个有依赖的工作项，先执行、评审通过后自动解锁后继 | 2 项全部 `done`；2 执行 Run、2 评审 Run、2 报告、2 个 `pass` | 全部 1 | 0 / 0 |
+| `crash-after-delivery` | 投递后、模型响应前 | Run `delivered`；效果 `done`；报告不存在；模型第一个工作单响应被挂起 | 1 项 `done`；1 执行 Run（attempt 1）、1 评审 Run、1 报告、1 个 `pass` | 1 | 0 → 1 / 0 |
+| `crash-before-report` | 汇报前 | Run `delivered`；`matrix_work read` 完成；汇报工具调用的流式响应未完成；报告不存在 | 1 项 `done`；1 执行 Run（attempt 1）、1 评审 Run、1 报告、1 个 `pass` | 1 | 1 → 2 / 0 |
+| `crash-before-delivery` | 投递前/投递中（DSH 接受前） | 第一个效果 `inflight`（attempts 1）且 prompt 被阻塞；第二个效果 `pending`（attempts 0）；DSH 历史 0 条 | 2 项全部 `done`；2 执行 Run（attempt 1）、2 评审 Run、2 报告、2 个 `pass` | 第一个 2，第二个 1 | 2 → 2 / 0 |
+| `crash-after-accepted-prompt` | DSH 接受 prompt 后、回执写回前 | DSH 已记录消息（`user/message` 与 `agent/inbox/spliced` 各 1）；Run 仍 `dispatching`；效果仍 `inflight`（attempts 1）；报告不存在 | 1 项 `done`；1 执行 Run（attempt 1）、1 评审 Run、1 报告、1 个 `pass` | 1（不重投） | 2 → 3 / 0 |
+
+所有崩溃场景的 DSH 退出信号均为 `SIGKILL`。每个 Run 最终都满足：执行 Run 的 `run.reported` 事件恰 1 条、评审 Run 的 `review.completed` 事件恰 1 条、两类 Run 的 `run.delivered` 事件各恰 1 条；每个投递在目标会话的 `user/message` 与 `agent/inbox/spliced` 都恰 1 次（两个会话合计也恰 1 次）；每个执行 Run 恰调用 `matrix_work read` 与 `matrix_work report` 各 1 次，每个评审 Run 恰调用 `matrix_work read` 与 `matrix_review` 各 1 次；所有场景 open 异常为 0。
+
+### 无崩溃基线
+
+在临时 profile `m18-e2e` 中绑定 `seat_exec`（角色 `backend`）与 `seat_review`（角色 `review`），为两个会话选择 `scripted/scripted-model`。创建依赖链 `Implement scripted feature → Verify scripted feature` 后，第一个工作项自动分派并投递，模型调用 `matrix_work read` 与 `matrix_work report`；报告提交后自动创建评审 Run，评审模型调用 `matrix_work read` 与 `matrix_review pass`；随后依赖解锁后继项并重复同一流程。最终两项均 `done`、`reviewCycles = 1`，四个 Run 均 `settled`、`attemptNo = 1`，两条执行报告均为 `done`，两个评审结论均为 `pass`，四条投递各只记录一次，模型总共收到 14 次请求（含标题等辅助请求）。
+
+这验证了真实 DSH 的模型 Turn 能自主驱动 M1 工具完成整个“目标 → 计划 → 执行 → 评审 → 完成”链路，而不是由探针直接提交汇报或评审。
+
+### 投递后、模型响应前崩溃
+
+模型服务进入 `hold-work-order-response`：执行 Run 已经 `delivered`、投递效果 `done`、`attempts = 1`，模型对第一个工作单请求的响应被挂起（`held` 记录 `tool = matrix_work`、`final = false`），此时没有报告。`SIGKILL` DSH 后，用同一 `DSH_HOME` 重启：`session-auto-resume` 将执行会话的续跑次数从 0 增至 1；Run 继续由模型驱动完成，最终 1 项 `done`、1 执行 Run、1 评审 Run、1 报告、1 个 `pass`、0 个 open 异常。投递效果仍为 `done`、`attempts = 1`，DSH 历史中该投递仍只有 1 条 `user/message` 与 1 条 `agent/inbox/spliced`，没有重复投递或重复报告。模型总请求数从 14 增至 21。
+
+这里 Worker 的 Outbox 回执已经落盘，因此重启时 Worker 不会重投；被中断的模型 Turn 由 `session-auto-resume` 续跑。
+
+### 汇报前崩溃
+
+模型服务进入 `hold-final-tool-response`：模型已经完成 `matrix_work read`（杀进程前审计中执行会话的 `matrix_work:read = 1`、`matrix_work:report = 0`），执行 Run 为 `delivered`，汇报工具调用的 SSE 只发出了部分 tool-call chunk 并被挂起；报告尚未写入。`SIGKILL` 后重启，执行会话续跑次数从 1 增至 2。恢复后同一执行 Run 只产生 1 条 `run.reported`、1 份报告与 1 个 `pass` 结论，投递仍为 1 条 `user/message` 与 1 条 `agent/inbox/spliced`，没有因“汇报工具调用被中断”而产生第二份报告。模型总请求数从 21 增至 28。
+
+这说明中断的 Turn 会由 DSH 关闭并以续跑消息继续；插件侧的 `run.reported` 幂等与报告状态机保证不会重复结算。
+
+### 投递前/投递中崩溃（DSH 接受前）
+
+把 `seat_exec` 容量设为 2，创建两个相互独立的工作项，二者都被自动分派。探针以 `block-first-prompt` 模式包装 `sessionController.prompt`：Worker 领取第一个投递效果并调用 prompt 时，请求在 DSH 接受前被阻塞。杀进程前：
+
+- 两个工作项均为 `assigned`；
+- 第一个执行 Run 为 `dispatching`，对应投递效果为 `inflight`、`attempts = 1`；
+- 第二个执行 Run 仍为 `queued`，对应投递效果为 `pending`、`attempts = 0`；
+- 探针状态为 `blocking-first-prompt`，且该 `requestId` 对应的 Run 没有出现在模型服务记录中；
+- DSH 历史中该 `requestId` 的 `user/message` 与 `agent/inbox/spliced` 均为 0。
+
+`SIGKILL` 后重启：Worker 对 `inflight` 效果先查 DSH 历史，因没有回执而用稳定 `requestId` 重投（attempts 变为 2）；对 `pending` 效果正常投递（attempts 为 1）。两个工作项最终都 `done`，各产生一份报告和一个 `pass` 结论；两个执行 Run 的投递历史中各只有 1 条 `user/message` 与 1 条 `agent/inbox/spliced`；每个 Run 的 `run.delivered` 事件各 1 条，没有丢失第二次投递。因为崩溃前没有 DSH 已接受的 Turn，本场景执行/评审会话的自动续跑次数保持 2 / 0 不变，恢复完全由插件 Worker 的 Outbox 对账完成。模型总请求数从 28 增至 40。
+
+本场景覆盖了架构设计中的“事件提交后/副作用执行前”崩溃边界，以及回执尚未产生时 `inflight` 与 `pending` 效果的恢复；重投只发生在 DSH 尚未接受消息的情况下。
+
+### DSH 接受 prompt 后、回执写回前崩溃
+
+探针以 `accept-then-block` 模式包装 `sessionController.prompt`：先调用原始 `prompt` 让 DSH 接受并记录消息，再在返回 Worker 之前阻塞。杀进程前：
+
+- 探针状态为 `accepted-first-prompt`，`requestId` 与投递效果对应；
+- DSH 会话历史已出现该 `requestId` 的 `user/message` 1 条与 `agent/inbox/spliced` 1 条；
+- 执行 Run 仍为 `dispatching`，投递效果仍为 `inflight`、`attempts = 1`；
+- 模型对第一个工作单响应被 `hold-work-order-response` 挂起，报告不存在。
+
+此时 Worker 尚未写回执，但副作用（DSH 接受消息并开始 Turn）已经发生。`SIGKILL` 并重启后：
+
+- Worker 在 DSH 历史中查到该 `requestId`，补写投递回执而不是再次 prompt；投递效果保持 `attempts = 1`；
+- 执行会话的自动续跑次数从 2 增至 3（评审会话仍为 0）；
+- 最终 1 项 `done`，同一执行 Run 只产生 1 条 `run.reported`、1 份报告，评审只产生 1 条 `review.completed`、1 个 `pass`；
+- 会话历史与两个会话合计的投递消息仍各只有 1 条 `user/message` 与 1 条 `agent/inbox/spliced`；open 异常为 0。
+
+模型总请求数从 40 增至 47。该场景是 `OutboxWorker.findPromptReceipt` 与 `session-auto-resume` 的竞态边界：两者同时面对已接受消息但 Run 仍为 `dispatching` 的持久状态；结果是对账从历史补记回执、续跑只继续原 Turn，没有重复投递、重复报告或重复评审。
+
+## 恢复语义与边界
+
+- **插件自身负责**：持久聚合、Outbox 效果状态与 leases、`run.dispatching`/`run.delivered` 的 Run 状态与投递回执、按稳定 `requestId` 查 DSH 历史、未找到回执时的安全重投、已取消/失败效果的清理、持久 Timer 与异常收件箱、Agent 创建/销毁和席位变化时的矩阵工具重装。
+- **DSH 实验性 bundle 负责**：在 DSH Host 重启后继续被中断的普通会话 Turn。`@deepseek-ai/dsh-session-auto-resume` 默认关闭；本验证 profile 显式启用，`policy` 与 `unsettledPolicy` 均为 `resume`。
+- **如果没有启用该 bundle**：本插件仍会按 M1-7 的持久 Timer/异常路径处理已投递但未汇报的运行（执行 Run 默认 10 分钟 `run.sla`；会话空闲且无报告时以 `no_report` 失败并进入重试退避/异常，活动会话只催办一次），但不会在 DSH 重启后立即续跑被中断的 Agent Turn。要做到“重启后马上继续原 Turn”，部署 profile 需要启用该实验性 bundle。
+- DSH 文档明确指出：在 Turn 刚开始、持久标记尚未写入的极短窗口内发生崩溃，下个进程可能不续跑该 Turn。本验证在杀进程前等待模型请求被挂起或 DSH 历史审计到消息，确保命中可恢复边界；这不等于对任意微秒级崩溃时机的保证。
+- 本验证的四个崩溃场景都由 `SIGKILL` 终止真实 DSH 进程；场景之间的正常重启使用 `SIGTERM`。未在本轮重复验证“插件升级期间运行中的模型 Turn”，升级/HMR 生命周期沿用 M0-7，Timer 与调度的持久性沿用 M1-7；M1-8 的崩溃恢复验证覆盖重启路径。
+
+## 自动化与本地检查
+
+```text
+pnpm test                    # 105 项通过，0 失败
+pnpm run check               # 通过（含 e2e 脚本语法检查）
+node tests-e2e/m1-8/run.mjs  # 5 个场景全部通过，145 项断言
+git diff --check             # 通过
+```
+
+`tests-e2e/m1-8` 需要 DSH `0.4.0-alpha.1`、Node.js、`pnpm` 与可写的临时目录；未加入常规 `pnpm test` 或 GitHub Actions，避免没有 DSH 运行环境时阻塞单元测试。验证使用本地脚本化模型，不访问外部模型 API。
+
+## 限制与未实现项
+
+- 立即续跑被中断的 Agent Turn 依赖 DSH 实验性 bundle `@deepseek-ai/dsh-session-auto-resume`；它默认关闭，且行为可能随 DSH alpha 版本变化。未启用时只保证插件侧 Outbox/Timer/异常路径的最终处理，不保证重启后立即续跑。
+- 脚本化模型是确定性的控制流替身，只验证工具调用、状态机、投递/回执与恢复语义，不验证真实模型的推理质量、长上下文、Token 成本或外部 provider 延迟。
+- 验证限于本机回环网络和单 Host、单 owner 的隔离 profile；没有验证多 Host、多 owner、并发多项目或生产 profile 的升级。
+- 没有新增 UI、截图或 `ui-motion` / `unslop` 记录；工作台仍沿用 M1-7 的界面。
+- 失败重试、门禁审批、约束分级与工具守卫的独立端到端验证属于 M2；本轮的崩溃演练集中在正常完成路径和投递/回执/汇报边界。坏计划拒绝由 M1-1、插件升级/HMR 生命周期由 M0-7、重启时 Timer 不重复由 M1-7 覆盖。
+- 验证脚本没有接入 CI，且要求 DSH CLI 与本机 `pnpm` 可用；在没有 DSH 的环境中不可运行。
+- 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。
+
+## 文件
+
+- [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)
+- [tests-e2e/m1-8/run.mjs](../tests-e2e/m1-8/run.mjs)
+- [tests-e2e/m1-8/model-server.mjs](../tests-e2e/m1-8/model-server.mjs)
+- [tests-e2e/m1-8/probe/index.js](../tests-e2e/m1-8/probe/index.js)
+- [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)
+- [M1-7 验证记录](VERIFICATION-M1-7.md)
+- [M0-6 崩溃注入与恢复验证记录](VERIFICATION-M0-6.md)

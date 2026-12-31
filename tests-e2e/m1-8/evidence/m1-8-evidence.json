@@ -1,0 +1,3162 @@
+{
+  "task": "M1-8",
+  "generatedAt": "2026-12-31T18:33:26.425Z",
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "0.4.0-alpha.1",
+    "platform": "linux",
+    "arch": "x64",
+    "profile": "m18-e2e",
+    "bundles": [
+      "@deepseek-ai/dsh-base",
+      "@deepseek-ai/dsh-web-app",
+      "dsh-session-matrix-next",
+      "@deepseek-ai/dsh-session-auto-resume"
+    ],
+    "scriptedModel": {
+      "provider": "scripted",
+      "model": "scripted-model",
+      "transport": "openai-completions",
+      "endpoint": "loopback"
+    },
+    "autoResume": {
+      "policy": "resume",
+      "unsettledPolicy": "resume",
+      "settleMs": 1000,
+      "concurrency": 4
+    },
+    "isolation": "temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no tokens or cookies are written to evidence",
+    "command": "node tests-e2e/m1-8/run.mjs"
+  },
+  "scenarios": [
+    {
+      "id": "baseline",
+      "title": "无崩溃目标→计划→执行→评审→完成",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "baseline: initial auto-assignments",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "baseline: auto-resume continuations",
+          "passed": true,
+          "actual": {
+            "exec": 0,
+            "review": 0
+          },
+          "expected": {
+            "exec": 0,
+            "review": 0
+          }
+        },
+        {
+          "name": "baseline: all work items are done",
+          "passed": true,
+          "actual": [
+            "done",
+            "done"
+          ],
+          "expected": [
+            "done",
+            "done"
+          ]
+        },
+        {
+          "name": "baseline: review cycles",
+          "passed": true,
+          "actual": [
+            1,
+            1
+          ],
+          "expected": [
+            1,
+            1
+          ]
+        },
+        {
+          "name": "baseline: one execute run per work item",
+          "passed": true,
+          "actual": 2,
+          "expected": 2
+        },
+        {
+          "name": "baseline: one review run per work item",
+          "passed": true,
+          "actual": 2,
+          "expected": 2
+        },
+        {
+          "name": "baseline: run attempts",
+          "passed": true,
+          "actual": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "expected": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "name": "baseline: run states",
+          "passed": true,
+          "actual": [
+            "settled",
+            "settled",
+            "settled",
+            "settled"
+          ],
+          "expected": [
+            "settled",
+            "settled",
+            "settled",
+            "settled"
+          ]
+        },
+        {
+          "name": "baseline: execute reports are done",
+          "passed": true,
+          "actual": [
+            "done",
+            "done"
+          ],
+          "expected": [
+            "done",
+            "done"
+          ]
+        },
+        {
+          "name": "baseline: review verdicts are pass",
+          "passed": true,
+          "actual": [
+            "pass",
+            "pass"
+          ],
+          "expected": [
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "name": "baseline: no open exceptions",
+          "passed": true,
+          "actual": [],
+          "expected": []
+        },
+        {
+          "name": "baseline: one delivery effect per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "count": 1
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "count": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "count": 1
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "count": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "baseline: delivery effects are done",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "state": "done"
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "state": "done"
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "state": "done"
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "state": "done"
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "state": "done"
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "state": "done"
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "state": "done"
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "state": "done"
+            }
+          ]
+        },
+        {
+          "name": "baseline: delivery effect attempts",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "attempts": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "attempts": 1
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "attempts": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "attempts": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "attempts": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "attempts": 1
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "attempts": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "attempts": 1
+            }
+          ]
+        },
+        {
+          "name": "baseline: delivery message once for review reviewRun_0845a9b6816649b38cbe",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "baseline: scripted model tool calls for review reviewRun_0845a9b6816649b38cbe",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "baseline: delivery message once for review reviewRun_a46700633e824504ae36",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "baseline: scripted model tool calls for review reviewRun_a46700633e824504ae36",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "baseline: delivery message once for execute run_c66b2e7ee62a4133b004",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "baseline: scripted model tool calls for execute run_c66b2e7ee62a4133b004",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          }
+        },
+        {
+          "name": "baseline: delivery message once for execute run_edc9c71cdca245bea4d1",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "baseline: scripted model tool calls for execute run_edc9c71cdca245bea4d1",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          }
+        },
+        {
+          "name": "baseline: one run.delivered event per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "baseline: one run.reported event per execute run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "type": "run.reported",
+              "count": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "type": "run.reported",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "type": "run.reported",
+              "count": 1
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "type": "run.reported",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "baseline: one review.completed event per review run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "type": "review.completed",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "type": "review.completed",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "type": "review.completed",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "type": "review.completed",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "baseline: scripted model saw every run",
+          "passed": true,
+          "actual": [
+            "reviewRun_0845a9b6816649b38cbe",
+            "reviewRun_a46700633e824504ae36",
+            "run_c66b2e7ee62a4133b004",
+            "run_edc9c71cdca245bea4d1"
+          ],
+          "expected": [
+            "reviewRun_0845a9b6816649b38cbe",
+            "reviewRun_a46700633e824504ae36",
+            "run_c66b2e7ee62a4133b004",
+            "run_edc9c71cdca245bea4d1"
+          ]
+        }
+      ],
+      "data": {
+        "objectiveId": "objective_f3ad38723a7e487280ba",
+        "planId": "plan_7a01e168938f4acab6e8",
+        "initialAutoAssignments": [
+          {
+            "workItemId": "workItem_fdf4d1c38b6b4f03a1e0",
+            "seatId": "seat_exec",
+            "runId": "run_edc9c71cdca245bea4d1"
+          }
+        ],
+        "crash": null,
+        "revision": 24,
+        "lastSeq": 33,
+        "items": [
+          {
+            "id": "workItem_fdf4d1c38b6b4f03a1e0",
+            "title": "Implement scripted feature",
+            "state": "done",
+            "reviewCycles": 1
+          },
+          {
+            "id": "workItem_97e4e3626ba747bcae51",
+            "title": "Verify scripted feature",
+            "state": "done",
+            "reviewCycles": 1
+          }
+        ],
+        "runs": [
+          {
+            "id": "reviewRun_0845a9b6816649b38cbe",
+            "kind": "review",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_97e4e3626ba747bcae51"
+          },
+          {
+            "id": "reviewRun_a46700633e824504ae36",
+            "kind": "review",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_fdf4d1c38b6b4f03a1e0"
+          },
+          {
+            "id": "run_c66b2e7ee62a4133b004",
+            "kind": "execute",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_97e4e3626ba747bcae51"
+          },
+          {
+            "id": "run_edc9c71cdca245bea4d1",
+            "kind": "execute",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_fdf4d1c38b6b4f03a1e0"
+          }
+        ],
+        "reports": [
+          {
+            "runId": "run_edc9c71cdca245bea4d1",
+            "status": "done"
+          },
+          {
+            "runId": "run_c66b2e7ee62a4133b004",
+            "status": "done"
+          }
+        ],
+        "verdicts": [
+          {
+            "runId": "reviewRun_a46700633e824504ae36",
+            "verdict": "pass"
+          },
+          {
+            "runId": "reviewRun_0845a9b6816649b38cbe",
+            "verdict": "pass"
+          }
+        ],
+        "deliveryEffects": [
+          {
+            "runId": "reviewRun_0845a9b6816649b38cbe",
+            "effectId": "effect_deliver_reviewRun_0845a9b6816649b38cbe",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "reviewRun_a46700633e824504ae36",
+            "effectId": "effect_deliver_reviewRun_a46700633e824504ae36",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "run_c66b2e7ee62a4133b004",
+            "effectId": "effect_deliver_run_c66b2e7ee62a4133b004",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "run_edc9c71cdca245bea4d1",
+            "effectId": "effect_deliver_run_edc9c71cdca245bea4d1",
+            "state": "done",
+            "attempts": 1
+          }
+        ],
+        "deliveries": [
+          {
+            "runId": "reviewRun_0845a9b6816649b38cbe",
+            "kind": "review",
+            "targetSession": "review",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_0845a9b6816649b38cbe",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_review": 1
+            }
+          },
+          {
+            "runId": "reviewRun_a46700633e824504ae36",
+            "kind": "review",
+            "targetSession": "review",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_a46700633e824504ae36",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_review": 1
+            }
+          },
+          {
+            "runId": "run_c66b2e7ee62a4133b004",
+            "kind": "execute",
+            "targetSession": "exec",
+            "rpcId": "smn-deliver:effect_deliver_run_c66b2e7ee62a4133b004",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_work:report": 1
+            }
+          },
+          {
+            "runId": "run_edc9c71cdca245bea4d1",
+            "kind": "execute",
+            "targetSession": "exec",
+            "rpcId": "smn-deliver:effect_deliver_run_edc9c71cdca245bea4d1",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_work:report": 1
+            }
+          }
+        ],
+        "eventCounts": [
+          {
+            "runId": "reviewRun_0845a9b6816649b38cbe",
+            "type": "review.completed",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_0845a9b6816649b38cbe",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_a46700633e824504ae36",
+            "type": "review.completed",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_a46700633e824504ae36",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_c66b2e7ee62a4133b004",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_c66b2e7ee62a4133b004",
+            "type": "run.reported",
+            "count": 1
+          },
+          {
+            "runId": "run_edc9c71cdca245bea4d1",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_edc9c71cdca245bea4d1",
+            "type": "run.reported",
+            "count": 1
+          }
+        ],
+        "scriptedModel": {
+          "totalRequests": 14,
+          "workOrders": [
+            {
+              "runId": "reviewRun_0845a9b6816649b38cbe",
+              "kind": "review",
+              "expectedTool": "matrix_review"
+            },
+            {
+              "runId": "reviewRun_a46700633e824504ae36",
+              "kind": "review",
+              "expectedTool": "matrix_review"
+            },
+            {
+              "runId": "run_c66b2e7ee62a4133b004",
+              "kind": "execute",
+              "expectedTool": "matrix_work"
+            },
+            {
+              "runId": "run_edc9c71cdca245bea4d1",
+              "kind": "execute",
+              "expectedTool": "matrix_work"
+            }
+          ]
+        },
+        "autoResumeContinuations": {
+          "exec": 0,
+          "review": 0
+        },
+        "openExceptions": 0,
+        "sessionsIdleAfterCompletion": true
+      }
+    },
+    {
+      "id": "crash-after-delivery",
+      "title": "投递后、模型响应前杀进程，重启自动续跑",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "crash-after-delivery: initial auto-assignments",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-after-delivery: pre-crash item state",
+          "passed": true,
+          "actual": "assigned",
+          "expected": "assigned"
+        },
+        {
+          "name": "crash-after-delivery: pre-crash run state",
+          "passed": true,
+          "actual": "delivered",
+          "expected": "delivered"
+        },
+        {
+          "name": "crash-after-delivery: pre-crash delivery effect",
+          "passed": true,
+          "actual": {
+            "state": "done",
+            "attempts": 1
+          },
+          "expected": {
+            "state": "done",
+            "attempts": 1
+          }
+        },
+        {
+          "name": "crash-after-delivery: pre-crash report absent",
+          "passed": true,
+          "actual": null,
+          "expected": null
+        },
+        {
+          "name": "crash-after-delivery: pre-crash hold",
+          "passed": true,
+          "actual": {
+            "mode": "hold-work-order-response",
+            "runId": "run_60f7b2dc83f049729bf2",
+            "tool": "matrix_work",
+            "final": false
+          },
+          "expected": {
+            "mode": "hold-work-order-response",
+            "runId": "run_60f7b2dc83f049729bf2",
+            "tool": "matrix_work",
+            "final": false
+          }
+        },
+        {
+          "name": "crash-after-delivery: crash signal",
+          "passed": true,
+          "actual": "SIGKILL",
+          "expected": "SIGKILL"
+        },
+        {
+          "name": "crash-after-delivery: auto-resume resumed the interrupted turn",
+          "passed": true,
+          "actual": {
+            "exec": 1,
+            "review": 0
+          },
+          "expected": {
+            "exec": 1,
+            "review": 0
+          }
+        },
+        {
+          "name": "crash-after-delivery: all work items are done",
+          "passed": true,
+          "actual": [
+            "done"
+          ],
+          "expected": [
+            "done"
+          ]
+        },
+        {
+          "name": "crash-after-delivery: review cycles",
+          "passed": true,
+          "actual": [
+            1
+          ],
+          "expected": [
+            1
+          ]
+        },
+        {
+          "name": "crash-after-delivery: one execute run per work item",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-after-delivery: one review run per work item",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-after-delivery: run attempts",
+          "passed": true,
+          "actual": [
+            1,
+            1
+          ],
+          "expected": [
+            1,
+            1
+          ]
+        },
+        {
+          "name": "crash-after-delivery: run states",
+          "passed": true,
+          "actual": [
+            "settled",
+            "settled"
+          ],
+          "expected": [
+            "settled",
+            "settled"
+          ]
+        },
+        {
+          "name": "crash-after-delivery: execute reports are done",
+          "passed": true,
+          "actual": [
+            "done"
+          ],
+          "expected": [
+            "done"
+          ]
+        },
+        {
+          "name": "crash-after-delivery: review verdicts are pass",
+          "passed": true,
+          "actual": [
+            "pass"
+          ],
+          "expected": [
+            "pass"
+          ]
+        },
+        {
+          "name": "crash-after-delivery: no open exceptions",
+          "passed": true,
+          "actual": [],
+          "expected": []
+        },
+        {
+          "name": "crash-after-delivery: one delivery effect per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "count": 1
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "count": 1
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-delivery: delivery effects are done",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "state": "done"
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "state": "done"
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "state": "done"
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "state": "done"
+            }
+          ]
+        },
+        {
+          "name": "crash-after-delivery: delivery effect attempts",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "attempts": 1
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "attempts": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "attempts": 1
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "attempts": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-delivery: delivery message once for review reviewRun_96cf949f8c964d94b4c8",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-after-delivery: scripted model tool calls for review reviewRun_96cf949f8c964d94b4c8",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "crash-after-delivery: delivery message once for execute run_60f7b2dc83f049729bf2",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-after-delivery: scripted model tool calls for execute run_60f7b2dc83f049729bf2",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          }
+        },
+        {
+          "name": "crash-after-delivery: one run.delivered event per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-delivery: one run.reported event per execute run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "type": "run.reported",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "type": "run.reported",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-delivery: one review.completed event per review run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "type": "review.completed",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "type": "review.completed",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-delivery: scripted model saw every run",
+          "passed": true,
+          "actual": [
+            "reviewRun_96cf949f8c964d94b4c8",
+            "run_60f7b2dc83f049729bf2"
+          ],
+          "expected": [
+            "reviewRun_96cf949f8c964d94b4c8",
+            "run_60f7b2dc83f049729bf2"
+          ]
+        }
+      ],
+      "data": {
+        "objectiveId": "objective_e5905b429ffe4b1b9225",
+        "planId": "plan_af6c9a64ba2d49a88f0e",
+        "crash": {
+          "stage": "after-delivery",
+          "signal": "SIGKILL",
+          "at": "2026-12-31T18:32:54.242Z",
+          "modelHold": "hold-work-order-response",
+          "modelHeld": {
+            "mode": "hold-work-order-response",
+            "runId": "run_60f7b2dc83f049729bf2",
+            "tool": "matrix_work",
+            "final": false,
+            "at": "2026-12-31T18:32:53.346Z"
+          },
+          "pre": {
+            "itemState": "assigned",
+            "runState": "delivered",
+            "deliveryEffect": {
+              "state": "done",
+              "attempts": 1
+            },
+            "reportPresent": false,
+            "autoResume": {
+              "exec": 0,
+              "review": 0
+            }
+          }
+        },
+        "revision": 37,
+        "lastSeq": 50,
+        "items": [
+          {
+            "id": "workItem_120afd7078c448a0bbf9",
+            "title": "Deliver then crash",
+            "state": "done",
+            "reviewCycles": 1
+          }
+        ],
+        "runs": [
+          {
+            "id": "reviewRun_96cf949f8c964d94b4c8",
+            "kind": "review",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_120afd7078c448a0bbf9"
+          },
+          {
+            "id": "run_60f7b2dc83f049729bf2",
+            "kind": "execute",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_120afd7078c448a0bbf9"
+          }
+        ],
+        "reports": [
+          {
+            "runId": "run_60f7b2dc83f049729bf2",
+            "status": "done"
+          }
+        ],
+        "verdicts": [
+          {
+            "runId": "reviewRun_96cf949f8c964d94b4c8",
+            "verdict": "pass"
+          }
+        ],
+        "deliveryEffects": [
+          {
+            "runId": "reviewRun_96cf949f8c964d94b4c8",
+            "effectId": "effect_deliver_reviewRun_96cf949f8c964d94b4c8",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "run_60f7b2dc83f049729bf2",
+            "effectId": "effect_deliver_run_60f7b2dc83f049729bf2",
+            "state": "done",
+            "attempts": 1
+          }
+        ],
+        "deliveries": [
+          {
+            "runId": "reviewRun_96cf949f8c964d94b4c8",
+            "kind": "review",
+            "targetSession": "review",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_96cf949f8c964d94b4c8",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_review": 1
+            }
+          },
+          {
+            "runId": "run_60f7b2dc83f049729bf2",
+            "kind": "execute",
+            "targetSession": "exec",
+            "rpcId": "smn-deliver:effect_deliver_run_60f7b2dc83f049729bf2",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_work:report": 1
+            }
+          }
+        ],
+        "eventCounts": [
+          {
+            "runId": "reviewRun_96cf949f8c964d94b4c8",
+            "type": "review.completed",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_96cf949f8c964d94b4c8",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_60f7b2dc83f049729bf2",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_60f7b2dc83f049729bf2",
+            "type": "run.reported",
+            "count": 1
+          }
+        ],
+        "scriptedModel": {
+          "totalRequests": 21,
+          "workOrders": [
+            {
+              "runId": "reviewRun_96cf949f8c964d94b4c8",
+              "kind": "review",
+              "expectedTool": "matrix_review"
+            },
+            {
+              "runId": "run_60f7b2dc83f049729bf2",
+              "kind": "execute",
+              "expectedTool": "matrix_work"
+            }
+          ]
+        },
+        "autoResumeContinuations": {
+          "exec": 1,
+          "review": 0
+        },
+        "openExceptions": 0,
+        "sessionsIdleAfterCompletion": true
+      }
+    },
+    {
+      "id": "crash-before-report",
+      "title": "汇报前杀进程，重启不重复汇报并自动完成",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "crash-before-report: initial auto-assignments",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-before-report: pre-crash item state",
+          "passed": true,
+          "actual": "assigned",
+          "expected": "assigned"
+        },
+        {
+          "name": "crash-before-report: pre-crash run state",
+          "passed": true,
+          "actual": "delivered",
+          "expected": "delivered"
+        },
+        {
+          "name": "crash-before-report: pre-crash delivery effect",
+          "passed": true,
+          "actual": {
+            "state": "done",
+            "attempts": 1
+          },
+          "expected": {
+            "state": "done",
+            "attempts": 1
+          }
+        },
+        {
+          "name": "crash-before-report: pre-crash report absent",
+          "passed": true,
+          "actual": null,
+          "expected": null
+        },
+        {
+          "name": "crash-before-report: pre-crash read call",
+          "passed": true,
+          "actual": {
+            "read": 1,
+            "report": 0
+          },
+          "expected": {
+            "read": 1,
+            "report": 0
+          }
+        },
+        {
+          "name": "crash-before-report: pre-crash hold",
+          "passed": true,
+          "actual": {
+            "mode": "hold-final-tool-response",
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "tool": "matrix_work",
+            "final": true
+          },
+          "expected": {
+            "mode": "hold-final-tool-response",
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "tool": "matrix_work",
+            "final": true
+          }
+        },
+        {
+          "name": "crash-before-report: crash signal",
+          "passed": true,
+          "actual": "SIGKILL",
+          "expected": "SIGKILL"
+        },
+        {
+          "name": "crash-before-report: auto-resume resumed the interrupted turn",
+          "passed": true,
+          "actual": {
+            "exec": 1,
+            "review": 0
+          },
+          "expected": {
+            "exec": 1,
+            "review": 0
+          }
+        },
+        {
+          "name": "crash-before-report: all work items are done",
+          "passed": true,
+          "actual": [
+            "done"
+          ],
+          "expected": [
+            "done"
+          ]
+        },
+        {
+          "name": "crash-before-report: review cycles",
+          "passed": true,
+          "actual": [
+            1
+          ],
+          "expected": [
+            1
+          ]
+        },
+        {
+          "name": "crash-before-report: one execute run per work item",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-before-report: one review run per work item",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-before-report: run attempts",
+          "passed": true,
+          "actual": [
+            1,
+            1
+          ],
+          "expected": [
+            1,
+            1
+          ]
+        },
+        {
+          "name": "crash-before-report: run states",
+          "passed": true,
+          "actual": [
+            "settled",
+            "settled"
+          ],
+          "expected": [
+            "settled",
+            "settled"
+          ]
+        },
+        {
+          "name": "crash-before-report: execute reports are done",
+          "passed": true,
+          "actual": [
+            "done"
+          ],
+          "expected": [
+            "done"
+          ]
+        },
+        {
+          "name": "crash-before-report: review verdicts are pass",
+          "passed": true,
+          "actual": [
+            "pass"
+          ],
+          "expected": [
+            "pass"
+          ]
+        },
+        {
+          "name": "crash-before-report: no open exceptions",
+          "passed": true,
+          "actual": [],
+          "expected": []
+        },
+        {
+          "name": "crash-before-report: one delivery effect per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "count": 1
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "count": 1
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-report: delivery effects are done",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "state": "done"
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "state": "done"
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "state": "done"
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "state": "done"
+            }
+          ]
+        },
+        {
+          "name": "crash-before-report: delivery effect attempts",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "attempts": 1
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "attempts": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "attempts": 1
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "attempts": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-report: delivery message once for review reviewRun_98460693242b41159912",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-before-report: scripted model tool calls for review reviewRun_98460693242b41159912",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "crash-before-report: delivery message once for execute run_9e15a97d6a6a4b98ac0a",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-before-report: scripted model tool calls for execute run_9e15a97d6a6a4b98ac0a",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          }
+        },
+        {
+          "name": "crash-before-report: one run.delivered event per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-report: one run.reported event per execute run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "type": "run.reported",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "type": "run.reported",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-report: one review.completed event per review run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "type": "review.completed",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "type": "review.completed",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-report: scripted model saw every run",
+          "passed": true,
+          "actual": [
+            "reviewRun_98460693242b41159912",
+            "run_9e15a97d6a6a4b98ac0a"
+          ],
+          "expected": [
+            "reviewRun_98460693242b41159912",
+            "run_9e15a97d6a6a4b98ac0a"
+          ]
+        }
+      ],
+      "data": {
+        "objectiveId": "objective_7568f79b83314e54b4bd",
+        "planId": "plan_87725633706640a09f0f",
+        "crash": {
+          "stage": "before-report",
+          "signal": "SIGKILL",
+          "at": "2026-12-31T18:33:00.896Z",
+          "modelHold": "hold-final-tool-response",
+          "modelHeld": {
+            "mode": "hold-final-tool-response",
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "tool": "matrix_work",
+            "final": true,
+            "at": "2026-12-31T18:32:59.766Z"
+          },
+          "pre": {
+            "itemState": "assigned",
+            "runState": "delivered",
+            "deliveryEffect": {
+              "state": "done",
+              "attempts": 1
+            },
+            "reportPresent": false,
+            "toolCalls": {
+              "read": 1,
+              "report": 0
+            },
+            "autoResume": {
+              "exec": 1,
+              "review": 0
+            }
+          }
+        },
+        "revision": 50,
+        "lastSeq": 67,
+        "items": [
+          {
+            "id": "workItem_02613c575dbc4d79984e",
+            "title": "Report then crash",
+            "state": "done",
+            "reviewCycles": 1
+          }
+        ],
+        "runs": [
+          {
+            "id": "reviewRun_98460693242b41159912",
+            "kind": "review",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_02613c575dbc4d79984e"
+          },
+          {
+            "id": "run_9e15a97d6a6a4b98ac0a",
+            "kind": "execute",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_02613c575dbc4d79984e"
+          }
+        ],
+        "reports": [
+          {
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "status": "done"
+          }
+        ],
+        "verdicts": [
+          {
+            "runId": "reviewRun_98460693242b41159912",
+            "verdict": "pass"
+          }
+        ],
+        "deliveryEffects": [
+          {
+            "runId": "reviewRun_98460693242b41159912",
+            "effectId": "effect_deliver_reviewRun_98460693242b41159912",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "effectId": "effect_deliver_run_9e15a97d6a6a4b98ac0a",
+            "state": "done",
+            "attempts": 1
+          }
+        ],
+        "deliveries": [
+          {
+            "runId": "reviewRun_98460693242b41159912",
+            "kind": "review",
+            "targetSession": "review",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_98460693242b41159912",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_review": 1
+            }
+          },
+          {
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "kind": "execute",
+            "targetSession": "exec",
+            "rpcId": "smn-deliver:effect_deliver_run_9e15a97d6a6a4b98ac0a",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_work:report": 1
+            }
+          }
+        ],
+        "eventCounts": [
+          {
+            "runId": "reviewRun_98460693242b41159912",
+            "type": "review.completed",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_98460693242b41159912",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_9e15a97d6a6a4b98ac0a",
+            "type": "run.reported",
+            "count": 1
+          }
+        ],
+        "scriptedModel": {
+          "totalRequests": 28,
+          "workOrders": [
+            {
+              "runId": "reviewRun_98460693242b41159912",
+              "kind": "review",
+              "expectedTool": "matrix_review"
+            },
+            {
+              "runId": "run_9e15a97d6a6a4b98ac0a",
+              "kind": "execute",
+              "expectedTool": "matrix_work"
+            }
+          ]
+        },
+        "autoResumeContinuations": {
+          "exec": 2,
+          "review": 0
+        },
+        "openExceptions": 0,
+        "sessionsIdleAfterCompletion": true
+      }
+    },
+    {
+      "id": "crash-before-delivery",
+      "title": "投递前/中杀进程：pending 与 inflight 均恢复且只投递一次",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "crash-before-delivery: initial auto-assignments",
+          "passed": true,
+          "actual": 2,
+          "expected": 2
+        },
+        {
+          "name": "crash-before-delivery: pre-crash item states",
+          "passed": true,
+          "actual": [
+            "assigned",
+            "assigned"
+          ],
+          "expected": [
+            "assigned",
+            "assigned"
+          ]
+        },
+        {
+          "name": "crash-before-delivery: pre-crash run states",
+          "passed": true,
+          "actual": {
+            "blocked": "dispatching",
+            "other": "queued"
+          },
+          "expected": {
+            "blocked": "dispatching",
+            "other": "queued"
+          }
+        },
+        {
+          "name": "crash-before-delivery: pre-crash delivery effects",
+          "passed": true,
+          "actual": {
+            "blocked": {
+              "state": "inflight",
+              "attempts": 1
+            },
+            "other": {
+              "state": "pending",
+              "attempts": 0
+            }
+          },
+          "expected": {
+            "blocked": {
+              "state": "inflight",
+              "attempts": 1
+            },
+            "other": {
+              "state": "pending",
+              "attempts": 0
+            }
+          }
+        },
+        {
+          "name": "crash-before-delivery: pre-crash probe state",
+          "passed": true,
+          "actual": {
+            "phase": "blocking-first-prompt",
+            "requestIdMatches": true
+          },
+          "expected": {
+            "phase": "blocking-first-prompt",
+            "requestIdMatches": true
+          }
+        },
+        {
+          "name": "crash-before-delivery: prompt was not accepted by DSH",
+          "passed": true,
+          "actual": {
+            "userMessages": 0,
+            "inboxSplices": 0
+          },
+          "expected": {
+            "userMessages": 0,
+            "inboxSplices": 0
+          }
+        },
+        {
+          "name": "crash-before-delivery: no model request for the blocked runs",
+          "passed": true,
+          "actual": 0,
+          "expected": 0
+        },
+        {
+          "name": "crash-before-delivery: crash signal",
+          "passed": true,
+          "actual": "SIGKILL",
+          "expected": "SIGKILL"
+        },
+        {
+          "name": "crash-before-delivery: no auto-resume without an accepted turn",
+          "passed": true,
+          "actual": {
+            "exec": 0,
+            "review": 0
+          },
+          "expected": {
+            "exec": 0,
+            "review": 0
+          }
+        },
+        {
+          "name": "crash-before-delivery: all work items are done",
+          "passed": true,
+          "actual": [
+            "done",
+            "done"
+          ],
+          "expected": [
+            "done",
+            "done"
+          ]
+        },
+        {
+          "name": "crash-before-delivery: review cycles",
+          "passed": true,
+          "actual": [
+            1,
+            1
+          ],
+          "expected": [
+            1,
+            1
+          ]
+        },
+        {
+          "name": "crash-before-delivery: one execute run per work item",
+          "passed": true,
+          "actual": 2,
+          "expected": 2
+        },
+        {
+          "name": "crash-before-delivery: one review run per work item",
+          "passed": true,
+          "actual": 2,
+          "expected": 2
+        },
+        {
+          "name": "crash-before-delivery: run attempts",
+          "passed": true,
+          "actual": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "expected": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "name": "crash-before-delivery: run states",
+          "passed": true,
+          "actual": [
+            "settled",
+            "settled",
+            "settled",
+            "settled"
+          ],
+          "expected": [
+            "settled",
+            "settled",
+            "settled",
+            "settled"
+          ]
+        },
+        {
+          "name": "crash-before-delivery: execute reports are done",
+          "passed": true,
+          "actual": [
+            "done",
+            "done"
+          ],
+          "expected": [
+            "done",
+            "done"
+          ]
+        },
+        {
+          "name": "crash-before-delivery: review verdicts are pass",
+          "passed": true,
+          "actual": [
+            "pass",
+            "pass"
+          ],
+          "expected": [
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "name": "crash-before-delivery: no open exceptions",
+          "passed": true,
+          "actual": [],
+          "expected": []
+        },
+        {
+          "name": "crash-before-delivery: one delivery effect per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "count": 1
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "count": 1
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "count": 1
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "count": 1
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-delivery: delivery effects are done",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "state": "done"
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "state": "done"
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "state": "done"
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "state": "done"
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "state": "done"
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "state": "done"
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "state": "done"
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "state": "done"
+            }
+          ]
+        },
+        {
+          "name": "crash-before-delivery: delivery effect attempts",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "attempts": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "attempts": 1
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "attempts": 2
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "attempts": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "attempts": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "attempts": 1
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "attempts": 2
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "attempts": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-delivery: delivery message once for review reviewRun_61f2a88f68cb4015ad7b",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: scripted model tool calls for review reviewRun_61f2a88f68cb4015ad7b",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: delivery message once for review reviewRun_c75234f160c8449c87e0",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: scripted model tool calls for review reviewRun_c75234f160c8449c87e0",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: delivery message once for execute run_05d73a3ecc6c411f9838",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: scripted model tool calls for execute run_05d73a3ecc6c411f9838",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: delivery message once for execute run_5ff90635f8cd4ced8011",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: scripted model tool calls for execute run_5ff90635f8cd4ced8011",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: one run.delivered event per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-delivery: one run.reported event per execute run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "type": "run.reported",
+              "count": 1
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "type": "run.reported",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "type": "run.reported",
+              "count": 1
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "type": "run.reported",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-delivery: one review.completed event per review run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "type": "review.completed",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "type": "review.completed",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "type": "review.completed",
+              "count": 1
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "type": "review.completed",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-before-delivery: scripted model saw every run",
+          "passed": true,
+          "actual": [
+            "reviewRun_61f2a88f68cb4015ad7b",
+            "reviewRun_c75234f160c8449c87e0",
+            "run_05d73a3ecc6c411f9838",
+            "run_5ff90635f8cd4ced8011"
+          ],
+          "expected": [
+            "reviewRun_61f2a88f68cb4015ad7b",
+            "reviewRun_c75234f160c8449c87e0",
+            "run_05d73a3ecc6c411f9838",
+            "run_5ff90635f8cd4ced8011"
+          ]
+        }
+      ],
+      "data": {
+        "objectiveId": "objective_e4222fb492544e6b82df",
+        "planId": "plan_714a417fc60a4edaa008",
+        "blockedRunId": "run_05d73a3ecc6c411f9838",
+        "otherRunId": "run_5ff90635f8cd4ced8011",
+        "crash": {
+          "stage": "before-delivery",
+          "signal": "SIGKILL",
+          "at": "2026-12-31T18:33:10.349Z",
+          "probePhase": "blocking-first-prompt",
+          "pre": {
+            "itemStates": [
+              {
+                "itemId": "workItem_01b4a09f84eb4932bbb2",
+                "state": "assigned"
+              },
+              {
+                "itemId": "workItem_0c46cd7c3f8b4764b053",
+                "state": "assigned"
+              }
+            ],
+            "runStates": {
+              "blocked": "dispatching",
+              "other": "queued"
+            },
+            "deliveryEffects": {
+              "blocked": {
+                "state": "inflight",
+                "attempts": 1
+              },
+              "other": {
+                "state": "pending",
+                "attempts": 0
+              }
+            },
+            "dshHistory": {
+              "userMessages": 0,
+              "inboxSplices": 0
+            },
+            "modelWorkOrdersForBlockedRuns": 0,
+            "autoResume": {
+              "exec": 2,
+              "review": 0
+            }
+          }
+        },
+        "revision": 72,
+        "lastSeq": 97,
+        "items": [
+          {
+            "id": "workItem_01b4a09f84eb4932bbb2",
+            "title": "First delivery crash",
+            "state": "done",
+            "reviewCycles": 1
+          },
+          {
+            "id": "workItem_0c46cd7c3f8b4764b053",
+            "title": "Second delivery waits",
+            "state": "done",
+            "reviewCycles": 1
+          }
+        ],
+        "runs": [
+          {
+            "id": "reviewRun_61f2a88f68cb4015ad7b",
+            "kind": "review",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_01b4a09f84eb4932bbb2"
+          },
+          {
+            "id": "reviewRun_c75234f160c8449c87e0",
+            "kind": "review",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_0c46cd7c3f8b4764b053"
+          },
+          {
+            "id": "run_05d73a3ecc6c411f9838",
+            "kind": "execute",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_01b4a09f84eb4932bbb2"
+          },
+          {
+            "id": "run_5ff90635f8cd4ced8011",
+            "kind": "execute",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_0c46cd7c3f8b4764b053"
+          }
+        ],
+        "reports": [
+          {
+            "runId": "run_05d73a3ecc6c411f9838",
+            "status": "done"
+          },
+          {
+            "runId": "run_5ff90635f8cd4ced8011",
+            "status": "done"
+          }
+        ],
+        "verdicts": [
+          {
+            "runId": "reviewRun_61f2a88f68cb4015ad7b",
+            "verdict": "pass"
+          },
+          {
+            "runId": "reviewRun_c75234f160c8449c87e0",
+            "verdict": "pass"
+          }
+        ],
+        "deliveryEffects": [
+          {
+            "runId": "reviewRun_61f2a88f68cb4015ad7b",
+            "effectId": "effect_deliver_reviewRun_61f2a88f68cb4015ad7b",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "reviewRun_c75234f160c8449c87e0",
+            "effectId": "effect_deliver_reviewRun_c75234f160c8449c87e0",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "run_05d73a3ecc6c411f9838",
+            "effectId": "effect_deliver_run_05d73a3ecc6c411f9838",
+            "state": "done",
+            "attempts": 2
+          },
+          {
+            "runId": "run_5ff90635f8cd4ced8011",
+            "effectId": "effect_deliver_run_5ff90635f8cd4ced8011",
+            "state": "done",
+            "attempts": 1
+          }
+        ],
+        "deliveries": [
+          {
+            "runId": "reviewRun_61f2a88f68cb4015ad7b",
+            "kind": "review",
+            "targetSession": "review",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_61f2a88f68cb4015ad7b",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_review": 1
+            }
+          },
+          {
+            "runId": "reviewRun_c75234f160c8449c87e0",
+            "kind": "review",
+            "targetSession": "review",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_c75234f160c8449c87e0",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_review": 1
+            }
+          },
+          {
+            "runId": "run_05d73a3ecc6c411f9838",
+            "kind": "execute",
+            "targetSession": "exec",
+            "rpcId": "smn-deliver:effect_deliver_run_05d73a3ecc6c411f9838",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_work:report": 1
+            }
+          },
+          {
+            "runId": "run_5ff90635f8cd4ced8011",
+            "kind": "execute",
+            "targetSession": "exec",
+            "rpcId": "smn-deliver:effect_deliver_run_5ff90635f8cd4ced8011",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_work:report": 1
+            }
+          }
+        ],
+        "eventCounts": [
+          {
+            "runId": "reviewRun_61f2a88f68cb4015ad7b",
+            "type": "review.completed",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_61f2a88f68cb4015ad7b",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_c75234f160c8449c87e0",
+            "type": "review.completed",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_c75234f160c8449c87e0",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_05d73a3ecc6c411f9838",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_05d73a3ecc6c411f9838",
+            "type": "run.reported",
+            "count": 1
+          },
+          {
+            "runId": "run_5ff90635f8cd4ced8011",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_5ff90635f8cd4ced8011",
+            "type": "run.reported",
+            "count": 1
+          }
+        ],
+        "scriptedModel": {
+          "totalRequests": 40,
+          "workOrders": [
+            {
+              "runId": "reviewRun_61f2a88f68cb4015ad7b",
+              "kind": "review",
+              "expectedTool": "matrix_review"
+            },
+            {
+              "runId": "reviewRun_c75234f160c8449c87e0",
+              "kind": "review",
+              "expectedTool": "matrix_review"
+            },
+            {
+              "runId": "run_05d73a3ecc6c411f9838",
+              "kind": "execute",
+              "expectedTool": "matrix_work"
+            },
+            {
+              "runId": "run_5ff90635f8cd4ced8011",
+              "kind": "execute",
+              "expectedTool": "matrix_work"
+            }
+          ]
+        },
+        "autoResumeContinuations": {
+          "exec": 2,
+          "review": 0
+        },
+        "openExceptions": 0,
+        "sessionsIdleAfterCompletion": true
+      }
+    },
+    {
+      "id": "crash-after-accepted-prompt",
+      "title": "DSH 接受 prompt 后、回执写回前杀进程：对账不重投",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "crash-after-accepted-prompt: initial auto-assignments",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-after-accepted-prompt: pre-crash item state",
+          "passed": true,
+          "actual": "assigned",
+          "expected": "assigned"
+        },
+        {
+          "name": "crash-after-accepted-prompt: pre-crash run state",
+          "passed": true,
+          "actual": "dispatching",
+          "expected": "dispatching"
+        },
+        {
+          "name": "crash-after-accepted-prompt: pre-crash delivery effect",
+          "passed": true,
+          "actual": {
+            "state": "inflight",
+            "attempts": 1
+          },
+          "expected": {
+            "state": "inflight",
+            "attempts": 1
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: pre-crash report absent",
+          "passed": true,
+          "actual": null,
+          "expected": null
+        },
+        {
+          "name": "crash-after-accepted-prompt: prompt accepted and recorded by DSH",
+          "passed": true,
+          "actual": {
+            "phase": "accepted-first-prompt",
+            "requestIdMatches": true,
+            "userMessages": 1,
+            "inboxSplices": 1
+          },
+          "expected": {
+            "phase": "accepted-first-prompt",
+            "requestIdMatches": true,
+            "userMessages": 1,
+            "inboxSplices": 1
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: pre-crash hold",
+          "passed": true,
+          "actual": {
+            "mode": "hold-work-order-response",
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "tool": "matrix_work",
+            "final": false
+          },
+          "expected": {
+            "mode": "hold-work-order-response",
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "tool": "matrix_work",
+            "final": false
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: crash signal",
+          "passed": true,
+          "actual": "SIGKILL",
+          "expected": "SIGKILL"
+        },
+        {
+          "name": "crash-after-accepted-prompt: auto-resume resumed the accepted turn",
+          "passed": true,
+          "actual": {
+            "exec": 1,
+            "review": 0
+          },
+          "expected": {
+            "exec": 1,
+            "review": 0
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: all work items are done",
+          "passed": true,
+          "actual": [
+            "done"
+          ],
+          "expected": [
+            "done"
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: review cycles",
+          "passed": true,
+          "actual": [
+            1
+          ],
+          "expected": [
+            1
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: one execute run per work item",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-after-accepted-prompt: one review run per work item",
+          "passed": true,
+          "actual": 1,
+          "expected": 1
+        },
+        {
+          "name": "crash-after-accepted-prompt: run attempts",
+          "passed": true,
+          "actual": [
+            1,
+            1
+          ],
+          "expected": [
+            1,
+            1
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: run states",
+          "passed": true,
+          "actual": [
+            "settled",
+            "settled"
+          ],
+          "expected": [
+            "settled",
+            "settled"
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: execute reports are done",
+          "passed": true,
+          "actual": [
+            "done"
+          ],
+          "expected": [
+            "done"
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: review verdicts are pass",
+          "passed": true,
+          "actual": [
+            "pass"
+          ],
+          "expected": [
+            "pass"
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: no open exceptions",
+          "passed": true,
+          "actual": [],
+          "expected": []
+        },
+        {
+          "name": "crash-after-accepted-prompt: one delivery effect per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "count": 1
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "count": 1
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: delivery effects are done",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "state": "done"
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "state": "done"
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "state": "done"
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "state": "done"
+            }
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: delivery effect attempts",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "attempts": 1
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "attempts": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "attempts": 1
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "attempts": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: delivery message once for review reviewRun_067cfb508d4c430c84fb",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: scripted model tool calls for review reviewRun_067cfb508d4c430c84fb",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: delivery message once for execute run_8ed291e7ddb54b12ae52",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: scripted model tool calls for execute run_8ed291e7ddb54b12ae52",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_work:report": 1
+          }
+        },
+        {
+          "name": "crash-after-accepted-prompt: one run.delivered event per run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "type": "run.delivered",
+              "count": 1
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "type": "run.delivered",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: one run.reported event per execute run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "type": "run.reported",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "type": "run.reported",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: one review.completed event per review run",
+          "passed": true,
+          "actual": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "type": "review.completed",
+              "count": 1
+            }
+          ],
+          "expected": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "type": "review.completed",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "crash-after-accepted-prompt: scripted model saw every run",
+          "passed": true,
+          "actual": [
+            "reviewRun_067cfb508d4c430c84fb",
+            "run_8ed291e7ddb54b12ae52"
+          ],
+          "expected": [
+            "reviewRun_067cfb508d4c430c84fb",
+            "run_8ed291e7ddb54b12ae52"
+          ]
+        }
+      ],
+      "data": {
+        "objectiveId": "objective_66ecf70df9064efc9fb7",
+        "planId": "plan_dee278abf36b4a0d8d61",
+        "crash": {
+          "stage": "after-accepted-prompt",
+          "signal": "SIGKILL",
+          "at": "2026-12-31T18:33:21.379Z",
+          "modelHold": "hold-work-order-response",
+          "modelHeld": {
+            "mode": "hold-work-order-response",
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "tool": "matrix_work",
+            "final": false,
+            "at": "2026-12-31T18:33:20.051Z"
+          },
+          "pre": {
+            "itemState": "assigned",
+            "runState": "dispatching",
+            "deliveryEffect": {
+              "state": "inflight",
+              "attempts": 1
+            },
+            "reportPresent": false,
+            "dshHistory": {
+              "userMessages": 1,
+              "inboxSplices": 1
+            },
+            "autoResume": {
+              "exec": 2,
+              "review": 0
+            }
+          }
+        },
+        "revision": 86,
+        "lastSeq": 115,
+        "items": [
+          {
+            "id": "workItem_2d473e2299014bd5b62c",
+            "title": "Accepted prompt crash",
+            "state": "done",
+            "reviewCycles": 1
+          }
+        ],
+        "runs": [
+          {
+            "id": "reviewRun_067cfb508d4c430c84fb",
+            "kind": "review",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_2d473e2299014bd5b62c"
+          },
+          {
+            "id": "run_8ed291e7ddb54b12ae52",
+            "kind": "execute",
+            "state": "settled",
+            "attemptNo": 1,
+            "workItemId": "workItem_2d473e2299014bd5b62c"
+          }
+        ],
+        "reports": [
+          {
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "status": "done"
+          }
+        ],
+        "verdicts": [
+          {
+            "runId": "reviewRun_067cfb508d4c430c84fb",
+            "verdict": "pass"
+          }
+        ],
+        "deliveryEffects": [
+          {
+            "runId": "reviewRun_067cfb508d4c430c84fb",
+            "effectId": "effect_deliver_reviewRun_067cfb508d4c430c84fb",
+            "state": "done",
+            "attempts": 1
+          },
+          {
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "effectId": "effect_deliver_run_8ed291e7ddb54b12ae52",
+            "state": "done",
+            "attempts": 1
+          }
+        ],
+        "deliveries": [
+          {
+            "runId": "reviewRun_067cfb508d4c430c84fb",
+            "kind": "review",
+            "targetSession": "review",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_067cfb508d4c430c84fb",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_review": 1
+            }
+          },
+          {
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "kind": "execute",
+            "targetSession": "exec",
+            "rpcId": "smn-deliver:effect_deliver_run_8ed291e7ddb54b12ae52",
+            "userMessages": 1,
+            "inboxSplices": 1,
+            "userMessageTotal": 1,
+            "inboxSpliceTotal": 1,
+            "toolCalls": {
+              "matrix_work:read": 1,
+              "matrix_work:report": 1
+            }
+          }
+        ],
+        "eventCounts": [
+          {
+            "runId": "reviewRun_067cfb508d4c430c84fb",
+            "type": "review.completed",
+            "count": 1
+          },
+          {
+            "runId": "reviewRun_067cfb508d4c430c84fb",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "type": "run.delivered",
+            "count": 1
+          },
+          {
+            "runId": "run_8ed291e7ddb54b12ae52",
+            "type": "run.reported",
+            "count": 1
+          }
+        ],
+        "scriptedModel": {
+          "totalRequests": 47,
+          "workOrders": [
+            {
+              "runId": "reviewRun_067cfb508d4c430c84fb",
+              "kind": "review",
+              "expectedTool": "matrix_review"
+            },
+            {
+              "runId": "run_8ed291e7ddb54b12ae52",
+              "kind": "execute",
+              "expectedTool": "matrix_work"
+            }
+          ]
+        },
+        "autoResumeContinuations": {
+          "exec": 3,
+          "review": 0
+        },
+        "openExceptions": 0,
+        "sessionsIdleAfterCompletion": true
+      }
+    }
+  ]
+}

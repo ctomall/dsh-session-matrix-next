@@ -80,7 +80,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - 真实 DSH 起始会话均处于 idle，因此本轮真实环境验证的是 `sessionIdle = true` 的超时失败；`running` 与 `pendingInput` 场景下的“仅催办一次、不失败”由 `tests/timer-flow.test.mjs` 覆盖。
 - 真实 DSH 首次启动的过期 Timer 是启动对账为旧聚合补齐后立即触发的；第二次启动验证了已有 Timer 的恢复与不重复。`持久化过期 Timer 在新进程启动后触发` 由重启自动化测试覆盖，真实 DSH 未单独构造该场景。
 - 三轮重试耗尽进入 `retry_exhausted`、评审 SLA/`retry_review`、阻塞报告、`not_retryable`、运行取消与门禁拒绝后的后续异常由自动化测试覆盖；真实 DSH 验证了 `dependency_cancelled`、`gate` 与超时→退避→重试链路。
-- 本轮真实 DSH 未执行模型自主调用、脚本化模型端到端或 SIGKILL 崩溃注入；模型闭环属于 M1-8，提交崩溃边界由 M0-6 覆盖。
+- 本轮真实 DSH 未执行模型自主调用、脚本化模型端到端或 SIGKILL 崩溃注入；模型闭环已由 M1-8 完成，提交崩溃边界由 M0-6 覆盖。
 
 ## 界面与动效
 
@@ -105,5 +105,5 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - 已取消/取代依赖的“强制继续”是 owner 显式越过后继依赖等待；依赖编辑表单仍未实现（M2-4/M2-5）。
 - 门禁、重试、重派/升级与暂停的策略配置属于 M2-1；owner 手动覆盖命令 `run.cancel` / `run.retry` 还没有加入 Owner API 白名单，`run_cancelled` 异常路径已由引擎级测试覆盖。
 - 390px 只做了工作台/收件箱空态的横向溢出测量；带多个收件箱条目的完整移动端交互、策略面板与诊断视图属于 M2-4/M2-5。
-- 未在真实 DSH 上验证模型自主端到端、崩溃注入或跨 principal 的 HTTP 越权；模型闭环属于 M1-8，提交崩溃边界由 M0-6 覆盖，`exception.resolve` 的 owner/agent/outbox/timer 隔离由 `tests/core-service.test.mjs` 覆盖。
+- 真实 DSH 的模型自主端到端与 SIGKILL 崩溃注入已由 M1-8 完成；跨 principal 的 HTTP 越权仍未在真实 DSH 上验证，提交崩溃边界由 M0-6 覆盖，`exception.resolve` 的 owner/agent/outbox/timer 隔离由 `tests/core-service.test.mjs` 覆盖。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。

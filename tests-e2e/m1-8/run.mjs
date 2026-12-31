@@ -1,0 +1,1463 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import net from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(HERE, '../..')
+const PROBE_ENTRY = join(HERE, 'probe', 'index.js')
+const MODEL_SERVER = join(HERE, 'model-server.mjs')
+const DSH_BIN = process.env.DSH_BIN || 'dsh'
+const PROFILE = 'm18-e2e'
+const SCRIPTED_KEY = 'scripted-key'
+const AUTO_RESUME = '@deepseek-ai/dsh-session-auto-resume'
+const MODEL_PROVIDER = 'scripted'
+const MODEL_ID = 'scripted-model'
+
+function readArg(name, fallback) {
+  const index = process.argv.indexOf(name)
+  if (index !== -1 && typeof process.argv[index + 1] === 'string') return process.argv[index + 1]
+  return fallback
+}
+
+const OUT_ARG = readArg('--out', null)
+const KEEP = process.argv.includes('--keep') || process.env.SMN_M18_E2E_KEEP === '1'
+const ONLY = (() => {
+  const value = readArg('--only', '')
+  if (!value) return null
+  return new Set(value.split(',').map(part => part.trim()).filter(Boolean))
+})()
+
+const root = mkdtempSync(join(tmpdir(), 'smn-m18-e2e-'))
+const homeDir = join(root, 'home')
+const workDir = join(root, 'workspace')
+const logDir = join(root, 'logs')
+const sessionsFile = join(root, 'sessions.json')
+const probeStatePath = join(root, 'probe-state.json')
+const probeLogPath = join(root, 'probe.log')
+const auditPath = join(root, 'audit.json')
+const modelLogDir = join(root, 'model-logs')
+const probePatchPath = join(root, 'probe.patch.yml')
+
+mkdirSync(homeDir, { recursive: true })
+mkdirSync(workDir, { recursive: true })
+mkdirSync(logDir, { recursive: true })
+mkdirSync(modelLogDir, { recursive: true })
+
+const OUT_PATH = OUT_ARG !== null
+  ? resolve(process.cwd(), OUT_ARG)
+  : ONLY === null
+    ? join(HERE, 'evidence', 'm1-8-evidence.json')
+    : join(tmpdir(), 'smn-m18-e2e-partial-evidence.json')
+
+const runtime = {
+  model: null,
+  modelPort: 0,
+  dshPort: 0,
+  dsh: null,
+  api: null,
+  sessions: null,
+  origin: null,
+  token: null,
+  dshGeneration: 0,
+}
+
+const evidence = {
+  task: 'M1-8',
+  generatedAt: null,
+  environment: null,
+  scenarios: [],
+}
+
+let operationCounter = 0
+
+function line(message) {
+  console.log('[m1-8] ' + message)
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function tail(text, limit = 4000) {
+  const value = String(text ?? '')
+  return value.length <= limit ? value : value.slice(-limit)
+}
+
+function stripAnsi(text) {
+  return String(text ?? '').replace(/\u001b\[[0-9;]*m/g, '')
+}
+
+function readJsonFile(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+function withTimeout(promise, ms) {
+  let timer
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(() => resolve(null), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+async function waitFor(description, fn, timeoutMs = 60000, intervalMs = 200) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const value = await fn()
+    if (value !== null && value !== undefined && value !== false) return value
+    await sleep(intervalMs)
+  }
+  throw new Error('Timed out waiting for ' + description)
+}
+
+function addCheck(checks, name, actual, expected) {
+  let passed = true
+  try {
+    assert.deepEqual(actual, expected)
+  } catch {
+    passed = false
+  }
+  checks.push({ name, passed, actual, expected })
+}
+
+function writeEvidence() {
+  evidence.generatedAt = new Date().toISOString()
+  mkdirSync(dirname(OUT_PATH), { recursive: true })
+  writeFileSync(OUT_PATH, JSON.stringify(evidence, null, 2) + '\n')
+}
+
+function launch(name, command, args, env) {
+  const outPath = join(logDir, name + '.out.log')
+  const errPath = join(logDir, name + '.err.log')
+  const outStream = createWriteStream(outPath)
+  const errStream = createWriteStream(errPath)
+  const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let stdout = ''
+  let stderr = ''
+  child.stdout?.setEncoding('utf8')
+  child.stderr?.setEncoding('utf8')
+  child.stdout?.on('data', chunk => {
+    stdout += chunk
+    if (stdout.length > 262144) stdout = stdout.slice(-262144)
+    outStream.write(chunk)
+  })
+  child.stderr?.on('data', chunk => {
+    stderr += chunk
+    if (stderr.length > 262144) stderr = stderr.slice(-262144)
+    errStream.write(chunk)
+  })
+  const launched = {
+    name,
+    child,
+    exitInfo: null,
+    getStdout: () => stdout,
+    getStderr: () => stderr,
+    exit: null,
+  }
+  launched.exit = new Promise(resolve => {
+    child.once('error', error => {
+      outStream.end()
+      errStream.end()
+      resolve({ code: null, signal: null, error })
+    })
+    child.once('close', (code, signal) => {
+      outStream.end()
+      errStream.end()
+      resolve({ code, signal })
+    })
+  })
+  launched.exit.then(info => { launched.exitInfo = info })
+  return launched
+}
+
+async function freePort() {
+  return await new Promise((resolvePort, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(error => error ? reject(error) : resolvePort(port))
+    })
+  })
+}
+
+function portListening(port) {
+  return new Promise(resolvePort => {
+    const socket = net.connect({ host: '127.0.0.1', port })
+    let settled = false
+    const finish = value => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      resolvePort(value)
+    }
+    socket.setTimeout(400)
+    socket.once('connect', () => finish(true))
+    socket.once('error', () => finish(false))
+    socket.once('timeout', () => finish(false))
+  })
+}
+
+async function waitPortFree(port, timeoutMs = 10000) {
+  await waitFor(`port ${port} to be free`, async () => !(await portListening(port)), timeoutMs, 100)
+}
+
+class OwnerApi {
+  constructor(origin) {
+    this.origin = origin
+    this.cookie = null
+  }
+
+  async connect(token) {
+    let lastError = null
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      try {
+        const response = await fetch(
+          this.origin + '/connect?token=' + encodeURIComponent(token) + '&interactions=none',
+          { redirect: 'manual' },
+        )
+        if (response.status === 302) {
+          const values = response.headers.getSetCookie ? response.headers.getSetCookie() : []
+          const cookie = values.map(value => value.split(';')[0]).join('; ')
+          if (cookie) {
+            this.cookie = cookie
+            return
+          }
+          lastError = new Error('connect returned 302 without a cookie')
+        } else {
+          lastError = new Error('connect returned HTTP ' + response.status)
+        }
+      } catch (error) {
+        lastError = error
+      }
+      await sleep(200)
+    }
+    throw lastError ?? new Error('connect failed')
+  }
+
+  async request(path, init = {}) {
+    const headers = {
+      ...(this.cookie ? { cookie: this.cookie } : {}),
+      ...(init.body ? { 'content-type': 'application/json' } : {}),
+      ...(init.headers ?? {}),
+    }
+    const response = await fetch(this.origin + path, { ...init, headers })
+    let body = null
+    try {
+      body = await response.json()
+    } catch {
+      body = null
+    }
+    if (!response.ok || body?.ok !== true) {
+      const error = new Error(body?.error?.message ?? ('HTTP ' + response.status))
+      error.code = body?.error?.code ?? null
+      error.status = response.status
+      throw error
+    }
+    return body.data
+  }
+
+  async bootstrap() {
+    return await this.request('/session-matrix-next/api/core/bootstrap')
+  }
+}
+
+function operationId(scenarioId, label) {
+  operationCounter += 1
+  return `m18_${scenarioId}_${label}_${operationCounter}`.replace(/[^a-zA-Z0-9_:-]/g, '_')
+}
+
+async function submitCommand(type, payload, opId) {
+  let lastError = null
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const view = await runtime.api.bootstrap()
+    try {
+      return await runtime.api.request('/session-matrix-next/api/core/commands', {
+        method: 'POST',
+        body: JSON.stringify({
+          type,
+          operationId: opId,
+          expectedRevision: view.revision,
+          payload,
+        }),
+      })
+    } catch (error) {
+      if (error.code !== 'stale_revision') throw error
+      lastError = error
+      await sleep(100)
+    }
+  }
+  throw lastError ?? new Error('command failed: ' + type)
+}
+
+function modelBaseUrl() {
+  return 'http://127.0.0.1:' + runtime.modelPort
+}
+
+async function readModelControl() {
+  const response = await fetch(modelBaseUrl() + '/control')
+  if (!response.ok) throw new Error('model control returned HTTP ' + response.status)
+  return await response.json()
+}
+
+async function setModelMode(mode) {
+  const response = await fetch(modelBaseUrl() + '/control', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode, resetHold: true }),
+  })
+  if (!response.ok) throw new Error('model control update returned HTTP ' + response.status)
+  return await response.json()
+}
+
+function autoResumeCounts(audit) {
+  return {
+    exec: audit?.sessions?.exec?.autoResumeContinuations ?? 0,
+    review: audit?.sessions?.review?.autoResumeContinuations ?? 0,
+  }
+}
+
+function autoResumeDelta(before, after) {
+  return {
+    exec: after.exec - before.exec,
+    review: after.review - before.review,
+  }
+}
+
+function prepareProfile() {
+  const versionResult = spawnSync(DSH_BIN, ['--version'], {
+    env: { ...process.env, DSH_HOME: homeDir },
+    encoding: 'utf8',
+    timeout: 30000,
+  })
+  if (versionResult.error) throw versionResult.error
+  const version = (versionResult.stdout ?? '').trim() || 'unknown'
+
+  const create = spawnSync(
+    DSH_BIN,
+    ['--profile', PROFILE, '--from-default-profile', 'web', '--help'],
+    { env: { ...process.env, DSH_HOME: homeDir }, encoding: 'utf8', timeout: 120000 },
+  )
+  if (create.error) throw create.error
+  if (create.status !== 0) {
+    throw new Error('failed to create test profile: ' + tail(create.stderr || create.stdout))
+  }
+
+  const add = spawnSync(
+    DSH_BIN,
+    ['plugin', '--profile', PROFILE, 'add', 'link:' + REPO_ROOT],
+    { env: { ...process.env, DSH_HOME: homeDir }, encoding: 'utf8', timeout: 240000 },
+  )
+  if (add.error) throw add.error
+  if (add.status !== 0) {
+    throw new Error('failed to add the plugin to the test profile: ' + tail(add.stderr || add.stdout))
+  }
+
+  const profileDir = join(homeDir, 'profiles', PROFILE)
+  const packagePath = join(profileDir, 'package.json')
+  const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
+  pkg.dsh ??= {}
+  pkg.dsh.profile ??= {}
+  pkg.dsh.profile.bundles ??= []
+  if (!pkg.dsh.profile.bundles.includes(AUTO_RESUME)) {
+    pkg.dsh.profile.bundles.push(AUTO_RESUME)
+  }
+  writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + '\n')
+
+  writeFileSync(
+    join(profileDir, 'cordis.patch.yml'),
+    `- id: llm-pi-ai
+  config:
+    providers:
+      ${MODEL_PROVIDER}:
+        displayName: Scripted Model
+        apiKeyEnv: SCRIPTED_API_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:${runtime.modelPort}/v1
+        models:
+          - id: ${MODEL_ID}
+            name: Scripted Model
+            contextWindow: 128000
+            maxTokens: 4096
+            input: [text]
+- id: session-auto-resume
+  config:
+    policy: resume
+    unsettledPolicy: resume
+    settleMs: 1000
+    concurrency: 4
+`,
+  )
+  writeFileSync(
+    probePatchPath,
+    `- insert:
+    - id: smn-m18-probe
+      name: ${JSON.stringify(PROBE_ENTRY)}
+`,
+  )
+
+  evidence.environment = {
+    node: process.version,
+    dsh: version,
+    platform: process.platform,
+    arch: process.arch,
+    profile: PROFILE,
+    bundles: [...pkg.dsh.profile.bundles],
+    scriptedModel: {
+      provider: MODEL_PROVIDER,
+      model: MODEL_ID,
+      transport: 'openai-completions',
+      endpoint: 'loopback',
+    },
+    autoResume: {
+      policy: 'resume',
+      unsettledPolicy: 'resume',
+      settleMs: 1000,
+      concurrency: 4,
+    },
+    isolation: 'temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no tokens or cookies are written to evidence',
+    command: 'node tests-e2e/m1-8/run.mjs',
+  }
+  line('profile prepared: ' + PROFILE + ' bundles=' + pkg.dsh.profile.bundles.join(','))
+}
+
+async function startModelServer() {
+  const env = {
+    ...process.env,
+    SMN_M18_MODEL_PORT: String(runtime.modelPort),
+    SMN_M18_MODEL_LOG_DIR: modelLogDir,
+  }
+  if (process.env.SMN_M18_LOG_REQUEST_BODIES) {
+    env.SMN_M18_LOG_REQUEST_BODIES = process.env.SMN_M18_LOG_REQUEST_BODIES
+  }
+  const launched = launch('model', process.execPath, [MODEL_SERVER], env)
+  runtime.model = launched
+  await waitFor('scripted model health', async () => {
+    if (launched.exitInfo) {
+      throw new Error('scripted model exited early: ' + tail(launched.getStderr()))
+    }
+    try {
+      const response = await fetch(modelBaseUrl() + '/health')
+      return response.ok
+    } catch {
+      return false
+    }
+  }, 15000, 200)
+}
+
+async function startDshAndConnect(crashMode) {
+  await waitPortFree(runtime.dshPort)
+  rmSync(probeStatePath, { force: true })
+  runtime.dshGeneration += 1
+  const env = {
+    ...process.env,
+    DSH_HOME: homeDir,
+    SCRIPTED_API_KEY: SCRIPTED_KEY,
+    SMN_M18_WORKDIR: workDir,
+    SMN_M18_SESSIONS_FILE: sessionsFile,
+    SMN_M18_PROBE_LOG: probeLogPath,
+    SMN_M18_PROBE_STATE: probeStatePath,
+    SMN_M18_AUDIT_FILE: auditPath,
+    SMN_M18_CRASH_MODE: crashMode,
+  }
+  const launched = launch(
+    'dsh-' + runtime.dshGeneration,
+    DSH_BIN,
+    [
+      '--profile',
+      PROFILE,
+      '--patch',
+      probePatchPath,
+      '--no-open',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(runtime.dshPort),
+    ],
+    env,
+  )
+  runtime.dsh = launched
+  const token = await waitFor('DSH launch token', () => {
+    if (launched.exitInfo) {
+      throw new Error('DSH exited before printing a launch token: ' + tail(launched.getStderr()))
+    }
+    const match = stripAnsi(launched.getStdout()).match(/\?token=([^\s]+)/)
+    return match ? match[1] : null
+  }, 90000, 200)
+  await waitFor('probe ready', () => {
+    const state = readJsonFile(probeStatePath)
+    if (!state) return null
+    if (state.phase === 'error') throw new Error('probe failed: ' + (state.message ?? 'unknown'))
+    if (state.phase === 'ready' && state.crashMode === crashMode) return state
+    return null
+  }, 60000, 200)
+  if (!existsSync(sessionsFile)) throw new Error('probe did not write the sessions file')
+  runtime.sessions = JSON.parse(readFileSync(sessionsFile, 'utf8'))
+  runtime.origin = 'http://127.0.0.1:' + runtime.dshPort
+  runtime.token = token
+  const api = new OwnerApi(runtime.origin)
+  await api.connect(token)
+  await waitFor('Owner API ready', async () => {
+    try {
+      await api.bootstrap()
+      return true
+    } catch {
+      return false
+    }
+  }, 30000, 250)
+  runtime.api = api
+  line('DSH generation ' + runtime.dshGeneration + ' ready (crashMode=' + crashMode + ')')
+}
+
+async function stopDshGraceful() {
+  const proc = runtime.dsh
+  if (!proc) return
+  if (!proc.exitInfo) {
+    proc.child.kill('SIGTERM')
+    const info = await withTimeout(proc.exit, 10000)
+    if (info) {
+      proc.exitInfo = info
+    } else {
+      proc.child.kill('SIGKILL')
+      const killed = await withTimeout(proc.exit, 5000)
+      if (killed) proc.exitInfo = killed
+    }
+  }
+  runtime.dsh = null
+  runtime.api = null
+}
+
+async function crashDsh() {
+  const proc = runtime.dsh
+  assert.ok(proc, 'no running DSH process to crash')
+  proc.child.kill('SIGKILL')
+  const info = await withTimeout(proc.exit, 5000)
+  assert.ok(info, 'DSH did not exit after SIGKILL')
+  proc.exitInfo = info
+  assert.equal(info.signal, 'SIGKILL', 'DSH was not terminated by SIGKILL: ' + JSON.stringify(info))
+  runtime.dsh = null
+  runtime.api = null
+  return info
+}
+
+async function cleanup() {
+  try {
+    await stopDshGraceful()
+  } catch {}
+  const model = runtime.model
+  if (model) {
+    if (!model.exitInfo) {
+      model.child.kill('SIGTERM')
+      const info = await withTimeout(model.exit, 5000)
+      if (info) {
+        model.exitInfo = info
+      } else {
+        model.child.kill('SIGKILL')
+        const killed = await withTimeout(model.exit, 3000)
+        if (killed) model.exitInfo = killed
+      }
+    }
+    runtime.model = null
+  }
+}
+
+async function ensureSeats(scenarioId, execCapacity) {
+  const view = await runtime.api.bootstrap()
+  const seats = view.snapshot.seats ?? {}
+  if (!seats.seat_exec) {
+    await submitCommand('seat.bind', {
+      seatId: 'seat_exec',
+      sessionId: runtime.sessions.exec,
+      label: 'Scripted Executor',
+      roles: ['backend'],
+      capacity: { maxRuns: execCapacity },
+    }, operationId(scenarioId, 'bind_exec'))
+  }
+  if (!seats.seat_review) {
+    await submitCommand('seat.bind', {
+      seatId: 'seat_review',
+      sessionId: runtime.sessions.review,
+      label: 'Scripted Reviewer',
+      roles: ['review'],
+      capacity: { maxRuns: 1 },
+    }, operationId(scenarioId, 'bind_review'))
+  }
+  await submitCommand('seat.roles', {
+    seatId: 'seat_exec',
+    capacity: { maxRuns: execCapacity },
+  }, operationId(scenarioId, 'exec_capacity'))
+  await submitCommand('seat.roles', {
+    seatId: 'seat_review',
+    capacity: { maxRuns: 1 },
+  }, operationId(scenarioId, 'review_capacity'))
+}
+
+async function createPlan(scenarioId, { title, items }) {
+  const objective = await submitCommand('objective.create', {
+    title,
+    brief: 'M1-8 scripted-model end-to-end verification',
+    risk: 'low',
+  }, operationId(scenarioId, 'objective'))
+  const plan = await submitCommand('plan.submit', {
+    objectiveId: objective.data.objectiveId,
+    items,
+  }, operationId(scenarioId, 'plan'))
+  return {
+    objectiveId: objective.data.objectiveId,
+    planId: plan.data.planId,
+    items: plan.data.items,
+    autoAssignments: plan.data.autoAssignments ?? [],
+  }
+}
+
+function requireRunId(plan, itemId) {
+  const assignment = plan.autoAssignments.find(item => item.workItemId === itemId)
+  if (!assignment?.runId) throw new Error('plan did not auto-assign work item ' + itemId)
+  return assignment.runId
+}
+
+function workItem(key, title, dependencies = []) {
+  return {
+    key,
+    title,
+    brief: title + ' using the deterministic scripted model.',
+    acceptanceCriteria: [title + ' is recorded with a report and review'],
+    requiredRole: 'backend',
+    dependencies,
+    risk: 'low',
+  }
+}
+
+async function waitForItemsDone(scenarioId, itemIds, timeoutMs = 90000) {
+  const deadline = Date.now() + timeoutMs
+  let last = []
+  while (Date.now() < deadline) {
+    const view = await runtime.api.bootstrap()
+    last = itemIds.map(itemId => {
+      const item = view.snapshot.workItems[itemId]
+      return itemId + ':' + (item?.state ?? 'missing')
+        + (item?.waitingOn ? '/' + item.waitingOn.kind + (item.waitingOn.reason ? ':' + item.waitingOn.reason : '') : '')
+    })
+    if (itemIds.every(itemId => view.snapshot.workItems[itemId]?.state === 'done')) return view
+    await sleep(300)
+  }
+  throw new Error('Timed out waiting for ' + scenarioId + ' items done: ' + last.join(', '))
+}
+
+function countEvents(aggregate, type, key, value) {
+  let count = 0
+  for (const event of aggregate.events ?? []) {
+    if (event.type === type && event.payload?.[key] === value) count += 1
+  }
+  return count
+}
+
+function readAggregate() {
+  const path = join(homeDir, 'storages', 'dsh_session_matrix_next_core.json')
+  const document = JSON.parse(readFileSync(path, 'utf8'))
+  return document.tables.projects['project/project_default']
+}
+
+function byRunId(a, b) {
+  if (a.runId < b.runId) return -1
+  if (a.runId > b.runId) return 1
+  return 0
+}
+
+async function verifyCompleted(scenarioId, itemIds, attemptsByRun = {}) {
+  const view = await runtime.api.bootstrap()
+  const items = itemIds.map(itemId => view.snapshot.workItems[itemId])
+  const runs = Object.values(view.snapshot.runs).filter(run => itemIds.includes(run.workItemId))
+  const executeRuns = runs.filter(run => run.kind === 'execute')
+  const reviewRuns = runs.filter(run => run.kind === 'review')
+  const effects = view.outbox.filter(effect => runs.some(run => run.id === effect.payload?.runId))
+  const effectsByRun = new Map()
+  for (const effect of effects) {
+    const runId = effect.payload?.runId
+    if (!effectsByRun.has(runId)) effectsByRun.set(runId, [])
+    effectsByRun.get(runId).push(effect)
+  }
+
+  const auditWaitStarted = Date.now()
+  const audit = await waitFor(`${scenarioId}: both sessions idle after completion`, () => {
+    const value = readJsonFile(auditPath)
+    if (!value || Date.parse(value.at) < auditWaitStarted) return null
+    const execState = value.sessions?.exec?.sessionState
+    const reviewState = value.sessions?.review?.sessionState
+    return execState?.idle === true && reviewState?.idle === true ? value : null
+  }, 30000, 300)
+
+  const control = await readModelControl()
+  const aggregate = readAggregate()
+  const checks = []
+  const openExceptions = Object.values(view.snapshot.exceptions ?? {})
+    .filter(exception => exception.state === 'open')
+  const runIds = runs.map(run => run.id).sort()
+
+  addCheck(checks, 'all work items are done', items.map(item => item?.state ?? null), itemIds.map(() => 'done'))
+  addCheck(checks, 'review cycles', items.map(item => item?.reviewCycles ?? null), itemIds.map(() => 1))
+  addCheck(checks, 'one execute run per work item', executeRuns.length, itemIds.length)
+  addCheck(checks, 'one review run per work item', reviewRuns.length, itemIds.length)
+  addCheck(checks, 'run attempts', runs.map(run => run.attemptNo).sort((a, b) => a - b), runs.map(() => 1))
+  addCheck(checks, 'run states', runs.map(run => run.state).sort(), runs.map(() => 'settled'))
+  addCheck(checks, 'execute reports are done', executeRuns.map(run => view.snapshot.reports[run.id]?.status ?? null), executeRuns.map(() => 'done'))
+  addCheck(checks, 'review verdicts are pass', reviewRuns.map(run => view.snapshot.verdicts[run.id]?.verdict ?? null), reviewRuns.map(() => 'pass'))
+  addCheck(checks, 'no open exceptions', openExceptions, [])
+
+  addCheck(
+    checks,
+    'one delivery effect per run',
+    runs.map(run => ({ runId: run.id, count: effectsByRun.get(run.id)?.length ?? 0 })).sort(byRunId),
+    runs.map(run => ({ runId: run.id, count: 1 })).sort(byRunId),
+  )
+  addCheck(
+    checks,
+    'delivery effects are done',
+    runs.map(run => ({ runId: run.id, state: effectsByRun.get(run.id)?.[0]?.state ?? null })).sort(byRunId),
+    runs.map(run => ({ runId: run.id, state: 'done' })).sort(byRunId),
+  )
+  addCheck(
+    checks,
+    'delivery effect attempts',
+    runs.map(run => ({ runId: run.id, attempts: effectsByRun.get(run.id)?.[0]?.attempts ?? null })).sort(byRunId),
+    runs.map(run => ({ runId: run.id, attempts: attemptsByRun[run.id] ?? 1 })).sort(byRunId),
+  )
+
+  const auditEvidence = []
+  for (const run of [...runs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const effect = effectsByRun.get(run.id)?.[0] ?? null
+    const role = run.kind === 'review' ? 'review' : 'exec'
+    const target = audit.sessions?.[role] ?? null
+    const rpcId = effect ? `smn-deliver:${effect.id}` : null
+    const targetUser = rpcId ? target?.counts?.[rpcId] ?? 0 : 0
+    const targetInbox = rpcId ? target?.inboxCounts?.[rpcId] ?? 0 : 0
+    const userTotal = rpcId
+      ? (audit.sessions?.exec?.counts?.[rpcId] ?? 0) + (audit.sessions?.review?.counts?.[rpcId] ?? 0)
+      : 0
+    const inboxTotal = rpcId
+      ? (audit.sessions?.exec?.inboxCounts?.[rpcId] ?? 0) + (audit.sessions?.review?.inboxCounts?.[rpcId] ?? 0)
+      : 0
+    addCheck(
+      checks,
+      `delivery message once for ${run.kind} ${run.id}`,
+      { targetUser, targetInbox, userTotal, inboxTotal },
+      { targetUser: 1, targetInbox: 1, userTotal: 1, inboxTotal: 1 },
+    )
+    const expectedTools = run.kind === 'review'
+      ? { 'matrix_work:read': 1, matrix_review: 1 }
+      : { 'matrix_work:read': 1, 'matrix_work:report': 1 }
+    const actualTools = target?.toolCallsByRun?.[run.id] ?? {}
+    addCheck(checks, `scripted model tool calls for ${run.kind} ${run.id}`, actualTools, expectedTools)
+    auditEvidence.push({
+      runId: run.id,
+      kind: run.kind,
+      targetSession: role,
+      rpcId,
+      userMessages: targetUser,
+      inboxSplices: targetInbox,
+      userMessageTotal: userTotal,
+      inboxSpliceTotal: inboxTotal,
+      toolCalls: actualTools,
+    })
+  }
+
+  const deliveredCounts = runs.map(run => ({
+    runId: run.id,
+    type: 'run.delivered',
+    count: countEvents(aggregate, 'run.delivered', 'runId', run.id),
+  })).sort(byRunId)
+  addCheck(
+    checks,
+    'one run.delivered event per run',
+    deliveredCounts,
+    runs.map(run => ({ runId: run.id, type: 'run.delivered', count: 1 })).sort(byRunId),
+  )
+  const reportedCounts = executeRuns.map(run => ({
+    runId: run.id,
+    type: 'run.reported',
+    count: countEvents(aggregate, 'run.reported', 'runId', run.id),
+  })).sort(byRunId)
+  addCheck(
+    checks,
+    'one run.reported event per execute run',
+    reportedCounts,
+    executeRuns.map(run => ({ runId: run.id, type: 'run.reported', count: 1 })).sort(byRunId),
+  )
+  const verdictCounts = reviewRuns.map(run => ({
+    runId: run.id,
+    type: 'review.completed',
+    count: countEvents(aggregate, 'review.completed', 'reviewRunId', run.id),
+  })).sort(byRunId)
+  addCheck(
+    checks,
+    'one review.completed event per review run',
+    verdictCounts,
+    reviewRuns.map(run => ({ runId: run.id, type: 'review.completed', count: 1 })).sort(byRunId),
+  )
+
+  const workOrders = control.workOrders.filter(order => runIds.includes(order.runId))
+  addCheck(
+    checks,
+    'scripted model saw every run',
+    [...new Set(workOrders.map(order => order.runId))].sort(),
+    runIds,
+  )
+
+  const autoResume = {
+    exec: audit.sessions?.exec?.autoResumeContinuations ?? 0,
+    review: audit.sessions?.review?.autoResumeContinuations ?? 0,
+  }
+  const data = {
+    revision: view.revision,
+    lastSeq: view.lastSeq,
+    items: items.map(item => ({
+      id: item.id,
+      title: item.title,
+      state: item.state,
+      reviewCycles: item.reviewCycles,
+    })),
+    runs: runs.map(run => ({
+      id: run.id,
+      kind: run.kind,
+      state: run.state,
+      attemptNo: run.attemptNo,
+      workItemId: run.workItemId,
+    })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    reports: executeRuns.map(run => ({
+      runId: run.id,
+      status: view.snapshot.reports[run.id]?.status ?? null,
+    })),
+    verdicts: reviewRuns.map(run => ({
+      runId: run.id,
+      verdict: view.snapshot.verdicts[run.id]?.verdict ?? null,
+    })),
+    deliveryEffects: runs.map(run => {
+      const effect = effectsByRun.get(run.id)?.[0]
+      return {
+        runId: run.id,
+        effectId: effect?.id ?? null,
+        state: effect?.state ?? null,
+        attempts: effect?.attempts ?? null,
+      }
+    }).sort(byRunId),
+    deliveries: auditEvidence.sort(byRunId),
+    eventCounts: [...deliveredCounts, ...reportedCounts, ...verdictCounts]
+      .sort((a, b) => (a.runId + a.type).localeCompare(b.runId + b.type)),
+    scriptedModel: {
+      totalRequests: control.requests,
+      workOrders: workOrders.sort(byRunId),
+    },
+    autoResumeContinuations: autoResume,
+    openExceptions: openExceptions.length,
+    sessionsIdleAfterCompletion: true,
+  }
+  return { checks, data }
+}
+
+function finishScenario(scenarioId, title, data, checks) {
+  const normalized = checks.map(check => ({
+    ...check,
+    name: scenarioId + ': ' + check.name,
+  }))
+  const failed = normalized.filter(check => !check.passed)
+  evidence.scenarios.push({
+    id: scenarioId,
+    title,
+    result: failed.length === 0 ? 'pass' : 'fail',
+    checks: normalized,
+    data,
+  })
+  writeEvidence()
+  if (failed.length > 0) {
+    console.error('[m1-8] FAIL ' + scenarioId + ': ' + failed.length + '/' + normalized.length + ' checks failed')
+    for (const check of failed.slice(0, 10)) {
+      console.error('  - ' + check.name)
+      console.error('    actual=' + JSON.stringify(check.actual))
+      console.error('    expected=' + JSON.stringify(check.expected))
+    }
+    throw new Error('M1-8 scenario failed: ' + scenarioId)
+  }
+  line('PASS ' + scenarioId + ' (' + normalized.length + ' checks)')
+}
+
+async function scenarioBaseline() {
+  const scenarioId = 'baseline'
+  line('scenario: ' + scenarioId)
+  await setModelMode('baseline')
+  await ensureSeats(scenarioId, 1)
+  const plan = await createPlan(scenarioId, {
+    title: 'M1-8 baseline',
+    items: [
+      workItem('implement', 'Implement scripted feature'),
+      workItem('verify', 'Verify scripted feature', ['implement']),
+    ],
+  })
+  assert.equal(plan.autoAssignments.length, 1, 'baseline plan should auto-assign only the first ready item')
+  const itemIds = plan.items.map(item => item.workItemId)
+  await waitForItemsDone(scenarioId, itemIds)
+  const completion = await verifyCompleted(scenarioId, itemIds)
+  const checks = []
+  addCheck(checks, 'initial auto-assignments', plan.autoAssignments.length, 1)
+  addCheck(checks, 'auto-resume continuations', completion.data.autoResumeContinuations, { exec: 0, review: 0 })
+  checks.push(...completion.checks)
+  finishScenario(scenarioId, '无崩溃目标→计划→执行→评审→完成', {
+    objectiveId: plan.objectiveId,
+    planId: plan.planId,
+    initialAutoAssignments: plan.autoAssignments,
+    crash: null,
+    ...completion.data,
+  }, checks)
+}
+
+async function scenarioCrashAfterDelivery() {
+  const scenarioId = 'crash-after-delivery'
+  line('scenario: ' + scenarioId)
+  await setModelMode('hold-work-order-response')
+  await ensureSeats(scenarioId, 1)
+  const autoResumeBefore = autoResumeCounts(readJsonFile(auditPath))
+  const plan = await createPlan(scenarioId, {
+    title: 'M1-8 crash after delivery',
+    items: [workItem('one', 'Deliver then crash')],
+  })
+  assert.equal(plan.autoAssignments.length, 1, 'single item should auto-assign')
+  const itemId = plan.items[0].workItemId
+  const runId = requireRunId(plan, itemId)
+  await waitFor(`${scenarioId}: delivery recorded and first model response held`, async () => {
+    const [view, control] = await Promise.all([runtime.api.bootstrap(), readModelControl()])
+    const item = view.snapshot.workItems[itemId]
+    const run = view.snapshot.runs[runId]
+    const effect = view.outbox.find(candidate => candidate.payload?.runId === runId)
+    const held = control.held
+    if (
+      item?.state === 'assigned'
+      && run?.state === 'delivered'
+      && effect?.state === 'done'
+      && effect?.attempts === 1
+      && held?.runId === runId
+      && held.mode === 'hold-work-order-response'
+      && held.final === false
+    ) return true
+    return null
+  }, 60000, 200)
+  await sleep(700)
+  const viewBefore = await runtime.api.bootstrap()
+  const controlBefore = await readModelControl()
+  const auditBefore = readJsonFile(auditPath)
+  const effectBefore = viewBefore.outbox.find(candidate => candidate.payload?.runId === runId)
+  const crashAt = new Date().toISOString()
+  const crash = await crashDsh()
+  await startDshAndConnect('none')
+  await waitForItemsDone(scenarioId, [itemId])
+  const completion = await verifyCompleted(scenarioId, [itemId])
+  const checks = []
+  addCheck(checks, 'initial auto-assignments', plan.autoAssignments.length, 1)
+  addCheck(checks, 'pre-crash item state', viewBefore.snapshot.workItems[itemId]?.state ?? null, 'assigned')
+  addCheck(checks, 'pre-crash run state', viewBefore.snapshot.runs[runId]?.state ?? null, 'delivered')
+  addCheck(
+    checks,
+    'pre-crash delivery effect',
+    { state: effectBefore?.state ?? null, attempts: effectBefore?.attempts ?? null },
+    { state: 'done', attempts: 1 },
+  )
+  addCheck(checks, 'pre-crash report absent', viewBefore.snapshot.reports[runId] ?? null, null)
+  addCheck(
+    checks,
+    'pre-crash hold',
+    controlBefore.held
+      ? {
+          mode: controlBefore.held.mode,
+          runId: controlBefore.held.runId,
+          tool: controlBefore.held.tool,
+          final: controlBefore.held.final,
+        }
+      : null,
+    { mode: 'hold-work-order-response', runId, tool: 'matrix_work', final: false },
+  )
+  addCheck(checks, 'crash signal', crash.signal, 'SIGKILL')
+  addCheck(
+    checks,
+    'auto-resume resumed the interrupted turn',
+    autoResumeDelta(autoResumeBefore, completion.data.autoResumeContinuations),
+    { exec: 1, review: 0 },
+  )
+  checks.push(...completion.checks)
+  finishScenario(scenarioId, '投递后、模型响应前杀进程，重启自动续跑', {
+    objectiveId: plan.objectiveId,
+    planId: plan.planId,
+    crash: {
+      stage: 'after-delivery',
+      signal: crash.signal,
+      at: crashAt,
+      modelHold: 'hold-work-order-response',
+      modelHeld: controlBefore.held,
+      pre: {
+        itemState: viewBefore.snapshot.workItems[itemId]?.state ?? null,
+        runState: viewBefore.snapshot.runs[runId]?.state ?? null,
+        deliveryEffect: effectBefore
+          ? { state: effectBefore.state, attempts: effectBefore.attempts }
+          : null,
+        reportPresent: Boolean(viewBefore.snapshot.reports[runId]),
+        autoResume: autoResumeCounts(auditBefore),
+      },
+    },
+    ...completion.data,
+  }, checks)
+}
+
+async function scenarioCrashBeforeReport() {
+  const scenarioId = 'crash-before-report'
+  line('scenario: ' + scenarioId)
+  await setModelMode('hold-final-tool-response')
+  await ensureSeats(scenarioId, 1)
+  const autoResumeBefore = autoResumeCounts(readJsonFile(auditPath))
+  const plan = await createPlan(scenarioId, {
+    title: 'M1-8 crash before report',
+    items: [workItem('one', 'Report then crash')],
+  })
+  assert.equal(plan.autoAssignments.length, 1, 'single item should auto-assign')
+  const itemId = plan.items[0].workItemId
+  const runId = requireRunId(plan, itemId)
+  await waitFor(`${scenarioId}: report tool call response held`, async () => {
+    const [view, control] = await Promise.all([runtime.api.bootstrap(), readModelControl()])
+    const item = view.snapshot.workItems[itemId]
+    const run = view.snapshot.runs[runId]
+    const effect = view.outbox.find(candidate => candidate.payload?.runId === runId)
+    const held = control.held
+    if (
+      item?.state === 'assigned'
+      && run?.state === 'delivered'
+      && effect?.state === 'done'
+      && effect?.attempts === 1
+      && view.snapshot.reports[runId] === undefined
+      && held?.runId === runId
+      && held.mode === 'hold-final-tool-response'
+      && held.final === true
+      && held.tool === 'matrix_work'
+    ) return true
+    return null
+  }, 60000, 200)
+  await sleep(700)
+  const auditBefore = await waitFor(`${scenarioId}: read tool call visible before crash`, () => {
+    const value = readJsonFile(auditPath)
+    const calls = value?.sessions?.exec?.toolCallsByRun?.[runId]
+    if (calls?.['matrix_work:read'] === 1 && !calls?.['matrix_work:report']) return value
+    return null
+  }, 10000, 250)
+  const viewBefore = await runtime.api.bootstrap()
+  const controlBefore = await readModelControl()
+  const effectBefore = viewBefore.outbox.find(candidate => candidate.payload?.runId === runId)
+  const crashAt = new Date().toISOString()
+  const crash = await crashDsh()
+  await startDshAndConnect('none')
+  await waitForItemsDone(scenarioId, [itemId])
+  const completion = await verifyCompleted(scenarioId, [itemId])
+  const checks = []
+  addCheck(checks, 'initial auto-assignments', plan.autoAssignments.length, 1)
+  addCheck(checks, 'pre-crash item state', viewBefore.snapshot.workItems[itemId]?.state ?? null, 'assigned')
+  addCheck(checks, 'pre-crash run state', viewBefore.snapshot.runs[runId]?.state ?? null, 'delivered')
+  addCheck(
+    checks,
+    'pre-crash delivery effect',
+    { state: effectBefore?.state ?? null, attempts: effectBefore?.attempts ?? null },
+    { state: 'done', attempts: 1 },
+  )
+  addCheck(checks, 'pre-crash report absent', viewBefore.snapshot.reports[runId] ?? null, null)
+  addCheck(
+    checks,
+    'pre-crash read call',
+    {
+      read: auditBefore.sessions?.exec?.toolCallsByRun?.[runId]?.['matrix_work:read'] ?? 0,
+      report: auditBefore.sessions?.exec?.toolCallsByRun?.[runId]?.['matrix_work:report'] ?? 0,
+    },
+    { read: 1, report: 0 },
+  )
+  addCheck(
+    checks,
+    'pre-crash hold',
+    controlBefore.held
+      ? {
+          mode: controlBefore.held.mode,
+          runId: controlBefore.held.runId,
+          tool: controlBefore.held.tool,
+          final: controlBefore.held.final,
+        }
+      : null,
+    { mode: 'hold-final-tool-response', runId, tool: 'matrix_work', final: true },
+  )
+  addCheck(checks, 'crash signal', crash.signal, 'SIGKILL')
+  addCheck(
+    checks,
+    'auto-resume resumed the interrupted turn',
+    autoResumeDelta(autoResumeBefore, completion.data.autoResumeContinuations),
+    { exec: 1, review: 0 },
+  )
+  checks.push(...completion.checks)
+  finishScenario(scenarioId, '汇报前杀进程，重启不重复汇报并自动完成', {
+    objectiveId: plan.objectiveId,
+    planId: plan.planId,
+    crash: {
+      stage: 'before-report',
+      signal: crash.signal,
+      at: crashAt,
+      modelHold: 'hold-final-tool-response',
+      modelHeld: controlBefore.held,
+      pre: {
+        itemState: viewBefore.snapshot.workItems[itemId]?.state ?? null,
+        runState: viewBefore.snapshot.runs[runId]?.state ?? null,
+        deliveryEffect: effectBefore
+          ? { state: effectBefore.state, attempts: effectBefore.attempts }
+          : null,
+        reportPresent: Boolean(viewBefore.snapshot.reports[runId]),
+        toolCalls: {
+          read: auditBefore.sessions?.exec?.toolCallsByRun?.[runId]?.['matrix_work:read'] ?? 0,
+          report: auditBefore.sessions?.exec?.toolCallsByRun?.[runId]?.['matrix_work:report'] ?? 0,
+        },
+        autoResume: autoResumeCounts(auditBefore),
+      },
+    },
+    ...completion.data,
+  }, checks)
+}
+
+async function scenarioCrashBeforeDelivery() {
+  const scenarioId = 'crash-before-delivery'
+  line('scenario: ' + scenarioId)
+  const autoResumeBefore = autoResumeCounts(readJsonFile(auditPath))
+  await stopDshGraceful()
+  await startDshAndConnect('block-first-prompt')
+  await setModelMode('baseline')
+  await ensureSeats(scenarioId, 2)
+  const plan = await createPlan(scenarioId, {
+    title: 'M1-8 crash before delivery',
+    items: [
+      workItem('one', 'First delivery crash'),
+      workItem('two', 'Second delivery waits'),
+    ],
+  })
+  assert.equal(plan.autoAssignments.length, 2, 'two independent items with capacity 2 should both auto-assign')
+  const itemIds = plan.items.map(item => item.workItemId)
+  const runIds = plan.autoAssignments.map(item => item.runId)
+  const snapshot = await waitFor(`${scenarioId}: first prompt blocked and second effect pending`, async () => {
+    const state = readJsonFile(probeStatePath)
+    if (state?.phase !== 'blocking-first-prompt') return null
+    const view = await runtime.api.bootstrap()
+    const blockedEffect = view.outbox.find(effect => `smn-deliver:${effect.id}` === state.requestId)
+    if (!blockedEffect) return null
+    const blockedRunId = blockedEffect.payload?.runId
+    const otherRunId = runIds.find(candidate => candidate !== blockedRunId)
+    const blockedRun = view.snapshot.runs[blockedRunId]
+    const otherRun = view.snapshot.runs[otherRunId]
+    const currentBlockedEffect = view.outbox.find(effect => effect.id === blockedEffect.id)
+    const otherEffect = view.outbox.find(effect => effect.payload?.runId === otherRunId)
+    const allAssigned = itemIds.every(itemId => view.snapshot.workItems[itemId]?.state === 'assigned')
+    if (
+      allAssigned
+      && blockedRun?.state === 'dispatching'
+      && otherRun?.state === 'queued'
+      && currentBlockedEffect?.state === 'inflight'
+      && currentBlockedEffect?.attempts === 1
+      && otherEffect?.state === 'pending'
+      && otherEffect?.attempts === 0
+    ) {
+      return {
+        state,
+        view,
+        blockedRunId,
+        otherRunId,
+        blockedEffect: currentBlockedEffect,
+        otherEffect,
+      }
+    }
+    return null
+  }, 60000, 200)
+  const auditBefore = readJsonFile(auditPath)
+  const controlBefore = await readModelControl()
+  const blockedRpcId = `smn-deliver:${snapshot.blockedEffect.id}`
+  const preUserCount = auditBefore?.sessions?.exec?.counts?.[blockedRpcId] ?? 0
+  const preInboxCount = auditBefore?.sessions?.exec?.inboxCounts?.[blockedRpcId] ?? 0
+  const preWorkOrders = controlBefore.workOrders.filter(order => runIds.includes(order.runId))
+  const crashAt = new Date().toISOString()
+  const crash = await crashDsh()
+  await startDshAndConnect('none')
+  await waitForItemsDone(scenarioId, itemIds)
+  const completion = await verifyCompleted(scenarioId, itemIds, {
+    [snapshot.blockedRunId]: 2,
+  })
+  const checks = []
+  addCheck(checks, 'initial auto-assignments', plan.autoAssignments.length, 2)
+  addCheck(
+    checks,
+    'pre-crash item states',
+    itemIds.map(itemId => viewState(snapshot.view, itemId)),
+    itemIds.map(() => 'assigned'),
+  )
+  addCheck(
+    checks,
+    'pre-crash run states',
+    {
+      blocked: snapshot.view.snapshot.runs[snapshot.blockedRunId]?.state ?? null,
+      other: snapshot.view.snapshot.runs[snapshot.otherRunId]?.state ?? null,
+    },
+    { blocked: 'dispatching', other: 'queued' },
+  )
+  addCheck(
+    checks,
+    'pre-crash delivery effects',
+    {
+      blocked: { state: snapshot.blockedEffect.state, attempts: snapshot.blockedEffect.attempts },
+      other: { state: snapshot.otherEffect.state, attempts: snapshot.otherEffect.attempts },
+    },
+    {
+      blocked: { state: 'inflight', attempts: 1 },
+      other: { state: 'pending', attempts: 0 },
+    },
+  )
+  addCheck(
+    checks,
+    'pre-crash probe state',
+    { phase: snapshot.state.phase, requestIdMatches: snapshot.state.requestId === blockedRpcId },
+    { phase: 'blocking-first-prompt', requestIdMatches: true },
+  )
+  addCheck(
+    checks,
+    'prompt was not accepted by DSH',
+    { userMessages: preUserCount, inboxSplices: preInboxCount },
+    { userMessages: 0, inboxSplices: 0 },
+  )
+  addCheck(checks, 'no model request for the blocked runs', preWorkOrders.length, 0)
+  addCheck(checks, 'crash signal', crash.signal, 'SIGKILL')
+  addCheck(
+    checks,
+    'no auto-resume without an accepted turn',
+    autoResumeDelta(autoResumeBefore, completion.data.autoResumeContinuations),
+    { exec: 0, review: 0 },
+  )
+  checks.push(...completion.checks)
+  finishScenario(scenarioId, '投递前/中杀进程：pending 与 inflight 均恢复且只投递一次', {
+    objectiveId: plan.objectiveId,
+    planId: plan.planId,
+    blockedRunId: snapshot.blockedRunId,
+    otherRunId: snapshot.otherRunId,
+    crash: {
+      stage: 'before-delivery',
+      signal: crash.signal,
+      at: crashAt,
+      probePhase: snapshot.state.phase,
+      pre: {
+        itemStates: itemIds.map(itemId => ({ itemId, state: viewState(snapshot.view, itemId) })),
+        runStates: {
+          blocked: snapshot.view.snapshot.runs[snapshot.blockedRunId]?.state ?? null,
+          other: snapshot.view.snapshot.runs[snapshot.otherRunId]?.state ?? null,
+        },
+        deliveryEffects: {
+          blocked: { state: snapshot.blockedEffect.state, attempts: snapshot.blockedEffect.attempts },
+          other: { state: snapshot.otherEffect.state, attempts: snapshot.otherEffect.attempts },
+        },
+        dshHistory: { userMessages: preUserCount, inboxSplices: preInboxCount },
+        modelWorkOrdersForBlockedRuns: preWorkOrders.length,
+        autoResume: autoResumeCounts(auditBefore),
+      },
+    },
+    ...completion.data,
+  }, checks)
+}
+
+function viewState(view, itemId) {
+  return view.snapshot.workItems[itemId]?.state ?? null
+}
+
+async function scenarioCrashAfterAcceptedPrompt() {
+  const scenarioId = 'crash-after-accepted-prompt'
+  line('scenario: ' + scenarioId)
+  const autoResumeBefore = autoResumeCounts(readJsonFile(auditPath))
+  await stopDshGraceful()
+  await startDshAndConnect('accept-then-block')
+  await setModelMode('hold-work-order-response')
+  await ensureSeats(scenarioId, 1)
+  const plan = await createPlan(scenarioId, {
+    title: 'M1-8 crash after accepted prompt',
+    items: [workItem('one', 'Accepted prompt crash')],
+  })
+  assert.equal(plan.autoAssignments.length, 1, 'single item should auto-assign')
+  const itemId = plan.items[0].workItemId
+  const runId = requireRunId(plan, itemId)
+  const snapshot = await waitFor(`${scenarioId}: prompt accepted, message recorded and model held`, async () => {
+    const state = readJsonFile(probeStatePath)
+    if (state?.phase !== 'accepted-first-prompt') return null
+    const [view, control] = await Promise.all([runtime.api.bootstrap(), readModelControl()])
+    const item = view.snapshot.workItems[itemId]
+    const run = view.snapshot.runs[runId]
+    const effect = view.outbox.find(candidate => candidate.payload?.runId === runId)
+    if (!effect) return null
+    const rpcId = `smn-deliver:${effect.id}`
+    const audit = readJsonFile(auditPath)
+    const userMessages = audit?.sessions?.exec?.counts?.[rpcId] ?? 0
+    const inboxSplices = audit?.sessions?.exec?.inboxCounts?.[rpcId] ?? 0
+    const held = control.held
+    if (
+      item?.state === 'assigned'
+      && run?.state === 'dispatching'
+      && effect.state === 'inflight'
+      && effect.attempts === 1
+      && state.requestId === rpcId
+      && held?.runId === runId
+      && held.mode === 'hold-work-order-response'
+      && held.final === false
+      && userMessages === 1
+      && inboxSplices === 1
+    ) {
+      return { state, view, control, effect, rpcId, userMessages, inboxSplices }
+    }
+    return null
+  }, 60000, 200)
+  await sleep(700)
+  const auditBefore = await waitFor(`${scenarioId}: accepted message still recorded once`, () => {
+    const value = readJsonFile(auditPath)
+    const user = value?.sessions?.exec?.counts?.[snapshot.rpcId] ?? 0
+    const inbox = value?.sessions?.exec?.inboxCounts?.[snapshot.rpcId] ?? 0
+    return user === 1 && inbox === 1 ? value : null
+  }, 8000, 250)
+  const viewBefore = await runtime.api.bootstrap()
+  const controlBefore = await readModelControl()
+  const effectBefore = viewBefore.outbox.find(candidate => candidate.payload?.runId === runId)
+  const crashAt = new Date().toISOString()
+  const crash = await crashDsh()
+  await startDshAndConnect('none')
+  await waitForItemsDone(scenarioId, [itemId])
+  const completion = await verifyCompleted(scenarioId, [itemId])
+  const checks = []
+  addCheck(checks, 'initial auto-assignments', plan.autoAssignments.length, 1)
+  addCheck(checks, 'pre-crash item state', viewBefore.snapshot.workItems[itemId]?.state ?? null, 'assigned')
+  addCheck(checks, 'pre-crash run state', viewBefore.snapshot.runs[runId]?.state ?? null, 'dispatching')
+  addCheck(
+    checks,
+    'pre-crash delivery effect',
+    { state: effectBefore?.state ?? null, attempts: effectBefore?.attempts ?? null },
+    { state: 'inflight', attempts: 1 },
+  )
+  addCheck(checks, 'pre-crash report absent', viewBefore.snapshot.reports[runId] ?? null, null)
+  addCheck(
+    checks,
+    'prompt accepted and recorded by DSH',
+    {
+      phase: snapshot.state.phase,
+      requestIdMatches: snapshot.state.requestId === snapshot.rpcId,
+      userMessages: auditBefore.sessions?.exec?.counts?.[snapshot.rpcId] ?? 0,
+      inboxSplices: auditBefore.sessions?.exec?.inboxCounts?.[snapshot.rpcId] ?? 0,
+    },
+    {
+      phase: 'accepted-first-prompt',
+      requestIdMatches: true,
+      userMessages: 1,
+      inboxSplices: 1,
+    },
+  )
+  addCheck(
+    checks,
+    'pre-crash hold',
+    controlBefore.held
+      ? {
+          mode: controlBefore.held.mode,
+          runId: controlBefore.held.runId,
+          tool: controlBefore.held.tool,
+          final: controlBefore.held.final,
+        }
+      : null,
+    { mode: 'hold-work-order-response', runId, tool: 'matrix_work', final: false },
+  )
+  addCheck(checks, 'crash signal', crash.signal, 'SIGKILL')
+  addCheck(
+    checks,
+    'auto-resume resumed the accepted turn',
+    autoResumeDelta(autoResumeBefore, completion.data.autoResumeContinuations),
+    { exec: 1, review: 0 },
+  )
+  checks.push(...completion.checks)
+  finishScenario(scenarioId, 'DSH 接受 prompt 后、回执写回前杀进程：对账不重投', {
+    objectiveId: plan.objectiveId,
+    planId: plan.planId,
+    crash: {
+      stage: 'after-accepted-prompt',
+      signal: crash.signal,
+      at: crashAt,
+      modelHold: 'hold-work-order-response',
+      modelHeld: controlBefore.held,
+      pre: {
+        itemState: viewBefore.snapshot.workItems[itemId]?.state ?? null,
+        runState: viewBefore.snapshot.runs[runId]?.state ?? null,
+        deliveryEffect: effectBefore
+          ? { state: effectBefore.state, attempts: effectBefore.attempts }
+          : null,
+        reportPresent: Boolean(viewBefore.snapshot.reports[runId]),
+        dshHistory: {
+          userMessages: auditBefore.sessions?.exec?.counts?.[snapshot.rpcId] ?? 0,
+          inboxSplices: auditBefore.sessions?.exec?.inboxCounts?.[snapshot.rpcId] ?? 0,
+        },
+        autoResume: autoResumeCounts(auditBefore),
+      },
+    },
+    ...completion.data,
+  }, checks)
+}
+
+const SCENARIOS = [
+  ['baseline', scenarioBaseline],
+  ['crash-after-delivery', scenarioCrashAfterDelivery],
+  ['crash-before-report', scenarioCrashBeforeReport],
+  ['crash-before-delivery', scenarioCrashBeforeDelivery],
+  ['crash-after-accepted-prompt', scenarioCrashAfterAcceptedPrompt],
+]
+
+async function main() {
+  runtime.modelPort = await freePort()
+  runtime.dshPort = await freePort()
+  while (runtime.dshPort === runtime.modelPort) runtime.dshPort = await freePort()
+  prepareProfile()
+  await startModelServer()
+  await startDshAndConnect('none')
+  for (const [scenarioId, scenario] of SCENARIOS) {
+    if (ONLY && !ONLY.has(scenarioId)) continue
+    await scenario()
+  }
+}
+
+let exitCode = 0
+let succeeded = false
+try {
+  await main()
+  succeeded = true
+  writeEvidence()
+  line('all selected scenarios passed')
+  line('evidence: ' + OUT_PATH)
+} catch (error) {
+  exitCode = 1
+  evidence.error = { message: error?.message ?? String(error) }
+  writeEvidence()
+  console.error('[m1-8] ERROR: ' + (error?.stack ?? error))
+} finally {
+  await cleanup()
+  if (succeeded && !KEEP) {
+    rmSync(root, { recursive: true, force: true })
+  } else {
+    console.log('[m1-8] isolated environment kept at ' + root)
+  }
+}
+process.exitCode = exitCode
