@@ -71,6 +71,8 @@ dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COM
 
 首版**不包含**自动分派、成员会话编排、任务依赖、评审、门禁、任务树等完整方案功能。它们会在安装/更新链路与目标/任务基础稳定后逐步加入。详见 [docs/DETAIL.md](docs/DETAIL.md)。
 
+完整开发路线与验收项见 [docs/ROADMAP.md](docs/ROADMAP.md)；插件面板中的开发目标与 DSH Timeline 会按同一份路线维护。
+
 ## 安全与权限
 
 - 页面 API 仅 owner 可访问；其他身份无法读取或修改目标/任务。
