@@ -25,3 +25,5 @@ Goals and tasks are stored in the plugin's own DSH storage domain as one JSON ag
 `https://github.com/ctomall/dsh-session-matrix-next/releases/latest/download/latest.json`
 
 The manifest contains the package name, version, and exact commit. The DSH Host calls `pluginManager.updateBundle` with a Git spec pinned to that full commit. DSH controls removal, replacement, and rollback; the plugin does not reimplement the installer.
+
+Installation must also use a Git spec pinned to a full commit. DSH identifies an installed Git bundle as updatable only when the saved profile dependency itself names a full commit; a branch or tag install can be viewed but the panel reports that one-click updates are unavailable.

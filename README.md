@@ -14,17 +14,20 @@
 
 ## 安装
 
-在 DSH 的 **Plugins** 页面通过 Git 地址安装，或使用 DSH CLI：
+在 DSH 的 **Plugins** 页面通过 Git 地址安装，或使用 DSH CLI。**当前版本必须固定到完整 commit 安装**，DSH 才会把该安装识别为可一键升级的 Git 安装：
 
 ```sh
-dsh plugin --profile <profile> add 'github:ctomall/dsh-session-matrix-next'
+dsh plugin --profile <profile> add 'github:ctomall/dsh-session-matrix-next#b595db8a80981c7fe5c4c2a88912f752a4d7d41b'
 ```
 
-固定版本的安装方式：
+安装最新版本的示例（自动读取 GitHub Release 清单中的 commit）：
 
 ```sh
-dsh plugin --profile <profile> add 'github:ctomall/dsh-session-matrix-next#<完整 commit SHA>'
+COMMIT=$(curl -fsSL https://github.com/ctomall/dsh-session-matrix-next/releases/latest/download/latest.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).commit))')
+dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COMMIT}"
 ```
+
+> 不能省略 `#<commit>`。DSH 的插件更新只接受固定到 40 位 commit 的 Git 来源；省略 commit 的安装会被 DSH 标记为不可更新，面板会显示“当前安装方式不支持一键升级”。安装后只需在面板中一键升级，不需要再次手动执行安装命令。
 
 安装后在左侧栏打开「会话矩阵 Next」。
 
@@ -53,6 +56,16 @@ dsh plugin --profile <profile> add 'github:ctomall/dsh-session-matrix-next#<完�
   "publishedAt": "2026-12-31T00:00:00Z"
 }
 ```
+
+## 验证记录
+
+首版的安装与真实一键升级验证记录见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。面板效果：
+
+![目标与任务面板](docs/plugin-panel.png)
+
+发现新版本并等待一键升级：
+
+![发现新版本](docs/plugin-panel-update.png)
 
 ## 当前限制
 
