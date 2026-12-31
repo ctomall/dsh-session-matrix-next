@@ -2,8 +2,8 @@ import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
-import { normalizeReport } from './domain/model.js'
-import { buildWorkOrder } from './application/work-order.js'
+import { normalizeReport, normalizeVerdict } from './domain/model.js'
+import { buildWorkOrderForRun } from './application/work-order.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
 export const CORE_TABLE_NAME = 'projects'
@@ -35,6 +35,7 @@ export const OUTBOX_COMMAND_TYPES = new Set([
 export const AGENT_COMMAND_TYPES = new Set([
   'run.activate',
   'run.report',
+  'review.complete',
 ])
 
 const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles'])
@@ -102,7 +103,7 @@ export class CoreService {
     this.store = null
     this.actor = null
     this.seatChangeListeners = new Set()
-    this.agentReportLocks = new Map()
+    this.agentLocks = new Map()
   }
 
   async open() {
@@ -261,6 +262,7 @@ export class CoreService {
       .map(run => {
         const workItem = aggregate.snapshot.workItems[run.workItemId] ?? null
         const report = aggregate.snapshot.reports[run.id] ?? null
+        const verdict = aggregate.snapshot.verdicts[run.id] ?? null
         return {
           runId: run.id,
           workItemId: run.workItemId,
@@ -272,6 +274,8 @@ export class CoreService {
           waitingOn: workItem?.waitingOn ?? null,
           deliveryId: run.deliveryId,
           reportStatus: report?.status ?? null,
+          verdictResult: verdict?.verdict ?? null,
+          reviewCycles: workItem?.reviewCycles ?? null,
           canReport: run.kind === 'execute'
             && report === null
             && (run.state === 'delivered' || run.state === 'active'),
@@ -308,14 +312,16 @@ export class CoreService {
     if (workItem === undefined) {
       throw new CommandError('not_found', '运行引用的工作项不存在：' + run.workItemId)
     }
+    const workOrder = buildWorkOrderForRun({
+      snapshot: aggregate.snapshot,
+      project: aggregate.snapshot.project,
+      workItem,
+      run,
+      deliveryId: run.deliveryId,
+    })
     return {
       seat: seatView(seat),
-      workOrder: buildWorkOrder({
-        project: aggregate.snapshot.project,
-        workItem,
-        run,
-        deliveryId: run.deliveryId,
-      }),
+      workOrder,
       run: {
         id: run.id,
         state: run.state,
@@ -347,6 +353,9 @@ export class CoreService {
       },
       report: aggregate.snapshot.reports[run.id] ?? null,
       verdict: aggregate.snapshot.verdicts[run.id] ?? null,
+      latestReport: workOrder.reportHistory.length > 0
+        ? workOrder.reportHistory[workOrder.reportHistory.length - 1]
+        : null,
     }
   }
 
@@ -359,7 +368,7 @@ export class CoreService {
       throw new CommandError('invalid_command', 'matrix_work report 需要非空的 runId。')
     }
     const runId = input.runId.trim()
-    return this.withAgentReportLock(runId, async () => {
+    return this.withAgentLock(runId, async () => {
       await this.actor.ensureLoaded()
       const aggregate = this.actor.current()
       const seat = requireBoundSeat(aggregate.snapshot, sessionId)
@@ -409,23 +418,102 @@ export class CoreService {
         payload: { runId: run.id, report },
       })
       const after = this.actor.current().snapshot
+      const afterItem = after.workItems[run.workItemId]
       return {
         runId: run.id,
         report: after.reports[run.id] ?? null,
         replayed: false,
         runState: after.runs[run.id]?.state ?? null,
+        workItemState: afterItem?.state ?? null,
+        reviewCycles: afterItem?.reviewCycles ?? null,
       }
     })
   }
 
-  withAgentReportLock(runId, operation) {
-    const previous = this.agentReportLocks.get(runId) ?? Promise.resolve()
+  async agentReview(sessionId, input) {
+    await this.requireOpen()
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      throw new CommandError('invalid_command', 'matrix_review 参数必须是对象。')
+    }
+    if (typeof input.runId !== 'string' || input.runId.trim().length === 0) {
+      throw new CommandError('invalid_command', 'matrix_review 需要非空的 runId。')
+    }
+    const runId = input.runId.trim()
+    return this.withAgentLock(runId, async () => {
+      await this.actor.ensureLoaded()
+      const aggregate = this.actor.current()
+      const seat = requireBoundSeat(aggregate.snapshot, sessionId)
+      const run = aggregate.snapshot.runs[runId]
+      if (run === undefined) {
+        throw new CommandError('not_found', '运行不存在：' + runId)
+      }
+      if (run.seatId !== seat.id) {
+        throw new CommandError('not_your_run', '该运行不属于当前绑定席位。')
+      }
+      if (run.kind !== 'review') {
+        throw new CommandError('invalid_command', 'matrix_review 只接受评审运行；执行汇报请使用 matrix_work report。')
+      }
+      if (run.workItemId === null || !AGENT_VISIBLE_RUN_STATES.has(run.state)) {
+        throw new CommandError('run_not_delivered', '该评审运行尚未投递到当前会话。')
+      }
+      const item = aggregate.snapshot.workItems[run.workItemId]
+      const existing = aggregate.snapshot.verdicts[run.id]
+      if (existing !== undefined) {
+        return {
+          runId: run.id,
+          verdict: existing,
+          replayed: true,
+          runState: run.state,
+          workItemState: item?.state ?? null,
+          reviewCycles: item?.reviewCycles ?? null,
+        }
+      }
+      if (run.state !== 'delivered' && run.state !== 'active') {
+        throw new CommandError('run_not_active', '只有 delivered 或 active 评审运行可以提交结论：' + run.state)
+      }
+      const verdict = normalizeVerdict({
+        verdict: input.verdict,
+        findings: input.findings,
+        severity: input.severity,
+        idempotencyKey: 'matrix_review:verdict:' + run.id,
+      })
+      if (run.state === 'delivered') {
+        await this.submitAgentCommand(sessionId, {
+          type: 'run.activate',
+          operationId: 'agent-activate:' + run.id,
+          payload: { runId: run.id },
+        })
+      }
+      await this.submitAgentCommand(sessionId, {
+        type: 'review.complete',
+        operationId: 'agent-review:' + run.id,
+        payload: {
+          workItemId: run.workItemId,
+          reviewRunId: run.id,
+          ...verdict,
+        },
+      })
+      const after = this.actor.current().snapshot
+      const afterItem = after.workItems[run.workItemId]
+      return {
+        runId: run.id,
+        verdict: after.verdicts[run.id] ?? null,
+        replayed: false,
+        runState: after.runs[run.id]?.state ?? null,
+        workItemState: afterItem?.state ?? null,
+        reviewCycles: afterItem?.reviewCycles ?? null,
+      }
+    })
+  }
+
+  withAgentLock(runId, operation) {
+    const previous = this.agentLocks.get(runId) ?? Promise.resolve()
     const run = previous.then(operation, operation)
     const queued = run.catch(() => {})
-    this.agentReportLocks.set(runId, queued)
+    this.agentLocks.set(runId, queued)
     return run.finally(() => {
-      if (this.agentReportLocks.get(runId) === queued) {
-        this.agentReportLocks.delete(runId)
+      if (this.agentLocks.get(runId) === queued) {
+        this.agentLocks.delete(runId)
       }
     })
   }
@@ -435,7 +523,7 @@ export class CoreService {
     this.storageHandle = null
     this.store = null
     this.actor = null
-    this.agentReportLocks.clear()
+    this.agentLocks.clear()
     this.seatChangeListeners.clear()
     if (handle !== null) await handle.close()
   }

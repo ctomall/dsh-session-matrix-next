@@ -190,7 +190,8 @@ test('matrix_work report validates first, activates a delivered run and replays 
 
     const result = await engine.agentWorkReport(session.sessionId, validReport(runId))
     assert.equal(result.replayed, false)
-    assert.equal(result.runState, 'reported')
+    assert.equal(result.runState, 'settled')
+    assert.equal(result.workItemState, 'review')
     assert.equal(result.report.status, 'done')
     assert.equal(result.report.summary, 'implemented the item')
     assert.deepEqual(result.report.artifacts, [{ path: 'src/a.js', description: 'implementation' }])
@@ -200,11 +201,15 @@ test('matrix_work report validates first, activates a delivered run and replays 
     assert.equal(result.report.idempotencyKey, 'matrix_work:report:' + runId)
 
     view = await engine.bootstrap()
-    assert.equal(view.snapshot.runs[runId].state, 'reported')
+    assert.equal(view.snapshot.runs[runId].state, 'settled')
     assert.equal(view.snapshot.workItems[item.data.workItemId].state, 'review')
     const deliverEvents = engine.actor.current().events
-      .filter(event => event.payload.runId === runId && (event.type === 'run.activated' || event.type === 'run.reported'))
+      .filter(event => (
+        event.payload.runId === runId
+        && (event.type === 'run.activated' || event.type === 'run.reported' || event.type === 'run.settled')
+      ))
     assert.deepEqual(deliverEvents.map(event => event.actor), [
+      { kind: 'agent', id: session.sessionId },
       { kind: 'agent', id: session.sessionId },
       { kind: 'agent', id: session.sessionId },
     ])
@@ -213,7 +218,7 @@ test('matrix_work report validates first, activates a delivered run and replays 
       summary: 'a different summary must not replace the stored report',
     }))
     assert.equal(replay.replayed, true)
-    assert.equal(replay.runState, 'reported')
+    assert.equal(replay.runState, 'settled')
     assert.equal(replay.report.summary, 'implemented the item')
     assert.deepEqual(replay.report.checks, [
       { name: 'tests', status: 'pass', detail: 'pnpm test' },
@@ -236,7 +241,8 @@ test('matrix_work report supports blocked work with a required reason', async ()
       checks: [{ name: 'credentials', status: 'skipped', detail: 'not available' }],
     })
     assert.equal(result.replayed, false)
-    assert.equal(result.runState, 'reported')
+    assert.equal(result.runState, 'settled')
+    assert.equal(result.workItemState, 'blocked')
     assert.equal(result.report.status, 'blocked')
     assert.equal(result.report.blockedReason, 'missing API key')
     assert.deepEqual(result.report.checks, [
@@ -251,7 +257,7 @@ test('matrix_work report supports blocked work with a required reason', async ()
       reason: 'missing API key',
       refId: runId,
     })
-    assert.equal(view.snapshot.runs[runId].state, 'reported')
+    assert.equal(view.snapshot.runs[runId].state, 'settled')
 
     const replay = await engine.agentWorkReport(session.sessionId, {
       runId,
@@ -283,7 +289,7 @@ test('concurrent matrix_work reports serialize to one stored report and one repl
     assert.equal(second.report.summary, 'first writer')
     const view = await engine.bootstrap()
     assert.equal(view.snapshot.reports[runId].summary, 'first writer')
-    assert.equal(view.snapshot.runs[runId].state, 'reported')
+    assert.equal(view.snapshot.runs[runId].state, 'settled')
   } finally {
     await engine.close()
   }

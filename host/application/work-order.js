@@ -1,4 +1,10 @@
 const MAX_BRIEF_CHARS = 1200
+const MAX_REPORT_SUMMARY_CHARS = 800
+const MAX_REPORT_ARTIFACTS_SHOWN = 10
+const MAX_REPORT_CHECKS_SHOWN = 10
+const MAX_FINDINGS_SHOWN = 5
+const MAX_FINDING_CHARS = 400
+const MAX_VERDICTS_SHOWN = 5
 
 function truncate(text, max) {
   if (text.length <= max) return text
@@ -11,10 +17,46 @@ function expectedToolFor(run) {
   return 'matrix_work'
 }
 
+function compareText(left, right) {
+  if (left === right) return 0
+  return left < right ? -1 : 1
+}
+
+function sortHistory(entries) {
+  return [...entries].sort((left, right) => (
+    compareText(String(left?.createdAt ?? ''), String(right?.createdAt ?? ''))
+    || compareText(String(left?.runId ?? ''), String(right?.runId ?? ''))
+  ))
+}
+
+/**
+ * Derive the report and verdict histories that a run's work order needs.
+ * Review runs see the report they review; rework runs see the reports and
+ * findings from earlier attempts.
+ */
+export function workOrderContext(snapshot, workItem) {
+  const state = snapshot ?? {}
+  const runIds = Array.isArray(workItem?.runIds) ? workItem.runIds : []
+  const runs = runIds.map(id => state.runs?.[id]).filter(Boolean)
+  const reportHistory = sortHistory(
+    runs
+      .filter(run => run.kind === 'execute')
+      .map(run => state.reports?.[run.id])
+      .filter(Boolean),
+  )
+  const reviewHistory = sortHistory(
+    runs
+      .filter(run => run.kind === 'review')
+      .map(run => state.verdicts?.[run.id])
+      .filter(Boolean),
+  )
+  return { reportHistory, reviewHistory }
+}
+
 /**
  * Assemble the structured WorkOrder payload for one run. The message text is a
  * projection of this payload; `matrix_work read` returns the authoritative
- * structure together with the current work item and report.
+ * structure together with the current work item and working context.
  */
 export function buildWorkOrder({
   project,
@@ -23,9 +65,19 @@ export function buildWorkOrder({
   deliveryId,
   budget = null,
   deadline = null,
+  reportHistory = [],
+  reviewHistory = [],
 }) {
   if (workItem === null || typeof workItem !== 'object') throw new TypeError('workItem 必须是对象。')
   if (run === null || typeof run !== 'object') throw new TypeError('run 必须是对象。')
+  if (!Array.isArray(reportHistory)) throw new TypeError('reportHistory 必须是数组。')
+  if (!Array.isArray(reviewHistory)) throw new TypeError('reviewHistory 必须是数组。')
+  const reports = sortHistory(reportHistory)
+  const verdicts = sortHistory(reviewHistory)
+  const latestReport = reports.length > 0 ? reports[reports.length - 1] : null
+  const artifacts = latestReport !== null && Array.isArray(latestReport.artifacts)
+    ? latestReport.artifacts.map(artifact => ({ ...artifact }))
+    : []
   return {
     projectId: project?.id ?? '',
     objectiveId: workItem.objectiveId ?? null,
@@ -36,7 +88,9 @@ export function buildWorkOrder({
     title: workItem.title,
     brief: workItem.brief ?? '',
     acceptanceCriteria: Array.isArray(workItem.acceptanceCriteria) ? [...workItem.acceptanceCriteria] : [],
-    artifacts: [],
+    artifacts,
+    reportHistory: reports.map(entry => structuredClone(entry)),
+    reviewHistory: verdicts.map(entry => structuredClone(entry)),
     budget,
     deadline,
     expectedToolProtocol: expectedToolFor(run),
@@ -44,6 +98,65 @@ export function buildWorkOrder({
     requiredCapabilities: Array.isArray(workItem.requiredCapabilities)
       ? [...workItem.requiredCapabilities]
       : [],
+  }
+}
+
+export function buildWorkOrderForRun({ snapshot, project, workItem, run, deliveryId, budget = null, deadline = null }) {
+  const context = workOrderContext(snapshot, workItem)
+  return buildWorkOrder({
+    project,
+    workItem,
+    run,
+    deliveryId,
+    budget,
+    deadline,
+    reportHistory: context.reportHistory,
+    reviewHistory: context.reviewHistory,
+  })
+}
+
+function renderReportContext(workOrder, lines) {
+  const reports = Array.isArray(workOrder.reportHistory) ? workOrder.reportHistory : []
+  const latestReport = reports.length > 0 ? reports[reports.length - 1] : null
+  if (latestReport === null) return
+  lines.push('')
+  lines.push('latestReport:')
+  lines.push('reportRunId: ' + (latestReport.runId ?? ''))
+  lines.push('reportStatus: ' + (latestReport.status ?? ''))
+  lines.push('reportSummary: ' + truncate(String(latestReport.summary ?? ''), MAX_REPORT_SUMMARY_CHARS))
+  const artifacts = Array.isArray(latestReport.artifacts) ? latestReport.artifacts : []
+  lines.push('reportArtifacts:')
+  if (artifacts.length === 0) {
+    lines.push('- （无）')
+  } else {
+    for (const artifact of artifacts.slice(0, MAX_REPORT_ARTIFACTS_SHOWN)) {
+      lines.push('- ' + artifact.path + (artifact.description ? ' — ' + artifact.description : ''))
+    }
+    if (artifacts.length > MAX_REPORT_ARTIFACTS_SHOWN) {
+      lines.push('- … 其余成果见 matrix_work read')
+    }
+  }
+  const checks = Array.isArray(latestReport.checks) ? latestReport.checks : []
+  if (checks.length > 0) {
+    const shown = checks.slice(0, MAX_REPORT_CHECKS_SHOWN).map(check => check.name + ':' + check.status)
+    lines.push('reportChecks: ' + shown.join(', ') + (checks.length > MAX_REPORT_CHECKS_SHOWN ? ', …' : ''))
+  }
+}
+
+function renderReviewHistory(workOrder, lines) {
+  const verdicts = Array.isArray(workOrder.reviewHistory) ? workOrder.reviewHistory : []
+  if (verdicts.length === 0) return
+  lines.push('')
+  lines.push('reviewHistory:')
+  for (const verdict of verdicts.slice(-MAX_VERDICTS_SHOWN)) {
+    const findings = Array.isArray(verdict.findings) ? verdict.findings : []
+    const shown = findings.slice(0, MAX_FINDINGS_SHOWN).map(finding => truncate(String(finding), MAX_FINDING_CHARS))
+    lines.push(
+      '- ' + String(verdict.verdict ?? '')
+      + (verdict.severity ? ' (' + verdict.severity + ')' : '')
+      + (shown.length > 0 ? ': ' + shown.join('; ') : ''),
+    )
+    if (findings.length > MAX_FINDINGS_SHOWN) lines.push('  … 其余发现见 matrix_work read')
   }
 }
 
@@ -81,12 +194,23 @@ export function renderWorkOrderText(workOrder) {
   if (workOrder.deadline !== null && workOrder.deadline !== undefined) {
     lines.push('deadline: ' + workOrder.deadline)
   }
+  renderReportContext(workOrder, lines)
+  renderReviewHistory(workOrder, lines)
   lines.push('')
-  lines.push('使用 ' + workOrder.expectedToolProtocol + ' action=read 并传入 runId 可读取完整工作单与验收标准。')
+  lines.push('使用 matrix_work action=read 并传入 runId 可读取完整工作单、报告与历史评审发现。')
+  const verdicts = Array.isArray(workOrder.reviewHistory) ? workOrder.reviewHistory : []
+  const latestVerdict = verdicts.length > 0 ? verdicts[verdicts.length - 1] : null
   if (workOrder.kind === 'review') {
-    lines.push('请独立评审该工作项，并使用 matrix_review 提交评审结论。')
+    if (latestVerdict?.verdict === 'fail') {
+      lines.push('本次为复审，请核对上次评审发现是否已处理。')
+    }
+    lines.push('请独立评审该工作项，并使用 matrix_review 提交 verdict=pass/fail、findings[] 与可选 severity。')
   } else {
-    lines.push('请按验收标准执行该工作项，并使用 matrix_work action=report 提交结构化汇报。')
+    if (latestVerdict?.verdict === 'fail') {
+      lines.push('本次为评审驳回后的返工，请根据上述评审发现修正并重新提交结构化汇报。')
+    } else {
+      lines.push('请按验收标准执行该工作项，并使用 matrix_work action=report 提交结构化汇报。')
+    }
     lines.push('完成汇报必须填写 summary、至少 1 条 artifacts[] 与至少 1 条 checks[]；无法完成时填写 status=blocked 与 blockedReason。')
   }
   lines.push('同一 runId 只应提交一次结果；重复提交会返回原回执。')

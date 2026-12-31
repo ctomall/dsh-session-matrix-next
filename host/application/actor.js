@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { CommandError } from './errors.js'
 import { getCommandDefinition, generateId } from './commands.js'
-import { applyEvent, planAutoAssignments } from '../domain/model.js'
+import { applyEvent, planAutoAssignments, planAutoReviews } from '../domain/model.js'
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -18,6 +18,11 @@ function stableStringify(value) {
     return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stableStringify(value[key])).join(',') + '}'
   }
   return JSON.stringify(value) ?? 'null'
+}
+
+function compareText(left, right) {
+  if (left === right) return 0
+  return left < right ? -1 : 1
 }
 
 function requestHash(type, payload, expectedRevision) {
@@ -243,8 +248,16 @@ export class ProjectActor {
     let afterBase = aggregate.snapshot
     for (const event of baseEvents) afterBase = applyEvent(afterBase, event)
 
-    const usedRunIds = new Set(Object.keys(afterBase.runs))
-    const autoAssignments = planAutoAssignments(afterBase).map(selection => {
+    const settleSpecs = Object.values(afterBase.runs)
+      .filter(run => run.state === 'reported')
+      .sort((left, right) => compareText(left.id, right.id))
+      .map(run => ({ type: 'run.settled', payload: { runId: run.id } }))
+    const settleEvents = makeEvents(settleSpecs, baseEvents.length)
+    let afterSettle = afterBase
+    for (const event of settleEvents) afterSettle = applyEvent(afterSettle, event)
+
+    const usedRunIds = new Set(Object.keys(afterSettle.runs))
+    const autoAssignments = planAutoAssignments(afterSettle).map(selection => {
       let runId
       do {
         runId = generateId('run')
@@ -264,16 +277,45 @@ export class ProjectActor {
         seatId: assignment.seatId,
       },
     }))
-    const autoEvents = makeEvents(autoSpecs, baseEvents.length)
-    let finalState = afterBase
-    for (const event of autoEvents) finalState = applyEvent(finalState, event)
+    const autoEvents = makeEvents(autoSpecs, baseEvents.length + settleEvents.length)
+    let afterAssign = afterSettle
+    for (const event of autoEvents) afterAssign = applyEvent(afterAssign, event)
 
-    const eventSpecs = [...baseSpecs, ...autoSpecs]
-    const events = [...baseEvents, ...autoEvents]
+    const autoReviews = planAutoReviews(afterAssign).map(selection => {
+      let reviewRunId
+      do {
+        reviewRunId = generateId('reviewRun')
+      } while (usedRunIds.has(reviewRunId))
+      usedRunIds.add(reviewRunId)
+      return {
+        workItemId: selection.workItemId,
+        reviewerSeatId: selection.reviewerSeatId,
+        reviewRunId,
+      }
+    })
+    const autoReviewSpecs = autoReviews.map(review => ({
+      type: 'review.requested',
+      payload: {
+        workItemId: review.workItemId,
+        reviewRunId: review.reviewRunId,
+        reviewerSeatId: review.reviewerSeatId,
+      },
+    }))
+    const autoReviewEvents = makeEvents(
+      autoReviewSpecs,
+      baseEvents.length + settleEvents.length + autoEvents.length,
+    )
+    let finalState = afterAssign
+    for (const event of autoReviewEvents) finalState = applyEvent(finalState, event)
+
+    const eventSpecs = [...baseSpecs, ...settleSpecs, ...autoSpecs, ...autoReviewSpecs]
+    const events = [...baseEvents, ...settleEvents, ...autoEvents, ...autoReviewEvents]
     const effects = planEffects(finalState, eventSpecs)
     const effectUpdates = deriveEffectUpdates({ aggregate, finalState, events, now })
     const result = { ...(prepared.result ?? {}) }
     if (autoAssignments.length > 0) result.autoAssignments = autoAssignments
+    if (autoReviews.length > 0) result.autoReviews = autoReviews
+    if (settleSpecs.length > 0) result.autoSettled = settleSpecs.map(spec => spec.payload.runId)
     const operation = {
       operationId: command.operationId,
       type: command.type,

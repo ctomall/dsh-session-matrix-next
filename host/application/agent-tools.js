@@ -1,4 +1,4 @@
-import { REPORT_CHECK_STATUSES, REPORT_LIMITS } from '../domain/model.js'
+import { REPORT_CHECK_STATUSES, REPORT_LIMITS, REVIEW_LIMITS } from '../domain/model.js'
 
 function jsonOutput(value) {
   return [{ type: 'text', text: JSON.stringify(value) }]
@@ -19,8 +19,10 @@ export function createMatrixWorkTool(core) {
     description:
       'Read and report Session Matrix work assigned to the bound seat of this session. '
       + 'The seat identity comes from this session; projectId and seatId are not accepted. '
-      + 'action=list returns runs assigned to this seat. action=read with runId returns the full structured work order, work item and current report. '
+      + 'action=list returns runs assigned to this seat, including report/verdict status. '
+      + 'action=read with runId returns the full structured work order (including reportHistory and reviewHistory), work item, run, current report or verdict, and the latest execution report. '
       + 'action=report with runId submits the structured result for an execute run: for status=done, summary, artifacts[] (at least one { path, description? } relative to the project root) and checks[] (at least one { name, status: pass|fail|skipped, detail? }) are required; for status=blocked, summary and blockedReason are required. '
+      + 'A submitted execute run is settled automatically; a done report starts an independent review run when a review seat is available. '
       + 'A duplicate report for the same run returns the original receipt. '
       + 'Review runs are read here and reported with matrix_review.',
     parameters: {
@@ -139,6 +141,68 @@ export function createMatrixWorkTool(core) {
   }
 }
 
+export function createMatrixReviewTool(core) {
+  return {
+    name: 'matrix_review',
+    host: 'independent',
+    description:
+      'Submit an independent review verdict for a review run assigned to the bound seat of this session. '
+      + 'The seat identity comes from this session; projectId and seatId are not accepted. '
+      + 'Use matrix_work action=list/read with runId to inspect your review run, the report being reviewed and prior review findings. '
+      + 'runId and verdict (pass or fail) are required; findings are concise issue strings used for rework, and severity is an optional label. '
+      + 'A duplicate verdict for the same review run returns the original receipt. '
+      + 'Non-review runs and runs assigned to another seat are rejected.',
+    parameters: {
+      type: 'object',
+      properties: {
+        runId: {
+          type: 'string',
+          description: 'Review run id assigned to this seat.',
+        },
+        verdict: {
+          type: 'string',
+          enum: ['pass', 'fail'],
+          description: 'Independent review verdict.',
+        },
+        findings: {
+          type: 'array',
+          description:
+            'Concise review findings, especially the issues that require rework. Each finding is a non-empty string; maximum '
+            + REVIEW_LIMITS.maxFindings + ' entries.',
+          items: {
+            type: 'string',
+            description: 'One finding, at most ' + REVIEW_LIMITS.maxFindingLength + ' characters.',
+          },
+        },
+        severity: {
+          type: 'string',
+          description:
+            'Optional severity label for the verdict (for example low, medium, high), at most '
+            + REVIEW_LIMITS.maxSeverityLength + ' characters.',
+        },
+      },
+      required: ['runId', 'verdict'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object' },
+      render: (_args, value) => jsonOutput(value),
+    },
+    async execute(args, exec) {
+      const sessionId = requireAgentSessionId(exec)
+      return {
+        ok: true,
+        ...(await core.agentReview(sessionId, {
+          runId: args.runId,
+          verdict: args.verdict,
+          findings: args.findings,
+          severity: args.severity,
+        })),
+      }
+    },
+  }
+}
+
 export class SeatToolManager {
   constructor({ ctx, core, logger = null }) {
     if (ctx === null || typeof ctx !== 'object') throw new TypeError('SeatToolManager 需要插件上下文。')
@@ -225,12 +289,13 @@ export class SeatToolManager {
     const disposers = []
     try {
       disposers.push(tools.register(createMatrixWorkTool(this.core)))
+      disposers.push(tools.register(createMatrixReviewTool(this.core)))
       this.installed.set(agent.id, { seatId: seat.id, disposers })
     } catch (error) {
       for (const dispose of disposers) {
         try { dispose?.() } catch {}
       }
-      this.logger?.warn?.('session-matrix-next: matrix_work tool registration failed', error)
+      this.logger?.warn?.('session-matrix-next: matrix tools registration failed', error)
     }
   }
 

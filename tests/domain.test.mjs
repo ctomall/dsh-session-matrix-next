@@ -6,6 +6,7 @@ import {
   replayProject,
   assertProjectInvariants,
   planAutoAssignments,
+  planAutoReviews,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -1223,6 +1224,111 @@ test('automatic assignment prefers lower active load and fewer historical execut
   assert.deepEqual(planAutoAssignments(g.state), [
     { workItemId: 'item_after', seatId: 'seat_b' },
   ])
+})
+
+test('auto review selection chooses independent review seats by capability, capacity and stable order', () => {
+  const h = new Harness()
+  addItem(h, 'item_a')
+  addItem(h, 'item_b')
+  executeToReportDone(h, 'item_a', 'run_a')
+  executeToReportDone(h, 'item_b', 'run_b')
+
+  assert.deepEqual(planAutoReviews(h.state), [
+    { workItemId: 'item_a', reviewerSeatId: 'seat_reviewer' },
+  ])
+
+  h.apply('seat.bound', {
+    seatId: 'seat_reviewer_2',
+    sessionId: 'session_reviewer_2',
+    label: 'Reviewer 2',
+    roles: ['review'],
+    capacity: { maxRuns: 1 },
+  })
+  assert.deepEqual(planAutoReviews(h.state), [
+    { workItemId: 'item_a', reviewerSeatId: 'seat_reviewer' },
+    { workItemId: 'item_b', reviewerSeatId: 'seat_reviewer_2' },
+  ])
+
+  h.apply('review.requested', {
+    workItemId: 'item_a',
+    reviewRunId: 'review_a',
+    reviewerSeatId: 'seat_reviewer',
+  })
+  assert.deepEqual(planAutoReviews(h.state), [
+    { workItemId: 'item_b', reviewerSeatId: 'seat_reviewer_2' },
+  ])
+})
+
+test('auto review selection excludes an executor seat and waits for a new independent reviewer', () => {
+  const h = new Harness()
+  h.apply('seat.rolesUpdated', { seatId: 'seat_reviewer', roles: ['backend'] })
+  h.apply('seat.rolesUpdated', { seatId: 'seat_exec', roles: ['backend', 'review'] })
+  addItem(h, 'item_x')
+  executeToReportDone(h, 'item_x', 'run_x')
+
+  assert.deepEqual(planAutoReviews(h.state), [])
+
+  h.apply('seat.bound', {
+    seatId: 'seat_new',
+    sessionId: 'session_new',
+    label: 'New reviewer',
+    roles: ['review'],
+    capacity: { maxRuns: 1 },
+  })
+  assert.deepEqual(planAutoReviews(h.state), [
+    { workItemId: 'item_x', reviewerSeatId: 'seat_new' },
+  ])
+})
+
+test('review verdicts validate findings and severity before recording the result', () => {
+  const h = new Harness()
+  addItem(h, 'item_verdict')
+  executeToReportDone(h, 'item_verdict', 'run_verdict')
+  h.apply('review.requested', {
+    workItemId: 'item_verdict',
+    reviewRunId: 'review_verdict',
+    reviewerSeatId: 'seat_reviewer',
+  })
+  h.apply('run.dispatching', { runId: 'review_verdict' })
+  h.apply('run.delivered', { runId: 'review_verdict' })
+  h.apply('run.activated', { runId: 'review_verdict' })
+  const report = {
+    workItemId: 'item_verdict',
+    reviewRunId: 'review_verdict',
+    verdict: 'fail',
+    findings: ['tests fail'],
+    severity: 'high',
+    idempotencyKey: 'verdict_verdict',
+  }
+  throwsCode(
+    () => h.apply('review.completed', { ...report, findings: [123] }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => h.apply('review.completed', { ...report, findings: [''] }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => h.apply('review.completed', { ...report, severity: 7 }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => h.apply('review.completed', { ...report, extra: true }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => h.apply('review.completed', { ...report, verdict: 'maybe' }),
+    'invalid_payload',
+  )
+
+  h.apply('review.completed', report)
+  assert.equal(h.state.runs.review_verdict.state, 'reported')
+  assert.deepEqual(h.state.verdicts.review_verdict.findings, ['tests fail'])
+  assert.equal(h.state.verdicts.review_verdict.severity, 'high')
+  assert.equal(h.state.workItems.item_verdict.reviewCycles, 1)
+  assert.equal(h.state.workItems.item_verdict.state, 'ready')
+  h.apply('run.settled', { runId: 'review_verdict' })
+  assert.equal(h.state.runs.review_verdict.state, 'settled')
 })
 
 test('seat role, capacity and policy updates validate catalog, active work and load', () => {

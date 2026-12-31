@@ -88,6 +88,13 @@ export const REPORT_LIMITS = Object.freeze({
   maxIdempotencyKeyLength: 200,
 })
 
+export const REVIEW_LIMITS = Object.freeze({
+  maxFindings: 20,
+  maxFindingLength: 1000,
+  maxSeverityLength: 80,
+  maxIdempotencyKeyLength: 200,
+})
+
 const PLAN_FIELDS = new Set(['planId', 'objectiveId', 'items'])
 const PLAN_ITEM_FIELDS = new Set([
   'key',
@@ -113,6 +120,14 @@ const REPORT_FIELDS = new Set([
 const REPORT_ARTIFACT_FIELDS = new Set(['path', 'description'])
 const REPORT_CHECK_FIELDS = new Set(['name', 'status', 'detail'])
 const REPORT_CHECK_STATUS_SET = new Set(REPORT_CHECK_STATUSES)
+const REVIEW_COMPLETED_FIELDS = new Set([
+  'workItemId',
+  'reviewRunId',
+  'verdict',
+  'findings',
+  'severity',
+  'idempotencyKey',
+])
 
 const WORK_ITEM_STATE_SET = new Set(WORK_ITEM_STATES)
 const TERMINAL_WORK_ITEM_STATE_SET = new Set(TERMINAL_WORK_ITEM_STATES)
@@ -377,6 +392,71 @@ export function planAutoAssignments(state) {
     totalBySeat.set(selected.id, selectedTotal + 1)
   }
   return assignments
+}
+
+/**
+ * Choose independent review seats for work items that completed execution and
+ * are waiting for a reviewer. Execution-mode policy does not gate review
+ * selection: the engine always tries to keep the review loop moving.
+ */
+export function planAutoReviews(state) {
+  const catalog = roleCatalogOf(state)
+  const activeBySeat = new Map()
+  const totalReviewBySeat = new Map()
+  for (const seat of Object.values(state.seats)) {
+    activeBySeat.set(seat.id, 0)
+    totalReviewBySeat.set(seat.id, 0)
+  }
+  for (const run of Object.values(state.runs)) {
+    if (!activeBySeat.has(run.seatId)) continue
+    if (ACTIVE_RUN_STATES.has(run.state)) {
+      activeBySeat.set(run.seatId, activeBySeat.get(run.seatId) + 1)
+    }
+    if (run.kind === 'review') {
+      totalReviewBySeat.set(run.seatId, totalReviewBySeat.get(run.seatId) + 1)
+    }
+  }
+  const reviewItems = Object.values(state.workItems)
+    .filter(item => (
+      item.state === 'review'
+      && item.waitingOn?.kind === 'review'
+      && (item.waitingOn.refId ?? null) === null
+      && (item.reviewerSeatId ?? null) === null
+    ))
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
+  const reviews = []
+  for (const item of reviewItems) {
+    const executorSeatIds = executeRunSeatIds(state, item)
+    let selected = null
+    let selectedActive = 0
+    let selectedTotal = 0
+    for (const seat of Object.values(state.seats)) {
+      if (seat.state !== 'bound') continue
+      if (executorSeatIds.has(seat.id)) continue
+      if (!seatCapabilitySet(catalog, seat).has('review')) continue
+      const active = activeBySeat.get(seat.id) ?? 0
+      if (active >= seat.capacity.maxRuns) continue
+      const total = totalReviewBySeat.get(seat.id) ?? 0
+      if (
+        selected === null
+        || active < selectedActive
+        || (active === selectedActive && total < selectedTotal)
+        || (active === selectedActive && total === selectedTotal && compareStrings(seat.id, selected.id) < 0)
+      ) {
+        selected = seat
+        selectedActive = active
+        selectedTotal = total
+      }
+    }
+    if (selected === null) continue
+    reviews.push({ workItemId: item.id, reviewerSeatId: selected.id })
+    activeBySeat.set(selected.id, selectedActive + 1)
+    totalReviewBySeat.set(selected.id, selectedTotal + 1)
+  }
+  return reviews
 }
 
 function assertEventEnvelope(event) {
@@ -1070,18 +1150,52 @@ export function normalizeReport(payload) {
   }
 }
 
-function normalizeVerdict(payload) {
+export function normalizeVerdict(payload) {
   assert(payload.verdict === 'pass' || payload.verdict === 'fail', 'invalid_payload', '评审结论必须是 pass 或 fail。')
-  const findings = payload.findings ?? []
-  assert(Array.isArray(findings), 'invalid_payload', '评审 findings 必须是数组。')
+  const rawFindings = payload.findings ?? []
+  assert(Array.isArray(rawFindings), 'invalid_payload', '评审 findings 必须是数组。')
+  assert(
+    rawFindings.length <= REVIEW_LIMITS.maxFindings,
+    'invalid_payload',
+    '评审发现最多允许 ' + REVIEW_LIMITS.maxFindings + ' 条。',
+  )
+  const findings = rawFindings.map((finding, index) => {
+    assert(
+      typeof finding === 'string' && finding.trim().length > 0,
+      'invalid_payload',
+      '评审发现[' + index + '] 必须是非空字符串。',
+    )
+    assert(
+      finding.length <= REVIEW_LIMITS.maxFindingLength,
+      'invalid_payload',
+      '评审发现[' + index + '] 不能超过 ' + REVIEW_LIMITS.maxFindingLength + ' 个字符。',
+    )
+    return finding
+  })
+  let severity = null
   if (payload.severity !== undefined && payload.severity !== null) {
-    assertNonEmptyString(payload.severity, '评审严重度')
+    assert(
+      typeof payload.severity === 'string' && payload.severity.trim().length > 0,
+      'invalid_payload',
+      '评审严重度必须是非空字符串。',
+    )
+    assert(
+      payload.severity.length <= REVIEW_LIMITS.maxSeverityLength,
+      'invalid_payload',
+      '评审严重度不能超过 ' + REVIEW_LIMITS.maxSeverityLength + ' 个字符。',
+    )
+    severity = payload.severity
   }
   assertNonEmptyString(payload.idempotencyKey, '评审幂等键')
+  assert(
+    payload.idempotencyKey.length <= REVIEW_LIMITS.maxIdempotencyKeyLength,
+    'invalid_payload',
+    '评审幂等键不能超过 ' + REVIEW_LIMITS.maxIdempotencyKeyLength + ' 个字符。',
+  )
   return {
     verdict: payload.verdict,
-    findings: [...findings],
-    severity: payload.severity ?? null,
+    findings,
+    severity,
     idempotencyKey: payload.idempotencyKey,
   }
 }
@@ -1674,6 +1788,13 @@ export function applyEvent(state, event) {
     }
 
     case 'review.completed': {
+      for (const field of Object.keys(payload)) {
+        assert(
+          REVIEW_COMPLETED_FIELDS.has(field),
+          'invalid_payload',
+          'review.completed 包含不支持的字段：' + field,
+        )
+      }
       const item = requireWorkItem(draft, payload.workItemId)
       assert(item.state === 'review', 'invalid_transition', '只有 review 工作项可以提交评审结论。')
       const run = requireRun(draft, payload.reviewRunId)
@@ -1891,6 +2012,20 @@ export function assertProjectInvariants(state) {
     assert(run.kind === 'review', 'invariant_violation', '只有评审运行可以有结论：' + runId)
     assert(verdict.runId === runId, 'invariant_violation', '评审结论 runId 不一致：' + runId)
     assert(run.state === 'reported' || run.state === 'settled', 'invariant_violation', '评审结论对应运行状态无效：' + runId)
+    assert(verdict.verdict === 'pass' || verdict.verdict === 'fail', 'invariant_violation', '评审结论值无效：' + runId)
+    assert(Array.isArray(verdict.findings), 'invariant_violation', '评审 findings 必须是数组：' + runId)
+    for (const finding of verdict.findings) {
+      assert(
+        typeof finding === 'string' && finding.trim().length > 0,
+        'invariant_violation',
+        '评审发现必须是非空字符串：' + runId,
+      )
+    }
+    assert(
+      verdict.severity === null || (typeof verdict.severity === 'string' && verdict.severity.length > 0),
+      'invariant_violation',
+      '评审严重度无效：' + runId,
+    )
   }
 }
 

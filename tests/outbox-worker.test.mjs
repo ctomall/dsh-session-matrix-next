@@ -4,6 +4,7 @@ import { CoreService } from '../host/core-service.js'
 import { OutboxWorker } from '../host/application/outbox-worker.js'
 import {
   buildWorkOrder,
+  buildWorkOrderForRun,
   buildWorkOrderText,
   renderWorkOrderText,
 } from '../host/application/work-order.js'
@@ -339,6 +340,8 @@ test('structured work orders keep the full payload separate from the bounded mes
     brief: 'x'.repeat(5000),
     acceptanceCriteria: ['first check', 'second check'],
     artifacts: [],
+    reportHistory: [],
+    reviewHistory: [],
     budget: null,
     deadline: null,
     expectedToolProtocol: 'matrix_work',
@@ -377,4 +380,82 @@ test('structured work orders keep the full payload separate from the bounded mes
     deliveryId: 'effect_deliver_run_plan',
   })
   assert.equal(plan.expectedToolProtocol, 'matrix_plan')
+})
+
+test('review and rework work orders carry the report and prior findings', () => {
+  const snapshot = {
+    runs: {
+      run_exec: { id: 'run_exec', workItemId: 'item_1', kind: 'execute', createdAt: '2026-03-01T00:00:01.000Z' },
+      run_review: { id: 'run_review', workItemId: 'item_1', kind: 'review', createdAt: '2026-03-01T00:00:02.000Z' },
+    },
+    reports: {
+      run_exec: {
+        runId: 'run_exec',
+        status: 'done',
+        summary: 'first implementation',
+        artifacts: [{ path: 'src/a.js', description: 'implementation' }],
+        checks: [{ name: 'tests', status: 'pass', detail: 'pnpm test' }],
+        blockedReason: null,
+        idempotencyKey: 'report:run_exec',
+        createdAt: '2026-03-01T00:00:01.500Z',
+      },
+    },
+    verdicts: {
+      run_review: {
+        runId: 'run_review',
+        verdict: 'fail',
+        findings: ['missing edge case', 'tests fail'],
+        severity: 'medium',
+        idempotencyKey: 'verdict:run_review',
+        createdAt: '2026-03-01T00:00:02.500Z',
+      },
+    },
+  }
+  const baseItem = {
+    id: 'item_1',
+    objectiveId: 'objective_1',
+    title: 'Build the thing',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: ['build'],
+    runIds: ['run_exec', 'run_review'],
+  }
+  const reviewOrder = buildWorkOrderForRun({
+    snapshot,
+    project: { id: 'project_1' },
+    workItem: baseItem,
+    run: { id: 'run_review', kind: 'review' },
+    deliveryId: 'effect_deliver_run_review',
+  })
+  assert.equal(reviewOrder.expectedToolProtocol, 'matrix_review')
+  assert.deepEqual(reviewOrder.artifacts, [{ path: 'src/a.js', description: 'implementation' }])
+  assert.equal(reviewOrder.reportHistory.length, 1)
+  assert.equal(reviewOrder.reviewHistory.length, 1)
+  const reviewText = renderWorkOrderText(reviewOrder)
+  assert.match(reviewText, /reportSummary: first implementation/)
+  assert.match(reviewText, /reportArtifacts:\n- src\/a\.js — implementation/)
+  assert.match(reviewText, /reportChecks: tests:pass/)
+  assert.match(reviewText, /reviewHistory:\n- fail \(medium\): missing edge case; tests fail/)
+  assert.match(reviewText, /使用 matrix_work action=read/)
+  assert.match(reviewText, /matrix_review 提交 verdict=pass\/fail/)
+
+  const reworkOrder = buildWorkOrderForRun({
+    snapshot,
+    project: { id: 'project_1' },
+    workItem: {
+      ...baseItem,
+      runIds: ['run_exec', 'run_review', 'run_rework'],
+    },
+    run: { id: 'run_rework', kind: 'execute' },
+    deliveryId: 'effect_deliver_run_rework',
+  })
+  assert.equal(reworkOrder.expectedToolProtocol, 'matrix_work')
+  assert.deepEqual(reworkOrder.artifacts, [{ path: 'src/a.js', description: 'implementation' }])
+  assert.equal(reworkOrder.reportHistory.length, 1)
+  assert.equal(reworkOrder.reviewHistory.length, 1)
+  const reworkText = renderWorkOrderText(reworkOrder)
+  assert.match(reworkText, /本次为评审驳回后的返工/)
+  assert.match(reworkText, /reviewHistory:\n- fail \(medium\): missing edge case; tests fail/)
+  assert.match(reworkText, /reportSummary: first implementation/)
 })

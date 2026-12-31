@@ -241,14 +241,14 @@ test('actor drives a work item through execution and review and enqueues deliver
     },
   })
   assert.equal(report.data.status, 'done')
-  await execute(actor, 'run.settle', { runId })
-
-  const review = await execute(actor, 'review.request', {
-    workItemId: itemId,
-    reviewerSeatId: reviewer.data.seatId,
-  })
-  const reviewRunId = review.data.reviewRunId
+  assert.deepEqual(report.data.autoSettled, [runId])
+  assert.equal(actor.snapshot().runs[runId].state, 'settled')
+  assert.equal(report.data.autoReviews.length, 1)
+  const autoReview = report.data.autoReviews[0]
+  const reviewRunId = autoReview.reviewRunId
   assert.match(reviewRunId, /^reviewRun_/)
+  assert.equal(autoReview.workItemId, itemId)
+  assert.equal(autoReview.reviewerSeatId, reviewer.data.seatId)
   assert.equal(actor.snapshot().workItems[itemId].state, 'review')
   assert.equal(actor.current().outbox.length, 2)
   assert.equal(actor.current().outbox[1].kind, 'run.deliver')
@@ -273,13 +273,203 @@ test('actor drives a work item through execution and review and enqueues deliver
     severity: null,
     idempotencyKey: 'verdict:' + reviewRunId,
   })
-  await execute(actor, 'run.settle', { runId: reviewRunId })
 
   const final = actor.current()
   assert.equal(final.snapshot.workItems[itemId].state, 'done')
   assert.equal(final.snapshot.verdicts[reviewRunId].verdict, 'pass')
   assert.equal(final.snapshot.runs[runId].state, 'settled')
   assert.equal(final.snapshot.runs[reviewRunId].state, 'settled')
+})
+
+test('failed reviews create rework runs and escalate when maxCycles is exhausted', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', {
+    name: 'Project',
+    rootPath: '/tmp/project',
+  })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal',
+    brief: '',
+    risk: 'low',
+  })
+  const executor = await execute(actor, 'seat.bind', {
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  const reviewer = await execute(actor, 'seat.bind', {
+    sessionId: 'session_reviewer',
+    label: 'Reviewer',
+    roles: ['review'],
+    capacity: { maxRuns: 1 },
+  })
+  const item = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Rework item',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const itemId = item.data.workItemId
+  assert.equal(item.data.autoAssignments.length, 1)
+  const assignment = item.data.autoAssignments[0]
+  assert.equal(assignment.seatId, executor.data.seatId)
+  let runId = assignment.runId
+
+  async function deliverAndReport() {
+    await execute(actor, 'run.dispatching', { runId })
+    await execute(actor, 'run.delivered', { runId })
+    await execute(actor, 'run.activate', { runId })
+    return await execute(actor, 'run.report', {
+      runId,
+      report: {
+        status: 'done',
+        summary: 'implemented',
+        artifacts: [{ path: 'src/a.js' }],
+        checks: [{ name: 'tests', status: 'pass' }],
+        idempotencyKey: 'report:' + runId,
+      },
+    })
+  }
+
+  async function deliverAndActivateReview(reviewRunId) {
+    await execute(actor, 'run.dispatching', { runId: reviewRunId })
+    await execute(actor, 'run.delivered', { runId: reviewRunId })
+    await execute(actor, 'run.activate', { runId: reviewRunId })
+  }
+
+  const firstReport = await deliverAndReport()
+  assert.equal(actor.snapshot().runs[runId].state, 'settled')
+  assert.equal(firstReport.data.autoReviews.length, 1)
+  let reviewRunId = firstReport.data.autoReviews[0].reviewRunId
+  assert.equal(firstReport.data.autoReviews[0].reviewerSeatId, reviewer.data.seatId)
+  await deliverAndActivateReview(reviewRunId)
+
+  const firstVerdict = await execute(actor, 'review.complete', {
+    workItemId: itemId,
+    reviewRunId,
+    verdict: 'fail',
+    findings: ['missing edge-case test'],
+    severity: 'medium',
+    idempotencyKey: 'verdict:' + reviewRunId,
+  })
+  assert.deepEqual(firstVerdict.data.autoSettled, [reviewRunId])
+  assert.equal(firstVerdict.data.autoAssignments.length, 1)
+  const rework = firstVerdict.data.autoAssignments[0]
+  assert.equal(rework.workItemId, itemId)
+  assert.equal(rework.seatId, executor.data.seatId)
+  assert.notEqual(rework.runId, runId)
+  runId = rework.runId
+  assert.equal(actor.snapshot().workItems[itemId].state, 'assigned')
+  assert.equal(actor.snapshot().workItems[itemId].reviewCycles, 1)
+  assert.equal(actor.snapshot().runs[reviewRunId].state, 'settled')
+  assert.equal(
+    actor.current().outbox.some(effect => effect.kind === 'run.deliver' && effect.payload?.runId === runId),
+    true,
+  )
+
+  const secondReport = await deliverAndReport()
+  assert.equal(actor.snapshot().runs[runId].state, 'settled')
+  assert.equal(secondReport.data.autoReviews.length, 1)
+  reviewRunId = secondReport.data.autoReviews[0].reviewRunId
+  await deliverAndActivateReview(reviewRunId)
+
+  const secondVerdict = await execute(actor, 'review.complete', {
+    workItemId: itemId,
+    reviewRunId,
+    verdict: 'fail',
+    findings: ['still missing edge-case test'],
+    severity: 'high',
+    idempotencyKey: 'verdict:' + reviewRunId,
+  })
+  assert.deepEqual(secondVerdict.data.autoSettled, [reviewRunId])
+  assert.equal(secondVerdict.data.autoAssignments, undefined)
+  const final = actor.current()
+  assert.equal(final.snapshot.workItems[itemId].state, 'waiting_human')
+  assert.deepEqual(final.snapshot.workItems[itemId].waitingOn, {
+    kind: 'input',
+    reason: 'review_cycles_exhausted',
+    refId: reviewRunId,
+  })
+  assert.equal(final.snapshot.workItems[itemId].reviewCycles, 2)
+  assert.equal(final.snapshot.runs[runId].state, 'settled')
+  assert.equal(final.snapshot.runs[reviewRunId].state, 'settled')
+  assert.deepEqual(final.snapshot.verdicts[reviewRunId].findings, ['still missing edge-case test'])
+})
+
+test('a waiting review starts when an independent reviewer seat is bound later', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', {
+    name: 'Project',
+    rootPath: '/tmp/project',
+    policy: { assignment: { mode: 'manual' } },
+  })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal',
+    brief: '',
+    risk: 'low',
+  })
+  const executor = await execute(actor, 'seat.bind', {
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  const item = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Waiting review item',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const itemId = item.data.workItemId
+  const assignment = await execute(actor, 'workItem.assign', {
+    id: itemId,
+    seatId: executor.data.seatId,
+  })
+  const runId = assignment.data.runId
+  await execute(actor, 'run.dispatching', { runId })
+  await execute(actor, 'run.delivered', { runId })
+  await execute(actor, 'run.activate', { runId })
+  const report = await execute(actor, 'run.report', {
+    runId,
+    report: {
+      status: 'done',
+      summary: 'implemented',
+      artifacts: [{ path: 'src/a.js' }],
+      checks: [{ name: 'tests', status: 'pass' }],
+      idempotencyKey: 'report:' + runId,
+    },
+  })
+  assert.equal(report.data.autoReviews, undefined)
+  assert.equal(actor.snapshot().runs[runId].state, 'settled')
+  assert.equal(actor.snapshot().workItems[itemId].state, 'review')
+  assert.equal(actor.snapshot().workItems[itemId].reviewerSeatId, null)
+
+  const reviewer = await execute(actor, 'seat.bind', {
+    sessionId: 'session_reviewer',
+    label: 'Reviewer',
+    roles: ['review'],
+    capacity: { maxRuns: 1 },
+  })
+  assert.equal(reviewer.data.autoReviews.length, 1)
+  const review = reviewer.data.autoReviews[0]
+  assert.equal(review.workItemId, itemId)
+  assert.equal(review.reviewerSeatId, reviewer.data.seatId)
+  assert.equal(actor.snapshot().workItems[itemId].reviewerSeatId, reviewer.data.seatId)
+  assert.equal(actor.snapshot().workItems[itemId].waitingOn.refId, review.reviewRunId)
+  assert.equal(actor.snapshot().runs[review.reviewRunId].kind, 'review')
+  assert.equal(
+    actor.current().outbox.some(effect => effect.kind === 'run.deliver' && effect.payload?.runId === review.reviewRunId),
+    true,
+  )
 })
 
 test('retrying the same operation after a durable post-write failure returns the committed result', async () => {

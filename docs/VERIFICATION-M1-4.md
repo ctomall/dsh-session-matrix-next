@@ -4,6 +4,8 @@
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。  
 验证范围：结构化 WorkOrder、`matrix_work` Agent 工具、绑定席位身份解析、工具安装生命周期、报告 schema 与必填字段、delivered→active→reported 激活链、报告幂等与真实 DSH 工作台状态。
 
+> 本记录反映 M1-4 提交时的行为。M1-5 起，报告提交后运行会自动结算；done 报告在有独立评审席位时会自动创建评审 Run，见 [VERIFICATION-M1-5.md](VERIFICATION-M1-5.md)。
+
 ## 实现范围
 
 - `host/application/work-order.js` 拆分为 `buildWorkOrder` 与 `renderWorkOrderText`。结构化载荷包含 `projectId`、`objectiveId`、`workItemId`、`runId`、`deliveryId`、`kind`、`title`、完整 `brief`、`acceptanceCriteria[]`、`artifacts[]`、`budget`、`deadline`、`expectedToolProtocol`、`requiredRole` 与 `requiredCapabilities[]`。投递消息只截断 brief（1200 字符）并写明汇报契约；`matrix_work read` 与 Outbox Worker 共用同一构建器。
@@ -48,8 +50,8 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 
 - 本轮真实 DSH 验证直接调用已注册的工具定义，未通过模型自主调用工具；打开绑定会话时模型请求因隔离 profile 没有 API key 以 `MISSING_CREDENTIAL` 失败。模型驱动的完整目标→执行→汇报闭环属于 M1-8。
 - 报告校验只覆盖结构、必填项与路径形状；不校验成果文件存在、哈希或项目约束要求的检查项，这些属于 M2-3。`done` 要求至少 1 条检查项，但不要求其中至少 1 条为 `pass`。
-- `matrix_work` 是执行/读取工具；独立评审 Run、`matrix_review` 与评审结论属于 M1-5。
-- 工作台只展示“已汇报/评审中”状态，尚未展示报告摘要、检查项详情或报告时间线；会话内工作视图与诊断时间线属于 M2-5，完整前端状态打磨属于 M2-6。
+- M1-4 时 `matrix_work` 是执行/读取工具；独立评审 Run、`matrix_review` 与评审结论已由 M1-5 完成，见 [VERIFICATION-M1-5.md](VERIFICATION-M1-5.md)。
+- M1-4 时工作台只展示“已汇报/评审中”状态；M1-5 起增加评审席位、轮次与结论摘要，尚未展示报告摘要、检查项详情或报告时间线；会话内工作视图与诊断时间线属于 M2-5，完整前端状态打磨属于 M2-6。
 - `matrix_work list` 当前返回该席位全部可见运行，未分页；大规模工作项/事件压缩与读模型属于 M3。
 - 真实 DSH 只验证了一个绑定会话和一个未绑定会话的安装隔离；Agent 销毁释放、席位角色变化刷新、并发报告串行化由自动化测试覆盖，未在真实 DSH 上逐一注入。
 - 未在真实 DSH 上执行汇报前后进程崩溃注入；自动化测试覆盖报告预校验失败不激活、重复/并发返回原回执。进程级崩溃恢复演练属于 M1-8。

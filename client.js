@@ -380,10 +380,12 @@ window.__ModuleLoader__.load({
           })))
     }
 
-    function WorkItemRow({ item, seats, runsById, outbox, busy, capabilityMap, activeRunsBySeat, onAssign }) {
+    function WorkItemRow({ item, seats, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign }) {
       const [seatId, setSeatId] = useState('')
       const state = WORK_STATE[item.state] ?? { label: item.state, tone: 'neutral' }
-      const seat = item.seatId ? seats.find(candidate => candidate.id === item.seatId) : null
+      const assigneeSeatId = item.assigneeSeatId ?? item.seatId ?? null
+      const assigneeSeat = assigneeSeatId ? seats.find(candidate => candidate.id === assigneeSeatId) : null
+      const reviewerSeat = item.reviewerSeatId ? seats.find(candidate => candidate.id === item.reviewerSeatId) : null
       const requiredCapabilities = item.requiredCapabilities ?? []
       const eligibleSeats = seats.filter(candidate => {
         if (candidate.state !== 'bound') return false
@@ -395,6 +397,8 @@ window.__ModuleLoader__.load({
       })
       const itemRuns = (item.runIds ?? []).map(id => runsById.get(id)).filter(Boolean)
       const run = itemRuns[itemRuns.length - 1] ?? null
+      const reviewRun = itemRuns.filter(candidate => candidate.kind === 'review').slice(-1)[0] ?? null
+      const lastVerdict = reviewRun ? verdicts[reviewRun.id] ?? null : null
       const pendingDelivery = run !== null && outbox.some(effect => effect.payload?.runId === run.id && (effect.state === 'pending' || effect.state === 'inflight'))
       const acceptance = (item.acceptanceCriteria ?? []).join(' · ')
 
@@ -414,7 +418,11 @@ window.__ModuleLoader__.load({
             requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
             acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
             run ? h('span', null, '运行 ' + (RUN_STATE[run.state]?.label ?? run.state) + (pendingDelivery ? ' · 待投递' : '')) : null,
-            item.seatId ? h('span', null, '席位 ' + (seat?.label ?? item.seatId)) : null)),
+            assigneeSeatId ? h('span', null, '席位 ' + (assigneeSeat?.label ?? assigneeSeatId)) : null,
+            item.state === 'review' && !item.reviewerSeatId ? h('span', null, '等待评审席位') : null,
+            item.reviewerSeatId ? h('span', null, '评审 ' + (reviewerSeat?.label ?? item.reviewerSeatId)) : null,
+            item.reviewCycles > 0 ? h('span', null, '评审轮次 ' + item.reviewCycles) : null,
+            lastVerdict ? h('span', null, '结论 ' + (lastVerdict.verdict === 'pass' ? '通过' : '驳回')) : null)),
         item.state === 'ready'
           ? h('div', { className: 'smn-wb-item-side' },
               eligibleSeats.length
@@ -440,7 +448,7 @@ window.__ModuleLoader__.load({
           : null)
     }
 
-    function ObjectiveCard({ objective, workItems, seats, runsById, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
+    function ObjectiveCard({ objective, workItems, seats, runsById, verdicts, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
       const [title, setTitle] = useState('')
       const [acceptance, setAcceptance] = useState('')
       const [requiredRole, setRequiredRole] = useState('')
@@ -479,6 +487,7 @@ window.__ModuleLoader__.load({
                 item,
                 seats,
                 runsById,
+                verdicts,
                 outbox,
                 capabilityMap,
                 activeRunsBySeat,
@@ -699,6 +708,7 @@ window.__ModuleLoader__.load({
       const workItemsById = new Map(workItems.map(item => [item.id, item]))
       const seatsById = new Map(seats.map(seat => [seat.id, seat]))
       const runsById = new Map(runs.map(run => [run.id, run]))
+      const verdicts = snapshot.verdicts ?? {}
       const itemsByObjective = new Map()
       for (const item of workItems) {
         const list = itemsByObjective.get(item.objectiveId) ?? []
@@ -755,6 +765,7 @@ window.__ModuleLoader__.load({
                   workItems: itemsByObjective.get(objective.id) ?? [],
                   seats,
                   runsById,
+                  verdicts,
                   outbox,
                   roles,
                   capabilityMap,
@@ -774,7 +785,7 @@ window.__ModuleLoader__.load({
               onBindSeat,
             }),
             h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
-        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递与结构化汇报；独立评审会在后续版本接入。'))
+        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报与独立评审；门禁与异常处理会在后续版本接入。'))
     }
 
     function MatrixNextPage() {

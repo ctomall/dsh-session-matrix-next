@@ -77,6 +77,19 @@ function makeCore(bindings = new Map()) {
         replayed: false,
       }
     },
+    async agentReview(sessionId, input) {
+      calls.push({ method: 'review', sessionId, input })
+      return {
+        runId: input.runId,
+        verdict: {
+          runId: input.runId,
+          verdict: input.verdict,
+          findings: input.findings ?? [],
+          severity: input.severity ?? null,
+        },
+        replayed: false,
+      }
+    },
   }
 }
 
@@ -84,7 +97,7 @@ function seat(id, sessionId) {
   return { id, sessionId, label: id, roles: ['backend'], state: 'bound' }
 }
 
-test('SeatToolManager installs matrix_work only on bound agents and follows agent and seat changes', async () => {
+test('SeatToolManager installs work and review tools only on bound agents and follows agent and seat changes', async () => {
   const agent1 = makeAgent('session_1')
   const agent2 = makeAgent('session_2')
   const agents = [agent1, agent2]
@@ -94,7 +107,10 @@ test('SeatToolManager installs matrix_work only on bound agents and follows agen
 
   await manager.start()
   assert.equal(agent1.tools.has('matrix_work'), true)
+  assert.equal(agent1.tools.has('matrix_review'), true)
+  assert.equal(agent1.tools.size, 2)
   assert.equal(agent2.tools.has('matrix_work'), false)
+  assert.equal(agent2.tools.has('matrix_review'), false)
 
   const tool = agent1.tools.get('matrix_work')
   assert.equal(tool.host, 'independent')
@@ -139,8 +155,39 @@ test('SeatToolManager installs matrix_work only on bound agents and follows agen
   assert.equal('projectId' in core.calls.at(-1).input, false)
   assert.equal('seatId' in core.calls.at(-1).input, false)
 
+  const reviewTool = agent1.tools.get('matrix_review')
+  assert.equal(reviewTool.host, 'independent')
+  assert.equal(reviewTool.name, 'matrix_review')
+  assert.deepEqual(reviewTool.parameters.required, ['runId', 'verdict'])
+  assert.deepEqual(reviewTool.parameters.properties.verdict.enum, ['pass', 'fail'])
+  assert.equal(reviewTool.parameters.properties.findings.items.type, 'string')
+  assert.equal(reviewTool.parameters.additionalProperties, false)
+  assert.deepEqual(reviewTool.output.render({}, { ok: true }), [{ type: 'text', text: '{"ok":true}' }])
+
+  const review = await reviewTool.execute({
+    runId: 'review_1',
+    verdict: 'fail',
+    findings: ['edge case missing'],
+    severity: 'high',
+  }, { agent: { id: 'session_1' } })
+  assert.equal(review.ok, true)
+  assert.equal(core.calls.at(-1).method, 'review')
+  assert.equal(core.calls.at(-1).sessionId, 'session_1')
+  assert.deepEqual(core.calls.at(-1).input, {
+    runId: 'review_1',
+    verdict: 'fail',
+    findings: ['edge case missing'],
+    severity: 'high',
+  })
+  assert.equal('projectId' in core.calls.at(-1).input, false)
+  assert.equal('seatId' in core.calls.at(-1).input, false)
+
   await assert.rejects(
     () => tool.execute({ action: 'list' }, {}),
+    /Agent 会话/,
+  )
+  await assert.rejects(
+    () => reviewTool.execute({ runId: 'review_1', verdict: 'pass' }, {}),
     /Agent 会话/,
   )
   await assert.rejects(
@@ -153,27 +200,33 @@ test('SeatToolManager installs matrix_work only on bound agents and follows agen
   core.setBound('session_3', seat('seat_3', 'session_3'))
   ctx.emit('agent/created', { agent: agent3 })
   assert.equal(agent3.tools.has('matrix_work'), true)
+  assert.equal(agent3.tools.has('matrix_review'), true)
 
   agents.splice(agents.indexOf(agent1), 1)
   ctx.emit('agent/disposed', { agent: agent1 })
   assert.equal(agent1.tools.has('matrix_work'), false)
+  assert.equal(agent1.tools.has('matrix_review'), false)
 
   core.setBound('session_2', seat('seat_2', 'session_2'))
   core.notify()
   assert.equal(agent2.tools.has('matrix_work'), true)
+  assert.equal(agent2.tools.has('matrix_review'), true)
 
   core.setBound('session_2', null)
   core.notify()
   assert.equal(agent2.tools.has('matrix_work'), false)
+  assert.equal(agent2.tools.has('matrix_review'), false)
 
   await manager.stop()
   assert.equal(agent3.tools.has('matrix_work'), false)
+  assert.equal(agent3.tools.has('matrix_review'), false)
   const agent4 = makeAgent('session_4')
   agents.push(agent4)
   core.setBound('session_4', seat('seat_4', 'session_4'))
   ctx.emit('agent/created', { agent: agent4 })
   core.notify()
   assert.equal(agent4.tools.has('matrix_work'), false)
+  assert.equal(agent4.tools.has('matrix_review'), false)
 })
 
 test('SeatToolManager keeps existing registrations when the agents service is unavailable during refresh', async () => {
@@ -183,15 +236,18 @@ test('SeatToolManager keeps existing registrations when the agents service is un
   const manager = new SeatToolManager({ ctx, core })
   await manager.start()
   assert.equal(agent.tools.has('matrix_work'), true)
+  assert.equal(agent.tools.has('matrix_review'), true)
 
   const originalGet = ctx.get
   ctx.get = name => (name === 'agents' ? undefined : originalGet(name))
   core.notify()
   assert.equal(agent.tools.has('matrix_work'), true)
+  assert.equal(agent.tools.has('matrix_review'), true)
 
   ctx.get = originalGet
   core.setBound('session_1', null)
   core.notify()
   assert.equal(agent.tools.has('matrix_work'), false)
+  assert.equal(agent.tools.has('matrix_review'), false)
   await manager.stop()
 })
