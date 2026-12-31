@@ -1,0 +1,823 @@
+import { DomainError } from './errors.js'
+
+export const SCHEMA_VERSION = 1
+
+export const WORK_ITEM_STATES = [
+  'open',
+  'ready',
+  'assigned',
+  'running',
+  'review',
+  'blocked',
+  'waiting_human',
+  'done',
+  'cancelled',
+  'superseded',
+]
+
+export const TERMINAL_WORK_ITEM_STATES = ['done', 'cancelled', 'superseded']
+
+export const WAITING_ON_KINDS = [
+  'dependency',
+  'gate',
+  'assignment',
+  'run',
+  'review',
+  'input',
+  'retry',
+  'paused',
+]
+
+export const RUN_STATES = [
+  'queued',
+  'dispatching',
+  'delivered',
+  'active',
+  'reported',
+  'settled',
+  'failed',
+  'cancelled',
+]
+
+export const TERMINAL_RUN_STATES = ['settled', 'failed', 'cancelled']
+export const RUN_KINDS = ['execute', 'review', 'plan']
+export const RISK_LEVELS = ['low', 'medium', 'high']
+
+const WORK_ITEM_STATE_SET = new Set(WORK_ITEM_STATES)
+const TERMINAL_WORK_ITEM_STATE_SET = new Set(TERMINAL_WORK_ITEM_STATES)
+const RUN_STATE_SET = new Set(RUN_STATES)
+const TERMINAL_RUN_STATE_SET = new Set(TERMINAL_RUN_STATES)
+const RUN_KIND_SET = new Set(RUN_KINDS)
+const RISK_LEVEL_SET = new Set(RISK_LEVELS)
+const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
+
+const WAITING_KINDS_BY_WORK_ITEM_STATE = {
+  open: ['dependency'],
+  ready: ['assignment'],
+  assigned: ['run'],
+  running: ['run'],
+  review: ['review'],
+  blocked: ['input'],
+  waiting_human: ['gate', 'input'],
+}
+
+const ACTIVE_RUN_STATES = new Set(RUN_STATES.filter(state => !TERMINAL_RUN_STATE_SET.has(state)))
+
+function fail(code, message) {
+  throw new DomainError(code, message)
+}
+
+function assert(condition, code, message) {
+  if (!condition) fail(code, message)
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function assertNonEmptyString(value, label) {
+  assert(typeof value === 'string' && value.trim().length > 0, 'invalid_payload', label + ' 必须是非空字符串。')
+}
+
+function assertString(value, label) {
+  assert(typeof value === 'string', 'invalid_payload', label + ' 必须是字符串。')
+}
+
+function assertStringArray(value, label, { allowEmpty = true } = {}) {
+  assert(Array.isArray(value), 'invalid_payload', label + ' 必须是数组。')
+  if (!allowEmpty) assert(value.length > 0, 'invalid_payload', label + ' 不能为空。')
+  for (const entry of value) assertNonEmptyString(entry, label + ' 的每一项')
+}
+
+function assertUniqueStrings(value, label) {
+  assertStringArray(value, label)
+  assert(new Set(value).size === value.length, 'invalid_payload', label + ' 不能包含重复项。')
+}
+
+function assertPlainObject(value, label) {
+  assert(isPlainObject(value), 'invalid_payload', label + ' 必须是对象。')
+}
+
+function assertEventEnvelope(event) {
+  assertPlainObject(event, '事件')
+  assertNonEmptyString(event.projectId, '事件的 projectId')
+  assert(typeof event.type === 'string' && event.type.length > 0, 'invalid_event', '事件 type 必须是非空字符串。')
+  assert(Number.isSafeInteger(event.seq) && event.seq > 0, 'invalid_event', '事件 seq 必须是正整数。')
+  assertNonEmptyString(event.at, '事件 at')
+  assertPlainObject(event.payload, '事件 payload')
+  if (event.id !== undefined) assertNonEmptyString(event.id, '事件 id')
+  if (event.actor !== undefined) {
+    assertPlainObject(event.actor, '事件 actor')
+    assertNonEmptyString(event.actor.kind, '事件 actor.kind')
+    assertNonEmptyString(event.actor.id, '事件 actor.id')
+  }
+}
+
+export function createEmptyState() {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    project: null,
+    policy: {
+      review: { maxCycles: 2 },
+      retry: { maxAttempts: 2 },
+    },
+    objectives: {},
+    seats: {},
+    workItems: {},
+    runs: {},
+    reports: {},
+    verdicts: {},
+    lastSeq: 0,
+    createdAt: null,
+    updatedAt: null,
+  }
+}
+
+function requireWorkItem(state, id) {
+  assertNonEmptyString(id, '工作项 ID')
+  const item = state.workItems[id]
+  assert(item !== undefined, 'not_found', '工作项不存在：' + id)
+  return item
+}
+
+function requireRun(state, id) {
+  assertNonEmptyString(id, '运行 ID')
+  const run = state.runs[id]
+  assert(run !== undefined, 'not_found', '运行不存在：' + id)
+  return run
+}
+
+function requireSeat(state, id) {
+  assertNonEmptyString(id, '席位 ID')
+  const seat = state.seats[id]
+  assert(seat !== undefined, 'not_found', '席位不存在：' + id)
+  return seat
+}
+
+function workItemRuns(state, item) {
+  return item.runIds.map(id => state.runs[id]).filter(Boolean)
+}
+
+function activeRunsOfKind(state, item, kind) {
+  return workItemRuns(state, item).filter(run => run.kind === kind && ACTIVE_RUN_STATES.has(run.state))
+}
+
+function executeRunSeatIds(state, item) {
+  return new Set(workItemRuns(state, item).filter(run => run.kind === 'execute').map(run => run.seatId))
+}
+
+function dependenciesSatisfied(state, item) {
+  return item.dependencies.every(dependencyId => state.workItems[dependencyId]?.state === 'done')
+}
+
+function touchWorkItem(item, at, changes) {
+  Object.assign(item, changes, { updatedAt: at })
+  item.version = (item.version ?? 0) + 1
+}
+
+function moveToReady(item, at, reason) {
+  touchWorkItem(item, at, {
+    state: 'ready',
+    waitingOn: { kind: 'assignment', ...(reason === undefined ? {} : { reason }) },
+    assigneeSeatId: null,
+    reviewerSeatId: null,
+  })
+}
+
+function moveToWaitingHuman(item, at, waitingOn, { clearAssignee = false, clearReviewer = false } = {}) {
+  touchWorkItem(item, at, {
+    state: 'waiting_human',
+    waitingOn,
+    ...(clearAssignee ? { assigneeSeatId: null } : {}),
+    ...(clearReviewer ? { reviewerSeatId: null } : {}),
+  })
+}
+
+function cancelNonTerminalRuns(state, item, at, reason) {
+  for (const run of workItemRuns(state, item)) {
+    if (TERMINAL_RUN_STATE_SET.has(run.state) || run.state === 'reported') continue
+    run.state = 'cancelled'
+    run.cancelledAt = at
+    run.cancellationReason = reason
+    run.updatedAt = at
+  }
+}
+
+function normalizeFailedError(error) {
+  if (typeof error === 'string' && error.trim()) return { code: 'run_failed', message: error }
+  if (isPlainObject(error) && typeof error.message === 'string') {
+    return {
+      code: typeof error.code === 'string' && error.code ? error.code : 'run_failed',
+      message: error.message,
+    }
+  }
+  return { code: 'run_failed', message: '运行失败。' }
+}
+
+function normalizeReport(payload) {
+  assertPlainObject(payload, '汇报')
+  assert(payload.status === 'done' || payload.status === 'blocked', 'invalid_payload', '汇报状态必须是 done 或 blocked。')
+  assertNonEmptyString(payload.summary, '汇报摘要')
+  assertNonEmptyString(payload.idempotencyKey, '汇报幂等键')
+  const artifacts = payload.artifacts ?? []
+  assert(Array.isArray(artifacts), 'invalid_payload', '汇报的 artifacts 必须是数组。')
+  let blockedReason = null
+  if (payload.status === 'blocked') {
+    assertNonEmptyString(payload.blockedReason, '阻塞原因')
+    blockedReason = payload.blockedReason
+  } else if (payload.blockedReason !== undefined && payload.blockedReason !== null) {
+    assertString(payload.blockedReason, '阻塞原因')
+    blockedReason = payload.blockedReason || null
+  }
+  return {
+    status: payload.status,
+    summary: payload.summary,
+    artifacts: [...artifacts],
+    blockedReason,
+    idempotencyKey: payload.idempotencyKey,
+  }
+}
+
+function normalizeVerdict(payload) {
+  assert(payload.verdict === 'pass' || payload.verdict === 'fail', 'invalid_payload', '评审结论必须是 pass 或 fail。')
+  const findings = payload.findings ?? []
+  assert(Array.isArray(findings), 'invalid_payload', '评审 findings 必须是数组。')
+  if (payload.severity !== undefined && payload.severity !== null) {
+    assertNonEmptyString(payload.severity, '评审严重度')
+  }
+  assertNonEmptyString(payload.idempotencyKey, '评审幂等键')
+  return {
+    verdict: payload.verdict,
+    findings: [...findings],
+    severity: payload.severity ?? null,
+    idempotencyKey: payload.idempotencyKey,
+  }
+}
+
+/**
+ * Pure, deterministic reducer for one project's event stream.
+ * The event log remains the source of truth; this state is a projection used
+ * by the Actor and tests. Applying the same event sequence produces the same
+ * projection.
+ */
+export function applyEvent(state, event) {
+  assertEventEnvelope(event)
+  if (state.project !== null) {
+    assert(event.projectId === state.project.id, 'wrong_project', '事件不属于当前项目。')
+  }
+  if (event.seq <= state.lastSeq) return state
+  assert(event.seq === state.lastSeq + 1, 'sequence_gap', '事件序号必须连续。')
+  assert(state.project !== null || event.type === 'project.created', 'project_not_created', '首个事件必须是 project.created。')
+
+  const draft = structuredClone(state)
+  draft.lastSeq = event.seq
+  draft.updatedAt = event.at
+  const payload = event.payload
+
+  switch (event.type) {
+    case 'project.created': {
+      assert(draft.project === null, 'duplicate_project', '当前项目已经创建。')
+      assertNonEmptyString(payload.id, '项目 ID')
+      assert(event.projectId === payload.id, 'invalid_payload', 'project.created 的 projectId 必须与项目 ID 一致。')
+      assertNonEmptyString(payload.name, '项目名称')
+      const rootPath = payload.rootPath ?? ''
+      assertString(rootPath, '项目目录')
+      draft.project = {
+        id: payload.id,
+        name: payload.name,
+        rootPath,
+        schedule: 'running',
+        createdAt: event.at,
+        updatedAt: event.at,
+      }
+      draft.createdAt = event.at
+      break
+    }
+
+    case 'objective.created': {
+      assertNonEmptyString(payload.id, '目标 ID')
+      assert(draft.objectives[payload.id] === undefined, 'duplicate', '目标已存在：' + payload.id)
+      assertNonEmptyString(payload.title, '目标标题')
+      const brief = payload.brief ?? ''
+      assertString(brief, '目标说明')
+      const risk = payload.risk ?? 'medium'
+      assert(RISK_LEVEL_SET.has(risk), 'invalid_payload', '目标风险级别无效。')
+      const createdBy = payload.createdBy ?? 'owner'
+      assertNonEmptyString(createdBy, '目标创建者')
+      draft.objectives[payload.id] = {
+        id: payload.id,
+        projectId: event.projectId,
+        title: payload.title,
+        brief,
+        risk,
+        createdBy,
+        state: 'open',
+        createdAt: event.at,
+        updatedAt: event.at,
+      }
+      break
+    }
+
+    case 'seat.bound': {
+      assertNonEmptyString(payload.seatId, '席位 ID')
+      assert(draft.seats[payload.seatId] === undefined, 'duplicate', '席位已存在：' + payload.seatId)
+      assertNonEmptyString(payload.sessionId, '会话 ID')
+      for (const seat of Object.values(draft.seats)) {
+        assert(seat.sessionId !== payload.sessionId, 'seat_conflict', '一个会话不能同时绑定多个席位。')
+      }
+      const label = payload.label ?? payload.seatId
+      assertNonEmptyString(label, '席位标签')
+      assertStringArray(payload.roles, '席位角色', { allowEmpty: false })
+      assertUniqueStrings(payload.roles, '席位角色')
+      assertPlainObject(payload.capacity ?? { maxRuns: 1 }, '席位容量')
+      const maxRuns = payload.capacity?.maxRuns ?? 1
+      assert(Number.isSafeInteger(maxRuns) && maxRuns > 0, 'invalid_payload', '席位容量 maxRuns 必须是正整数。')
+      draft.seats[payload.seatId] = {
+        id: payload.seatId,
+        projectId: event.projectId,
+        sessionId: payload.sessionId,
+        label,
+        roles: [...payload.roles],
+        capacity: { maxRuns },
+        state: 'bound',
+        bindingEpoch: 1,
+        createdAt: event.at,
+        updatedAt: event.at,
+      }
+      break
+    }
+
+    case 'workItem.created': {
+      assertNonEmptyString(payload.id, '工作项 ID')
+      assert(draft.workItems[payload.id] === undefined, 'duplicate', '工作项已存在：' + payload.id)
+      assertNonEmptyString(payload.objectiveId, '目标 ID')
+      assert(draft.objectives[payload.objectiveId] !== undefined, 'not_found', '工作项引用的目标不存在。')
+      assertNonEmptyString(payload.title, '工作项标题')
+      const brief = payload.brief ?? ''
+      assertString(brief, '工作项说明')
+      assertStringArray(payload.acceptanceCriteria, '验收标准', { allowEmpty: false })
+      assertUniqueStrings(payload.acceptanceCriteria, '验收标准')
+      const requiredRole = payload.requiredRole ?? null
+      if (requiredRole !== null) assertNonEmptyString(requiredRole, '负责角色')
+      const dependencies = payload.dependencies ?? []
+      assertUniqueStrings(dependencies, '依赖')
+      for (const dependencyId of dependencies) {
+        assert(dependencyId !== payload.id, 'invalid_payload', '工作项不能依赖自己。')
+        assert(draft.workItems[dependencyId] !== undefined, 'not_found', '依赖的工作项不存在：' + dependencyId)
+      }
+      const risk = payload.risk ?? 'medium'
+      assert(RISK_LEVEL_SET.has(risk), 'invalid_payload', '工作项风险级别无效。')
+      const requiresApproval = payload.requiresApproval ?? false
+      assert(typeof requiresApproval === 'boolean', 'invalid_payload', 'requiresApproval 必须是布尔值。')
+      const parentId = payload.parentId ?? null
+      if (parentId !== null) {
+        assertNonEmptyString(parentId, '父工作项 ID')
+        assert(parentId !== payload.id, 'invalid_payload', '工作项不能以自己为父项。')
+        assert(draft.workItems[parentId] !== undefined, 'not_found', '父工作项不存在：' + parentId)
+      }
+
+      const depsDone = dependencies.every(dependencyId => draft.workItems[dependencyId].state === 'done')
+      let state = 'ready'
+      let waitingOn = { kind: 'assignment' }
+      if (!depsDone) {
+        state = 'open'
+        waitingOn = { kind: 'dependency' }
+      } else if (requiresApproval) {
+        state = 'waiting_human'
+        waitingOn = { kind: 'gate', reason: 'execution' }
+      }
+
+      draft.workItems[payload.id] = {
+        id: payload.id,
+        projectId: event.projectId,
+        objectiveId: payload.objectiveId,
+        parentId,
+        title: payload.title,
+        brief,
+        acceptanceCriteria: [...payload.acceptanceCriteria],
+        requiredRole,
+        dependencies: [...dependencies],
+        risk,
+        requiresApproval,
+        state,
+        assigneeSeatId: null,
+        reviewerSeatId: null,
+        runIds: [],
+        retryCount: 0,
+        reviewCycles: 0,
+        waitingOn,
+        supersededBy: null,
+        version: 1,
+        createdAt: event.at,
+        updatedAt: event.at,
+      }
+      break
+    }
+
+    case 'workItem.ready': {
+      const item = requireWorkItem(draft, payload.id)
+      assert(item.state === 'open', 'invalid_transition', '只有 open 工作项可以评估就绪。')
+      assert(item.waitingOn?.kind === 'dependency', 'invalid_transition', '工作项当前不在等待依赖。')
+      assert(dependenciesSatisfied(draft, item), 'dependencies_unmet', '工作项依赖尚未全部完成。')
+      if (item.requiresApproval) {
+        moveToWaitingHuman(item, event.at, { kind: 'gate', reason: 'execution' })
+      } else {
+        moveToReady(item, event.at, undefined)
+      }
+      break
+    }
+
+    case 'workItem.assigned': {
+      const item = requireWorkItem(draft, payload.id)
+      assert(item.state === 'ready', 'invalid_transition', '只有 ready 工作项可以分派。')
+      assert(item.waitingOn?.kind === 'assignment', 'invalid_transition', '工作项当前不在等待分派。')
+      assertNonEmptyString(payload.runId, '运行 ID')
+      assert(draft.runs[payload.runId] === undefined, 'duplicate', '运行已存在：' + payload.runId)
+      const seat = requireSeat(draft, payload.seatId)
+      assert(seat.state === 'bound', 'invalid_transition', '席位当前未绑定。')
+      if (item.requiredRole !== null) {
+        assert(seat.roles.includes(item.requiredRole), 'role_mismatch', '席位不具备工作项要求的角色。')
+      }
+      assert(activeRunsOfKind(draft, item, 'execute').length === 0, 'active_run_exists', '工作项已有未结束的执行运行。')
+      const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'execute').length + 1
+      draft.runs[payload.runId] = {
+        id: payload.runId,
+        projectId: event.projectId,
+        workItemId: item.id,
+        objectiveId: null,
+        kind: 'execute',
+        seatId: seat.id,
+        sessionId: seat.sessionId,
+        attemptNo,
+        state: 'queued',
+        idempotencyKey: payload.idempotencyKey ?? ('execute:' + payload.runId),
+        createdAt: event.at,
+        updatedAt: event.at,
+      }
+      item.runIds.push(payload.runId)
+      touchWorkItem(item, event.at, {
+        state: 'assigned',
+        assigneeSeatId: seat.id,
+        reviewerSeatId: null,
+        waitingOn: { kind: 'run', refId: payload.runId },
+      })
+      break
+    }
+
+    case 'workItem.gateResolved': {
+      const item = requireWorkItem(draft, payload.id)
+      assert(item.state === 'waiting_human', 'invalid_transition', '工作项当前不在等待人决策。')
+      assert(item.waitingOn?.kind === 'gate', 'invalid_transition', '工作项当前没有人工门禁。')
+      assert(payload.decision === 'approve' || payload.decision === 'reject', 'invalid_payload', '门禁决定必须是 approve 或 reject。')
+      if (payload.decision === 'reject') {
+        moveToWaitingHuman(item, event.at, { kind: 'input', reason: 'gate_rejected' })
+      } else if (item.waitingOn.reason === 'completion') {
+        touchWorkItem(item, event.at, { state: 'done', waitingOn: null })
+      } else {
+        moveToReady(item, event.at, 'gate_approved')
+      }
+      break
+    }
+
+    case 'workItem.unblocked': {
+      const item = requireWorkItem(draft, payload.id)
+      assert(item.state === 'blocked', 'invalid_transition', '只有 blocked 工作项可以解除阻塞。')
+      moveToReady(item, event.at, 'unblocked')
+      break
+    }
+
+    case 'workItem.cancelled': {
+      const item = requireWorkItem(draft, payload.id)
+      assert(!TERMINAL_WORK_ITEM_STATE_SET.has(item.state), 'invalid_transition', '终态工作项不可改变。')
+      const reason = typeof payload.reason === 'string' && payload.reason ? payload.reason : 'cancelled'
+      cancelNonTerminalRuns(draft, item, event.at, reason)
+      touchWorkItem(item, event.at, {
+        state: 'cancelled',
+        waitingOn: null,
+        assigneeSeatId: null,
+        reviewerSeatId: null,
+      })
+      break
+    }
+
+    case 'workItem.superseded': {
+      const item = requireWorkItem(draft, payload.id)
+      assert(!TERMINAL_WORK_ITEM_STATE_SET.has(item.state), 'invalid_transition', '终态工作项不可改变。')
+      assertNonEmptyString(payload.supersededBy, '取代工作项 ID')
+      assert(payload.supersededBy !== item.id, 'invalid_payload', '工作项不能取代自己。')
+      assert(draft.workItems[payload.supersededBy] !== undefined, 'not_found', '取代工作项不存在。')
+      const reason = typeof payload.reason === 'string' && payload.reason ? payload.reason : 'superseded'
+      cancelNonTerminalRuns(draft, item, event.at, reason)
+      touchWorkItem(item, event.at, {
+        state: 'superseded',
+        waitingOn: null,
+        supersededBy: payload.supersededBy,
+        assigneeSeatId: null,
+        reviewerSeatId: null,
+      })
+      break
+    }
+
+    case 'run.dispatching': {
+      const run = requireRun(draft, payload.runId)
+      assert(run.state === 'queued', 'invalid_transition', '只有 queued 运行可以开始投递。')
+      run.state = 'dispatching'
+      run.dispatchStartedAt = event.at
+      run.updatedAt = event.at
+      break
+    }
+
+    case 'run.delivered': {
+      const run = requireRun(draft, payload.runId)
+      assert(run.state === 'dispatching', 'invalid_transition', '只有 dispatching 运行可以标记已投递。')
+      run.state = 'delivered'
+      run.deliveredAt = event.at
+      run.updatedAt = event.at
+      break
+    }
+
+    case 'run.activated': {
+      const run = requireRun(draft, payload.runId)
+      assert(run.state === 'delivered', 'invalid_transition', '只有 delivered 运行可以激活。')
+      run.state = 'active'
+      run.startedAt = event.at
+      run.updatedAt = event.at
+      if (run.kind === 'execute') {
+        const item = requireWorkItem(draft, run.workItemId)
+        assert(item.state === 'assigned', 'invalid_transition', '执行运行激活时对应工作项不在 assigned。')
+        assert(item.waitingOn?.kind === 'run' && item.waitingOn.refId === run.id, 'invalid_transition', '执行运行不是工作项当前等待的运行。')
+        touchWorkItem(item, event.at, {
+          state: 'running',
+          waitingOn: { kind: 'run', refId: run.id },
+        })
+      } else if (run.kind === 'review') {
+        const item = requireWorkItem(draft, run.workItemId)
+        assert(item.state === 'review', 'invalid_transition', '评审运行激活时对应工作项不在 review。')
+        assert(item.waitingOn?.kind === 'review' && item.waitingOn.refId === run.id, 'invalid_transition', '评审运行不是工作项当前等待的运行。')
+      }
+      break
+    }
+
+    case 'run.reported': {
+      const run = requireRun(draft, payload.runId)
+      assert(run.kind === 'execute', 'invalid_transition', '只有执行运行通过 run.reported 提交汇报。')
+      const report = normalizeReport(payload.report)
+      if (run.reportIdempotencyKey === report.idempotencyKey) break
+      assert(run.state === 'active', 'invalid_transition', '只有 active 运行可以提交汇报。')
+      assert(run.reportIdempotencyKey === undefined, 'report_already_exists', '运行已经提交过汇报。')
+      const item = requireWorkItem(draft, run.workItemId)
+      assert(item.state === 'running', 'invalid_transition', '汇报时工作项不在 running。')
+      assert(item.waitingOn?.kind === 'run' && item.waitingOn.refId === run.id, 'invalid_transition', '汇报的运行不是工作项当前等待的运行。')
+      run.state = 'reported'
+      run.reportedAt = event.at
+      run.reportIdempotencyKey = report.idempotencyKey
+      run.updatedAt = event.at
+      draft.reports[run.id] = {
+        runId: run.id,
+        ...report,
+        createdAt: event.at,
+      }
+      if (report.status === 'done') {
+        touchWorkItem(item, event.at, {
+          state: 'review',
+          waitingOn: { kind: 'review', reason: 'report_done' },
+          reviewerSeatId: null,
+        })
+      } else {
+        touchWorkItem(item, event.at, {
+          state: 'blocked',
+          waitingOn: { kind: 'input', reason: report.blockedReason ?? 'blocked', refId: run.id },
+        })
+      }
+      break
+    }
+
+    case 'run.failed': {
+      const run = requireRun(draft, payload.runId)
+      assert(run.state === 'dispatching' || run.state === 'delivered' || run.state === 'active', 'invalid_transition', '只有已开始投递或正在运行的运行可以失败。')
+      const error = normalizeFailedError(payload.error)
+      run.state = 'failed'
+      run.failedAt = event.at
+      run.error = error
+      run.updatedAt = event.at
+      if (run.kind === 'execute') {
+        const item = requireWorkItem(draft, run.workItemId)
+        assert(item.state === 'assigned' || item.state === 'running', 'invalid_transition', '执行运行失败时工作项不在执行中。')
+        assert(item.waitingOn?.kind === 'run' && item.waitingOn.refId === run.id, 'invalid_transition', '失败的运行不是工作项当前等待的运行。')
+        const retryable = payload.retryable !== false
+        const maxAttempts = draft.policy.retry.maxAttempts
+        if (retryable && item.retryCount < maxAttempts) {
+          item.retryCount += 1
+          moveToReady(item, event.at, 'retry')
+        } else {
+          moveToWaitingHuman(item, event.at, {
+            kind: 'input',
+            reason: retryable ? 'retry_exhausted' : 'not_retryable',
+            refId: run.id,
+          }, { clearAssignee: true, clearReviewer: true })
+        }
+      } else if (run.kind === 'review') {
+        const item = requireWorkItem(draft, run.workItemId)
+        assert(item.state === 'review', 'invalid_transition', '评审运行失败时工作项不在 review。')
+        assert(item.waitingOn?.kind === 'review' && item.waitingOn.refId === run.id, 'invalid_transition', '失败的评审运行不是工作项当前等待的运行。')
+        moveToWaitingHuman(item, event.at, {
+          kind: 'input',
+          reason: 'review_run_failed',
+          refId: run.id,
+        }, { clearReviewer: true })
+      }
+      break
+    }
+
+    case 'run.settled': {
+      const run = requireRun(draft, payload.runId)
+      assert(run.state === 'reported', 'invalid_transition', '只有 reported 运行可以结算。')
+      run.state = 'settled'
+      run.settledAt = event.at
+      run.updatedAt = event.at
+      break
+    }
+
+    case 'run.cancelled': {
+      const run = requireRun(draft, payload.runId)
+      assert(run.state === 'queued' || run.state === 'dispatching' || run.state === 'delivered' || run.state === 'active', 'invalid_transition', '只有未结束的运行可以取消。')
+      run.state = 'cancelled'
+      run.cancelledAt = event.at
+      run.cancellationReason = typeof payload.reason === 'string' && payload.reason ? payload.reason : 'cancelled'
+      run.updatedAt = event.at
+      if (run.workItemId !== null) {
+        const item = requireWorkItem(draft, run.workItemId)
+        if (!TERMINAL_WORK_ITEM_STATE_SET.has(item.state) && item.waitingOn?.refId === run.id) {
+          moveToWaitingHuman(item, event.at, {
+            kind: 'input',
+            reason: 'run_cancelled',
+            refId: run.id,
+          }, { clearAssignee: run.kind === 'execute', clearReviewer: run.kind === 'review' })
+        }
+      }
+      break
+    }
+
+    case 'review.requested': {
+      const item = requireWorkItem(draft, payload.workItemId)
+      assert(item.state === 'review', 'invalid_transition', '只有 review 工作项可以请求评审。')
+      assert(item.waitingOn?.kind === 'review' && (item.waitingOn.refId ?? null) === null, 'invalid_transition', '工作项当前不在等待选择评审席位。')
+      assertNonEmptyString(payload.reviewRunId, '评审运行 ID')
+      assert(draft.runs[payload.reviewRunId] === undefined, 'duplicate', '评审运行已存在：' + payload.reviewRunId)
+      const reviewer = requireSeat(draft, payload.reviewerSeatId)
+      assert(reviewer.state === 'bound', 'invalid_transition', '评审席位当前未绑定。')
+      assert(activeRunsOfKind(draft, item, 'review').length === 0, 'active_run_exists', '工作项已有未结束的评审运行。')
+      assert(activeRunsOfKind(draft, item, 'execute').length === 0, 'active_run_exists', '执行汇报尚未结算，暂不能创建评审运行。')
+      const executorSeatIds = executeRunSeatIds(draft, item)
+      assert(!executorSeatIds.has(reviewer.id), 'reviewer_not_independent', '评审席位不能是执行过该工作项的席位。')
+      const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'review').length + 1
+      draft.runs[payload.reviewRunId] = {
+        id: payload.reviewRunId,
+        projectId: event.projectId,
+        workItemId: item.id,
+        objectiveId: null,
+        kind: 'review',
+        seatId: reviewer.id,
+        sessionId: reviewer.sessionId,
+        attemptNo,
+        state: 'queued',
+        idempotencyKey: 'review:' + payload.reviewRunId,
+        createdAt: event.at,
+        updatedAt: event.at,
+      }
+      item.runIds.push(payload.reviewRunId)
+      touchWorkItem(item, event.at, {
+        reviewerSeatId: reviewer.id,
+        waitingOn: { kind: 'review', refId: payload.reviewRunId, reason: 'review_requested' },
+      })
+      break
+    }
+
+    case 'review.completed': {
+      const item = requireWorkItem(draft, payload.workItemId)
+      assert(item.state === 'review', 'invalid_transition', '只有 review 工作项可以提交评审结论。')
+      const run = requireRun(draft, payload.reviewRunId)
+      assert(run.kind === 'review', 'invalid_transition', '评审结论必须关联评审运行。')
+      assert(run.workItemId === item.id, 'invalid_payload', '评审运行与工作项不匹配。')
+      const verdict = normalizeVerdict(payload)
+      if (run.reportIdempotencyKey === verdict.idempotencyKey) break
+      assert(run.state === 'active', 'invalid_transition', '只有 active 评审运行可以提交结论。')
+      assert(run.reportIdempotencyKey === undefined, 'verdict_already_exists', '评审运行已经提交过结论。')
+      assert(item.reviewerSeatId === run.seatId, 'invalid_transition', '评审运行不是工作项当前指定的评审席位。')
+      assert(!executeRunSeatIds(draft, item).has(run.seatId), 'reviewer_not_independent', '评审席位不能是执行过该工作项的席位。')
+      run.state = 'reported'
+      run.reportedAt = event.at
+      run.reportIdempotencyKey = verdict.idempotencyKey
+      run.updatedAt = event.at
+      draft.verdicts[run.id] = {
+        runId: run.id,
+        ...verdict,
+        createdAt: event.at,
+      }
+      item.reviewCycles += 1
+      if (verdict.verdict === 'pass') {
+        if (item.requiresApproval) {
+          moveToWaitingHuman(item, event.at, { kind: 'gate', reason: 'completion' })
+        } else {
+          touchWorkItem(item, event.at, { state: 'done', waitingOn: null })
+        }
+      } else if (item.reviewCycles < draft.policy.review.maxCycles) {
+        moveToReady(item, event.at, 'rework')
+      } else {
+        moveToWaitingHuman(item, event.at, {
+          kind: 'input',
+          reason: 'review_cycles_exhausted',
+          refId: run.id,
+        }, { clearAssignee: true, clearReviewer: true })
+      }
+      break
+    }
+
+    default:
+      fail('unknown_event', '未知事件类型：' + event.type)
+  }
+
+  assertProjectInvariants(draft)
+  return draft
+}
+
+export function assertProjectInvariants(state) {
+  assertPlainObject(state, '项目投影')
+  assert(state.schemaVersion === SCHEMA_VERSION, 'invariant_violation', '项目投影版本不匹配。')
+  assert(Number.isSafeInteger(state.lastSeq) && state.lastSeq >= 0, 'invariant_violation', 'lastSeq 无效。')
+  if (state.project === null) {
+    assert(state.lastSeq === 0, 'invariant_violation', '空投影不应有事件序号。')
+    return
+  }
+  assertNonEmptyString(state.project.id, '项目 ID')
+
+  for (const [id, item] of Object.entries(state.workItems)) {
+    assert(item.id === id, 'invariant_violation', '工作项键与 ID 不一致：' + id)
+    assert(WORK_ITEM_STATE_SET.has(item.state), 'invariant_violation', '工作项状态无效：' + id)
+    const waiting = item.waitingOn
+    if (TERMINAL_WORK_ITEM_STATE_SET.has(item.state)) {
+      assert(waiting === null, 'invariant_violation', '终态工作项不能有 waitingOn：' + id)
+    } else {
+      assert(isPlainObject(waiting), 'invariant_violation', '非终态工作项必须有 waitingOn：' + id)
+      assert(WAITING_ON_KIND_SET.has(waiting.kind), 'invariant_violation', '工作项 waitingOn.kind 无效：' + id)
+      const allowed = WAITING_KINDS_BY_WORK_ITEM_STATE[item.state] ?? []
+      assert(allowed.includes(waiting.kind), 'invariant_violation', '工作项状态与 waitingOn.kind 不匹配：' + id)
+    }
+    assert(Array.isArray(item.dependencies), 'invariant_violation', '工作项 dependencies 必须是数组。')
+    for (const dependencyId of item.dependencies) {
+      assert(state.workItems[dependencyId] !== undefined, 'invariant_violation', '工作项依赖不存在：' + dependencyId)
+    }
+    assert(Array.isArray(item.runIds), 'invariant_violation', '工作项 runIds 必须是数组。')
+    assert(new Set(item.runIds).size === item.runIds.length, 'invariant_violation', '工作项 runIds 重复：' + id)
+    for (const runId of item.runIds) {
+      const run = state.runs[runId]
+      assert(run !== undefined, 'invariant_violation', '工作项引用了不存在的运行：' + runId)
+      assert(run.workItemId === item.id, 'invariant_violation', '运行与工作项归属不一致：' + runId)
+    }
+    assert(activeRunsOfKind(state, item, 'execute').length <= 1, 'invariant_violation', '一个工作项存在多个未结束执行运行：' + id)
+    assert(activeRunsOfKind(state, item, 'review').length <= 1, 'invariant_violation', '一个工作项存在多个未结束评审运行：' + id)
+    if (item.state === 'assigned' || item.state === 'running') {
+      const active = activeRunsOfKind(state, item, 'execute')
+      assert(active.length === 1, 'invariant_violation', '执行中的工作项必须恰好有一个未结束执行运行：' + id)
+      assert(item.waitingOn.refId === active[0].id, 'invariant_violation', '工作项等待的运行与当前执行运行不一致：' + id)
+    }
+  }
+
+  for (const [id, run] of Object.entries(state.runs)) {
+    assert(run.id === id, 'invariant_violation', '运行键与 ID 不一致：' + id)
+    assert(RUN_KIND_SET.has(run.kind), 'invariant_violation', '运行类型无效：' + id)
+    assert(RUN_STATE_SET.has(run.state), 'invariant_violation', '运行状态无效：' + id)
+    assert(run.kind === 'plan' || run.workItemId !== null, 'invariant_violation', '执行/评审运行必须关联工作项：' + id)
+    if (run.workItemId !== null) {
+      const item = state.workItems[run.workItemId]
+      assert(item !== undefined, 'invariant_violation', '运行引用了不存在的工作项：' + id)
+      assert(item.runIds.includes(id), 'invariant_violation', '工作项未登记该运行：' + id)
+    }
+    if (run.state === 'reported') {
+      if (run.kind === 'execute') assert(state.reports[id] !== undefined, 'invariant_violation', '已汇报的执行运行缺少报告：' + id)
+      if (run.kind === 'review') assert(state.verdicts[id] !== undefined, 'invariant_violation', '已汇报的评审运行缺少结论：' + id)
+    }
+  }
+
+  for (const [runId, report] of Object.entries(state.reports)) {
+    const run = state.runs[runId]
+    assert(run !== undefined, 'invariant_violation', '报告引用了不存在的运行：' + runId)
+    assert(run.kind === 'execute', 'invariant_violation', '只有执行运行可以有报告：' + runId)
+    assert(report.runId === runId, 'invariant_violation', '报告 runId 不一致：' + runId)
+    assert(run.state === 'reported' || run.state === 'settled', 'invariant_violation', '报告对应运行状态无效：' + runId)
+  }
+
+  for (const [runId, verdict] of Object.entries(state.verdicts)) {
+    const run = state.runs[runId]
+    assert(run !== undefined, 'invariant_violation', '评审结论引用了不存在的运行：' + runId)
+    assert(run.kind === 'review', 'invariant_violation', '只有评审运行可以有结论：' + runId)
+    assert(verdict.runId === runId, 'invariant_violation', '评审结论 runId 不一致：' + runId)
+    assert(run.state === 'reported' || run.state === 'settled', 'invariant_violation', '评审结论对应运行状态无效：' + runId)
+  }
+}
+
+export function replayProject(events) {
+  let state = createEmptyState()
+  for (const event of events) state = applyEvent(state, event)
+  return state
+}

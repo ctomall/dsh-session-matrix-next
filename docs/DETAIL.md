@@ -27,3 +27,7 @@ Goals and tasks are stored in the plugin's own DSH storage domain as one JSON ag
 The manifest contains the package name, version, and exact commit. The DSH Host calls `pluginManager.updateBundle` with a Git spec pinned to that full commit. DSH controls removal, replacement, and rollback; the plugin does not reimplement the installer.
 
 Installation must also use a Git spec pinned to a full commit. DSH identifies an installed Git bundle as updatable only when the saved profile dependency itself names a full commit; a branch or tag install can be viewed but the panel reports that one-click updates are unavailable.
+
+## Core domain (M0-1)
+
+`host/domain/` is a pure, deterministic event reducer for a project's work items, runs, reports, review verdicts, and human gates. It has no DSH dependency and is validated by `tests/domain.test.mjs`. The reducer enforces the work-item and run state machines, dependency readiness, role matching, reviewer independence, retry and review-cycle limits, one non-terminal execute run per work item, one `waitingOn` for every non-terminal item, and irreversible terminal states. The existing goals/tasks panel remains the stored user-facing feature; the new domain is the foundation for the M0 actor, commit batches, and owner API that will replace it.
