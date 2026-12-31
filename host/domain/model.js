@@ -459,6 +459,25 @@ export function planAutoReviews(state) {
   return reviews
 }
 
+/**
+ * Return the open dependency-gated work items whose prerequisites are all
+ * done, in stable creation order. The Actor emits workItem.ready for each
+ * before planning execution assignments.
+ */
+export function planDependencyUnlocks(state) {
+  return Object.values(state.workItems)
+    .filter(item => (
+      item.state === 'open'
+      && item.waitingOn?.kind === 'dependency'
+      && dependenciesSatisfied(state, item)
+    ))
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
+    .map(item => item.id)
+}
+
 function assertEventEnvelope(event) {
   assertPlainObject(event, '事件')
   assertNonEmptyString(event.projectId, '事件的 projectId')

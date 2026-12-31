@@ -412,7 +412,7 @@ export class CoreService {
           payload: { runId: run.id },
         })
       }
-      await this.submitAgentCommand(sessionId, {
+      const reportResult = await this.submitAgentCommand(sessionId, {
         type: 'run.report',
         operationId: 'agent-report:' + run.id,
         payload: { runId: run.id, report },
@@ -426,6 +426,8 @@ export class CoreService {
         runState: after.runs[run.id]?.state ?? null,
         workItemState: afterItem?.state ?? null,
         reviewCycles: afterItem?.reviewCycles ?? null,
+        autoSettled: reportResult.data?.autoSettled ?? [],
+        autoReviews: reportResult.data?.autoReviews ?? [],
       }
     })
   }
@@ -484,7 +486,7 @@ export class CoreService {
           payload: { runId: run.id },
         })
       }
-      await this.submitAgentCommand(sessionId, {
+      const reviewResult = await this.submitAgentCommand(sessionId, {
         type: 'review.complete',
         operationId: 'agent-review:' + run.id,
         payload: {
@@ -502,6 +504,10 @@ export class CoreService {
         runState: after.runs[run.id]?.state ?? null,
         workItemState: afterItem?.state ?? null,
         reviewCycles: afterItem?.reviewCycles ?? null,
+        autoSettled: reviewResult.data?.autoSettled ?? [],
+        autoUnlocked: reviewResult.data?.autoUnlocked ?? [],
+        autoAssignments: reviewResult.data?.autoAssignments ?? [],
+        autoReviews: reviewResult.data?.autoReviews ?? [],
       }
     })
   }

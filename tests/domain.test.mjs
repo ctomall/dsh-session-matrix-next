@@ -7,6 +7,7 @@ import {
   assertProjectInvariants,
   planAutoAssignments,
   planAutoReviews,
+  planDependencyUnlocks,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -354,6 +355,44 @@ test('dependencies gate readiness and later unlock dependents', () => {
 
   addItem(h, 'item_c', { dependencies: ['item_a'] })
   assert.equal(h.state.workItems.item_c.state, 'ready')
+})
+
+test('dependency unlock planning follows all prerequisites and later unlock levels', () => {
+  const h = new Harness()
+  addItem(h, 'dep_a')
+  addItem(h, 'other')
+  addItem(h, 'child_a', { dependencies: ['dep_a'] })
+  addItem(h, 'child_ab', { dependencies: ['dep_a', 'child_a'] })
+  addItem(h, 'child_ad', { dependencies: ['dep_a', 'other'] })
+
+  assert.deepEqual(planDependencyUnlocks(h.state), [])
+  finishAcceptedItem(h, 'dep_a', 'run_dep_a', 'review_dep_a')
+  assert.deepEqual(planDependencyUnlocks(h.state), ['child_a'])
+
+  h.apply('workItem.ready', { id: 'child_a' })
+  finishAcceptedItem(h, 'child_a', 'run_child_a', 'review_child_a')
+  assert.deepEqual(planDependencyUnlocks(h.state), ['child_ab'])
+
+  finishAcceptedItem(h, 'other', 'run_other', 'review_other')
+  assert.deepEqual(planDependencyUnlocks(h.state), ['child_ab', 'child_ad'])
+})
+
+test('dependency unlock planning honors execution approval and cancelled prerequisites', () => {
+  const h = new Harness()
+  addItem(h, 'dep')
+  addItem(h, 'gated', { dependencies: ['dep'], requiresApproval: true })
+  addItem(h, 'cancelled_dep')
+  addItem(h, 'blocked_child', { dependencies: ['cancelled_dep'] })
+  h.apply('workItem.cancelled', { id: 'cancelled_dep', reason: 'no longer needed' })
+
+  finishAcceptedItem(h, 'dep', 'run_dep', 'review_dep')
+  assert.deepEqual(planDependencyUnlocks(h.state), ['gated'])
+  h.apply('workItem.ready', { id: 'gated' })
+  assert.equal(h.state.workItems.gated.state, 'waiting_human')
+  assert.deepEqual(h.state.workItems.gated.waitingOn, { kind: 'gate', reason: 'execution' })
+  assert.deepEqual(planDependencyUnlocks(h.state), [])
+  assert.equal(h.state.workItems.blocked_child.state, 'open')
+  assert.equal(h.state.workItems.blocked_child.waitingOn.kind, 'dependency')
 })
 
 test('assignment enforces roles and review enforces independence', () => {

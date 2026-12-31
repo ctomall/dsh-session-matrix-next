@@ -4,7 +4,7 @@
 
 > 这是独立的新包、新存储域和新主面板入口；不会覆盖已安装的旧会话矩阵插件。
 
-> **开发进展（main）：** 最新的 GitHub Release 仍为 v0.1.1。`main` 已完成 M0 基座（M0-1 至 M0-7：核心引擎、“工作台”标签页、进程级崩溃注入与真实 DSH 生命周期验证）、M1-1 计划提交与 schema 校验、M1-2 角色能力与确定性自动分派、M1-3 持久 Outbox 投递、投递回执与 DSH 历史对账、M1-4 结构化工作单与 `matrix_work` 汇报，以及 M1-5 独立评审 Run 与 `matrix_review` 结论（自动选择独立评审席位、报告/评审上下文、评审轮次与 `maxCycles`），但尚未作为新版本发布；门禁与异常处理仍未实现。下面的安装命令安装的是已发布 v0.1.1。
+> **开发进展（main）：** 最新的 GitHub Release 仍为 v0.1.1。`main` 已完成 M0 基座（M0-1 至 M0-7：核心引擎、“工作台”标签页、进程级崩溃注入与真实 DSH 生命周期验证）、M1-1 计划提交与 schema 校验、M1-2 角色能力与确定性自动分派、M1-3 持久 Outbox 投递、投递回执与 DSH 历史对账、M1-4 结构化工作单与 `matrix_work` 汇报、M1-5 独立评审 Run 与 `matrix_review` 结论，以及 M1-6 任务依赖与完成后自动解锁（前置成果上下文、立即分派后继），但尚未作为新版本发布；门禁与异常处理仍未实现。下面的安装命令安装的是已发布 v0.1.1。
 
 ## 功能
 
@@ -63,7 +63,7 @@ dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COM
 
 首版的安装与真实一键升级验证记录见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。面板效果：
 
-M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICATION-M0-5.md](docs/VERIFICATION-M0-5.md)，界面动效与 unslop 记录见 [docs/UI-MOTION.md](docs/UI-MOTION.md)，M0-6 的进程级崩溃注入记录见 [docs/VERIFICATION-M0-6.md](docs/VERIFICATION-M0-6.md)，M0-7 的安装、热更新与卸载生命周期验证见 [docs/VERIFICATION-M0-7.md](docs/VERIFICATION-M0-7.md)，M1-1 的计划校验与 Owner API 冒烟见 [docs/VERIFICATION-M1-1.md](docs/VERIFICATION-M1-1.md)，M1-2 的角色能力、自动分派与工作台模式切换见 [docs/VERIFICATION-M1-2.md](docs/VERIFICATION-M1-2.md)，M1-3 的持久 Outbox、投递回执与真实 DSH 会话对账见 [docs/VERIFICATION-M1-3.md](docs/VERIFICATION-M1-3.md)，M1-4 的结构化工作单、`matrix_work` 工具与报告必填检查见 [docs/VERIFICATION-M1-4.md](docs/VERIFICATION-M1-4.md)，M1-5 的独立评审 Run、`matrix_review` 与评审轮次见 [docs/VERIFICATION-M1-5.md](docs/VERIFICATION-M1-5.md)。
+M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICATION-M0-5.md](docs/VERIFICATION-M0-5.md)，界面动效与 unslop 记录见 [docs/UI-MOTION.md](docs/UI-MOTION.md)，M0-6 的进程级崩溃注入记录见 [docs/VERIFICATION-M0-6.md](docs/VERIFICATION-M0-6.md)，M0-7 的安装、热更新与卸载生命周期验证见 [docs/VERIFICATION-M0-7.md](docs/VERIFICATION-M0-7.md)，M1-1 的计划校验与 Owner API 冒烟见 [docs/VERIFICATION-M1-1.md](docs/VERIFICATION-M1-1.md)，M1-2 的角色能力、自动分派与工作台模式切换见 [docs/VERIFICATION-M1-2.md](docs/VERIFICATION-M1-2.md)，M1-3 的持久 Outbox、投递回执与真实 DSH 会话对账见 [docs/VERIFICATION-M1-3.md](docs/VERIFICATION-M1-3.md)，M1-4 的结构化工作单、`matrix_work` 工具与报告必填检查见 [docs/VERIFICATION-M1-4.md](docs/VERIFICATION-M1-4.md)，M1-5 的独立评审 Run、`matrix_review` 与评审轮次见 [docs/VERIFICATION-M1-5.md](docs/VERIFICATION-M1-5.md)，M1-6 的依赖自动解锁与后继分派见 [docs/VERIFICATION-M1-6.md](docs/VERIFICATION-M1-6.md)。
 
 ![目标与任务面板](docs/plugin-panel.png)
 
@@ -73,7 +73,7 @@ M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICAT
 
 ## 当前限制
 
-已发布首版 v0.1.1 **不包含**自动分派、成员会话编排、任务依赖、评审、门禁、任务树等完整方案功能；`main` 已加入 M1-1 计划提交、M1-2 角色能力/自动分派、M1-3 Outbox 投递/回执、M1-4 结构化工作单/汇报与 M1-5 独立评审，但尚未发布为新的 Release。这些能力会继续逐步加入。详见 [docs/DETAIL.md](docs/DETAIL.md)。
+已发布首版 v0.1.1 **不包含**自动分派、成员会话编排、任务依赖、评审、门禁、任务树等完整方案功能；`main` 已加入 M1-1 计划提交、M1-2 角色能力/自动分派、M1-3 Outbox 投递/回执、M1-4 结构化工作单/汇报、M1-5 独立评审与 M1-6 任务依赖/自动解锁，但尚未发布为新的 Release。这些能力会继续逐步加入。详见 [docs/DETAIL.md](docs/DETAIL.md)。
 
 完整开发路线与验收项见 [docs/ROADMAP.md](docs/ROADMAP.md)；插件面板中的开发目标与 DSH Timeline 会按同一份路线维护。
 

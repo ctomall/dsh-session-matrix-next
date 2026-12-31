@@ -342,6 +342,7 @@ test('structured work orders keep the full payload separate from the bounded mes
     artifacts: [],
     reportHistory: [],
     reviewHistory: [],
+    dependencies: [],
     budget: null,
     deadline: null,
     expectedToolProtocol: 'matrix_work',
@@ -458,4 +459,70 @@ test('review and rework work orders carry the report and prior findings', () => 
   assert.match(reworkText, /本次为评审驳回后的返工/)
   assert.match(reworkText, /reviewHistory:\n- fail \(medium\): missing edge case; tests fail/)
   assert.match(reworkText, /reportSummary: first implementation/)
+})
+
+test('successor work orders carry completed dependency reports and artifacts', () => {
+  const snapshot = {
+    workItems: {
+      item_dep: {
+        id: 'item_dep',
+        title: 'Build API',
+        state: 'done',
+        dependencies: [],
+        runIds: ['run_dep'],
+      },
+      item_child: {
+        id: 'item_child',
+        title: 'Use API',
+        state: 'assigned',
+        dependencies: ['item_dep'],
+        runIds: [],
+      },
+    },
+    runs: {
+      run_dep: {
+        id: 'run_dep',
+        workItemId: 'item_dep',
+        kind: 'execute',
+        createdAt: '2026-03-01T00:00:01.000Z',
+      },
+    },
+    reports: {
+      run_dep: {
+        runId: 'run_dep',
+        status: 'done',
+        summary: 'API ready for consumers',
+        artifacts: [{ path: 'src/api.js', description: 'API implementation' }],
+        checks: [{ name: 'tests', status: 'pass' }],
+        blockedReason: null,
+        idempotencyKey: 'report:run_dep',
+        createdAt: '2026-03-01T00:00:01.500Z',
+      },
+    },
+  }
+  const workOrder = buildWorkOrderForRun({
+    snapshot,
+    project: { id: 'project_1' },
+    workItem: {
+      ...snapshot.workItems.item_child,
+      objectiveId: 'objective_1',
+      brief: '',
+      acceptanceCriteria: ['uses the API'],
+      requiredRole: 'backend',
+      requiredCapabilities: ['build'],
+    },
+    run: { id: 'run_child', kind: 'execute' },
+    deliveryId: 'effect_deliver_run_child',
+  })
+  assert.equal(workOrder.dependencies.length, 1)
+  assert.equal(workOrder.dependencies[0].workItemId, 'item_dep')
+  assert.equal(workOrder.dependencies[0].title, 'Build API')
+  assert.equal(workOrder.dependencies[0].state, 'done')
+  assert.equal(workOrder.dependencies[0].latestReport.summary, 'API ready for consumers')
+  assert.deepEqual(workOrder.dependencies[0].latestReport.artifacts, [
+    { path: 'src/api.js', description: 'API implementation' },
+  ])
+  const text = renderWorkOrderText(workOrder)
+  assert.match(text, /dependencies:\n- Build API \[done\] — API ready for consumers \(成果: src\/api\.js\)/)
+  assert.match(text, /使用 matrix_work action=read/)
 })

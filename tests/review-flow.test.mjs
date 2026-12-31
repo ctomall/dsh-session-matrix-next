@@ -122,6 +122,8 @@ test('report done auto-creates an independent review run and matrix_review pass 
     const report = await engine.agentWorkReport(executorSession.sessionId, reportDone(runId))
     assert.equal(report.runState, 'settled')
     assert.equal(report.workItemState, 'review')
+    assert.deepEqual(report.autoSettled, [runId])
+    assert.equal(report.autoReviews.length, 1)
     let view = await engine.bootstrap()
     const workItem = view.snapshot.workItems[item.data.workItemId]
     assert.equal(workItem.state, 'review')
@@ -205,6 +207,10 @@ test('report done auto-creates an independent review run and matrix_review pass 
     assert.equal(verdict.workItemState, 'done')
     assert.equal(verdict.reviewCycles, 1)
     assert.equal(verdict.verdict.verdict, 'pass')
+    assert.deepEqual(verdict.autoSettled, [reviewRunId])
+    assert.deepEqual(verdict.autoUnlocked, [])
+    assert.deepEqual(verdict.autoAssignments, [])
+    assert.deepEqual(verdict.autoReviews, [])
     assert.deepEqual(verdict.verdict.findings, ['acceptance criteria met'])
     assert.equal(verdict.verdict.severity, 'low')
 
@@ -248,6 +254,8 @@ test('a failed review auto-assigns rework with findings and a second review can 
     assert.equal(fail.workItemState, 'assigned')
     assert.equal(fail.reviewCycles, 1)
     assert.equal(fail.verdict.verdict, 'fail')
+    assert.deepEqual(fail.autoSettled, [firstReviewRunId])
+    assert.equal(fail.autoAssignments.length, 1)
 
     let view = await engine.bootstrap()
     assert.equal(view.snapshot.workItems[item.data.workItemId].state, 'assigned')
@@ -258,6 +266,7 @@ test('a failed review auto-assigns rework with findings and a second review can 
     const reworkRun = executeRuns.find(run => run.id !== runId)
     assert.equal(reworkRun.state, 'queued')
     assert.equal(reworkRun.seatId, 'seat_exec')
+    assert.equal(fail.autoAssignments[0].runId, reworkRun.id)
 
     await deliverRun(engine, reworkRun.id)
     const reworkRead = await engine.agentWorkRead(executorSession.sessionId, reworkRun.id)

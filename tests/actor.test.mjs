@@ -472,6 +472,103 @@ test('a waiting review starts when an independent reviewer seat is bound later',
   )
 })
 
+test('completing a dependency unlocks and auto-assigns its successor in the same command', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', {
+    name: 'Project',
+    rootPath: '/tmp/project',
+  })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal',
+    brief: '',
+    risk: 'low',
+  })
+  const executor = await execute(actor, 'seat.bind', {
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  await execute(actor, 'seat.bind', {
+    sessionId: 'session_reviewer',
+    label: 'Reviewer',
+    roles: ['review'],
+    capacity: { maxRuns: 1 },
+  })
+  const dependency = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Dependency',
+    brief: '',
+    acceptanceCriteria: ['dependency acceptance'],
+    requiredRole: 'backend',
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const dependencyId = dependency.data.workItemId
+  assert.equal(dependency.data.autoAssignments.length, 1)
+  const dependencyRunId = dependency.data.autoAssignments[0].runId
+
+  const successor = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Successor',
+    brief: '',
+    acceptanceCriteria: ['successor acceptance'],
+    requiredRole: 'backend',
+    dependencies: [dependencyId],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const successorId = successor.data.workItemId
+  assert.equal(successor.data.autoAssignments, undefined)
+  assert.equal(actor.snapshot().workItems[successorId].state, 'open')
+
+  await execute(actor, 'run.dispatching', { runId: dependencyRunId })
+  await execute(actor, 'run.delivered', { runId: dependencyRunId })
+  await execute(actor, 'run.activate', { runId: dependencyRunId })
+  const report = await execute(actor, 'run.report', {
+    runId: dependencyRunId,
+    report: {
+      status: 'done',
+      summary: 'dependency implemented',
+      artifacts: [{ path: 'src/dependency.js' }],
+      checks: [{ name: 'tests', status: 'pass' }],
+      idempotencyKey: 'report:' + dependencyRunId,
+    },
+  })
+  assert.equal(report.data.autoReviews.length, 1)
+  assert.equal(actor.snapshot().workItems[successorId].state, 'open')
+  const reviewRunId = report.data.autoReviews[0].reviewRunId
+  await execute(actor, 'run.dispatching', { runId: reviewRunId })
+  await execute(actor, 'run.delivered', { runId: reviewRunId })
+  await execute(actor, 'run.activate', { runId: reviewRunId })
+  const verdict = await execute(actor, 'review.complete', {
+    workItemId: dependencyId,
+    reviewRunId,
+    verdict: 'pass',
+    findings: ['dependency accepted'],
+    severity: 'low',
+    idempotencyKey: 'verdict:' + reviewRunId,
+  })
+  assert.deepEqual(verdict.data.autoUnlocked, [successorId])
+  assert.equal(verdict.data.autoAssignments.length, 1)
+  const successorRun = verdict.data.autoAssignments[0]
+  assert.equal(successorRun.workItemId, successorId)
+  assert.equal(successorRun.seatId, executor.data.seatId)
+
+  const final = actor.current()
+  assert.equal(final.snapshot.workItems[dependencyId].state, 'done')
+  assert.equal(final.snapshot.workItems[successorId].state, 'assigned')
+  assert.equal(final.snapshot.workItems[successorId].waitingOn.refId, successorRun.runId)
+  assert.equal(final.snapshot.runs[successorRun.runId].state, 'queued')
+  assert.equal(final.snapshot.runs[successorRun.runId].attemptNo, 1)
+  assert.equal(final.snapshot.runs[successorRun.runId].seatId, executor.data.seatId)
+  assert.equal(
+    actor.current().outbox.some(effect => effect.kind === 'run.deliver' && effect.payload?.runId === successorRun.runId),
+    true,
+  )
+})
+
 test('retrying the same operation after a durable post-write failure returns the committed result', async () => {
   const { storage, actor } = makeActor()
   await actor.submit({

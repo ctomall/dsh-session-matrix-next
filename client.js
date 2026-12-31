@@ -380,7 +380,7 @@ window.__ModuleLoader__.load({
           })))
     }
 
-    function WorkItemRow({ item, seats, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign }) {
+    function WorkItemRow({ item, seats, workItemsById, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign }) {
       const [seatId, setSeatId] = useState('')
       const state = WORK_STATE[item.state] ?? { label: item.state, tone: 'neutral' }
       const assigneeSeatId = item.assigneeSeatId ?? item.seatId ?? null
@@ -401,6 +401,7 @@ window.__ModuleLoader__.load({
       const lastVerdict = reviewRun ? verdicts[reviewRun.id] ?? null : null
       const pendingDelivery = run !== null && outbox.some(effect => effect.payload?.runId === run.id && (effect.state === 'pending' || effect.state === 'inflight'))
       const acceptance = (item.acceptanceCriteria ?? []).join(' · ')
+      const dependencies = (item.dependencies ?? []).map(id => workItemsById?.get(id)?.title ?? id)
 
       async function assign() {
         if (!seatId || busy) return
@@ -417,6 +418,7 @@ window.__ModuleLoader__.load({
             item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
             requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
             acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
+            dependencies.length ? h('span', { className: 'smn-wb-item-acceptance', title: dependencies.join(' · ') }, '依赖：' + dependencies.join(' · ')) : null,
             run ? h('span', null, '运行 ' + (RUN_STATE[run.state]?.label ?? run.state) + (pendingDelivery ? ' · 待投递' : '')) : null,
             assigneeSeatId ? h('span', null, '席位 ' + (assigneeSeat?.label ?? assigneeSeatId)) : null,
             item.state === 'review' && !item.reviewerSeatId ? h('span', null, '等待评审席位') : null,
@@ -448,7 +450,7 @@ window.__ModuleLoader__.load({
           : null)
     }
 
-    function ObjectiveCard({ objective, workItems, seats, runsById, verdicts, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
+    function ObjectiveCard({ objective, workItems, seats, workItemsById, runsById, verdicts, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
       const [title, setTitle] = useState('')
       const [acceptance, setAcceptance] = useState('')
       const [requiredRole, setRequiredRole] = useState('')
@@ -486,6 +488,7 @@ window.__ModuleLoader__.load({
                 key: item.id,
                 item,
                 seats,
+                workItemsById,
                 runsById,
                 verdicts,
                 outbox,
@@ -764,6 +767,7 @@ window.__ModuleLoader__.load({
                   objective,
                   workItems: itemsByObjective.get(objective.id) ?? [],
                   seats,
+                  workItemsById,
                   runsById,
                   verdicts,
                   outbox,

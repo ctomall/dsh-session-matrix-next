@@ -5,6 +5,9 @@ const MAX_REPORT_CHECKS_SHOWN = 10
 const MAX_FINDINGS_SHOWN = 5
 const MAX_FINDING_CHARS = 400
 const MAX_VERDICTS_SHOWN = 5
+const MAX_DEPENDENCIES_SHOWN = 5
+const MAX_DEPENDENCY_SUMMARY_CHARS = 240
+const MAX_DEPENDENCY_ARTIFACTS_SHOWN = 3
 
 function truncate(text, max) {
   if (text.length <= max) return text
@@ -50,7 +53,27 @@ export function workOrderContext(snapshot, workItem) {
       .map(run => state.verdicts?.[run.id])
       .filter(Boolean),
   )
-  return { reportHistory, reviewHistory }
+  const dependencies = (Array.isArray(workItem?.dependencies) ? workItem.dependencies : [])
+    .map(dependencyId => {
+      const dependency = state.workItems?.[dependencyId]
+      const dependencyRuns = Array.isArray(dependency?.runIds) ? dependency.runIds : []
+      const dependencyReports = sortHistory(
+        dependencyRuns
+          .map(runId => state.runs?.[runId])
+          .filter(run => run?.kind === 'execute')
+          .map(run => state.reports?.[run.id])
+          .filter(Boolean),
+      )
+      return {
+        workItemId: dependencyId,
+        title: dependency?.title ?? null,
+        state: dependency?.state ?? null,
+        latestReport: dependencyReports.length > 0
+          ? dependencyReports[dependencyReports.length - 1]
+          : null,
+      }
+    })
+  return { reportHistory, reviewHistory, dependencies }
 }
 
 /**
@@ -67,11 +90,13 @@ export function buildWorkOrder({
   deadline = null,
   reportHistory = [],
   reviewHistory = [],
+  dependencies = [],
 }) {
   if (workItem === null || typeof workItem !== 'object') throw new TypeError('workItem 必须是对象。')
   if (run === null || typeof run !== 'object') throw new TypeError('run 必须是对象。')
   if (!Array.isArray(reportHistory)) throw new TypeError('reportHistory 必须是数组。')
   if (!Array.isArray(reviewHistory)) throw new TypeError('reviewHistory 必须是数组。')
+  if (!Array.isArray(dependencies)) throw new TypeError('dependencies 必须是数组。')
   const reports = sortHistory(reportHistory)
   const verdicts = sortHistory(reviewHistory)
   const latestReport = reports.length > 0 ? reports[reports.length - 1] : null
@@ -91,6 +116,7 @@ export function buildWorkOrder({
     artifacts,
     reportHistory: reports.map(entry => structuredClone(entry)),
     reviewHistory: verdicts.map(entry => structuredClone(entry)),
+    dependencies: dependencies.map(entry => structuredClone(entry)),
     budget,
     deadline,
     expectedToolProtocol: expectedToolFor(run),
@@ -112,6 +138,7 @@ export function buildWorkOrderForRun({ snapshot, project, workItem, run, deliver
     deadline,
     reportHistory: context.reportHistory,
     reviewHistory: context.reviewHistory,
+    dependencies: context.dependencies,
   })
 }
 
@@ -160,6 +187,31 @@ function renderReviewHistory(workOrder, lines) {
   }
 }
 
+function renderDependencies(workOrder, lines) {
+  const dependencies = Array.isArray(workOrder.dependencies) ? workOrder.dependencies : []
+  if (dependencies.length === 0) return
+  lines.push('')
+  lines.push('dependencies:')
+  for (const dependency of dependencies.slice(0, MAX_DEPENDENCIES_SHOWN)) {
+    let line = '- ' + (dependency.title ?? dependency.workItemId ?? '未知依赖')
+      + ' [' + (dependency.state ?? 'unknown') + ']'
+    if (dependency.latestReport) {
+      line += ' — ' + truncate(String(dependency.latestReport.summary ?? ''), MAX_DEPENDENCY_SUMMARY_CHARS)
+      const artifacts = Array.isArray(dependency.latestReport.artifacts)
+        ? dependency.latestReport.artifacts
+        : []
+      if (artifacts.length > 0) {
+        line += ' (成果: ' + artifacts.slice(0, MAX_DEPENDENCY_ARTIFACTS_SHOWN).map(artifact => artifact.path).join(', ')
+          + (artifacts.length > MAX_DEPENDENCY_ARTIFACTS_SHOWN ? ', …' : '') + ')'
+      }
+    }
+    lines.push(line)
+  }
+  if (dependencies.length > MAX_DEPENDENCIES_SHOWN) {
+    lines.push('- … 其余依赖见 matrix_work read')
+  }
+}
+
 /**
  * Render the concise WorkOrder message sent to the target session.
  */
@@ -194,6 +246,7 @@ export function renderWorkOrderText(workOrder) {
   if (workOrder.deadline !== null && workOrder.deadline !== undefined) {
     lines.push('deadline: ' + workOrder.deadline)
   }
+  renderDependencies(workOrder, lines)
   renderReportContext(workOrder, lines)
   renderReviewHistory(workOrder, lines)
   lines.push('')

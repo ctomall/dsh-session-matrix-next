@@ -20,7 +20,7 @@ export function createMatrixWorkTool(core) {
       'Read and report Session Matrix work assigned to the bound seat of this session. '
       + 'The seat identity comes from this session; projectId and seatId are not accepted. '
       + 'action=list returns runs assigned to this seat, including report/verdict status. '
-      + 'action=read with runId returns the full structured work order (including reportHistory and reviewHistory), work item, run, current report or verdict, and the latest execution report. '
+      + 'action=read with runId returns the full structured work order (including dependencies, reportHistory and reviewHistory), work item, run, current report or verdict, and the latest execution report. '
       + 'action=report with runId submits the structured result for an execute run: for status=done, summary, artifacts[] (at least one { path, description? } relative to the project root) and checks[] (at least one { name, status: pass|fail|skipped, detail? }) are required; for status=blocked, summary and blockedReason are required. '
       + 'A submitted execute run is settled automatically; a done report starts an independent review run when a review seat is available. '
       + 'A duplicate report for the same run returns the original receipt. '
