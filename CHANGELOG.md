@@ -5,6 +5,7 @@
 - 完成 M0-1 至 M0-5 基座：纯领域 reducer、项目级单键提交批次、单写者 Actor 与命令幂等、DSH 存储/会话/工具/上下文用量适配层，以及真实 DSH 存储域上的 owner-only Owner API。
 - 完成 M0-6 崩溃注入与恢复验证：真实子进程 `SIGKILL` 在提交前、临时文件写后、rename 后三个边界注入，验证 Actor 命令回执、outbox 与定时器批次全有或全无，重试幂等；共 43 项测试通过。记录见 `docs/VERIFICATION-M0-6.md`。
 - 完成 M0-7 插件生命周期验证：GitHub 固定 commit 安装、真实 DSH 加载与最小集成、进程重启、插件管理器禁用/启用、经 `pluginManager.updateBundle` 与 HMR 的测试版本热更新、卸载清理；工作台数据按设计保留。同时更新插件管理器展示描述，使其覆盖当前工作台。记录见 `docs/VERIFICATION-M0-7.md`。
+- 完成 M1-1 计划提交与 schema 校验：新增 owner 命令 `plan.submit` 和 `plan.accepted` 事件，Host 生成计划/工作项 ID，按 key 解析计划内依赖；校验目标、角色、数量、验收标准、风险、未知字段、保留键与 DAG，坏计划返回 `invalid_plan` 和逐项 `details.issues`，不写事件、不消耗 `operationId`，HTTP 返回 400。真实 DSH 隔离 profile 的 Owner API 冒烟验证了坏计划、修正计划、幂等重放与落盘；`pnpm test` 共 49 项通过。记录见 `docs/VERIFICATION-M1-1.md`。
 - 新增“工作台”标签页：默认项目、目标、工作项状态轨、会话席位、运行与待投递、手动分派；原有“目标与任务”标签页与数据保留。
 - 工作台当前只入队 `run.deliver`，尚未自动投递到会话；自动闭环仍在 M1。
 - 页面采用 `ui-motion` 的分段标签滑动动效与 `unslop` 的 4px 网格、语义状态点、空/加载/错误态。详情见 `docs/UI-MOTION.md` 与 `docs/VERIFICATION-M0-5.md`。

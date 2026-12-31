@@ -10,6 +10,7 @@ export const DEFAULT_PROJECT_NAME = '默认项目'
 
 export const OWNER_COMMAND_TYPES = new Set([
   'objective.create',
+  'plan.submit',
   'seat.bind',
   'workItem.create',
   'workItem.ready',

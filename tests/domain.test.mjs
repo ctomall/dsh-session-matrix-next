@@ -5,6 +5,7 @@ import {
   applyEvent,
   replayProject,
   assertProjectInvariants,
+  PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
 
@@ -481,4 +482,286 @@ test('projection invariants reject terminal items with waitingOn', () => {
   badRunning.workItems.item_inv.state = 'running'
   badRunning.workItems.item_inv.waitingOn = null
   throwsCode(() => assertProjectInvariants(badRunning), 'invariant_violation')
+})
+
+function planItem(key, overrides = {}) {
+  return {
+    key,
+    workItemId: 'wi_' + key,
+    title: 'Work ' + key,
+    brief: '',
+    acceptanceCriteria: ['done'],
+    requiredRole: null,
+    dependencies: [],
+    risk: 'medium',
+    ...overrides,
+  }
+}
+
+function invalidPlanIssues(h, payload) {
+  const before = structuredClone(h.state)
+  let issues
+  try {
+    applyEvent(h.state, h.event('plan.accepted', payload))
+    assert.fail('expected invalid_plan')
+  } catch (error) {
+    assert.ok(error instanceof DomainError)
+    assert.equal(error.code, 'invalid_plan')
+    issues = error.details.issues
+    assert.ok(Array.isArray(issues) && issues.length > 0)
+  }
+  assert.deepEqual(h.state, before)
+  return issues
+}
+
+function expectPlanIssue(issues, code, path) {
+  assert.ok(
+    issues.some(issue => issue.code === code && (path === undefined || issue.path === path)),
+    'missing issue ' + code + ' at ' + path + ': ' + JSON.stringify(issues),
+  )
+}
+
+test('accepted plans create mapped work items, dependencies, readiness and replay', () => {
+  const h = new Harness()
+  addItem(h, 'item_done', { requiredRole: 'backend' })
+  finishAcceptedItem(h, 'item_done', 'run_done', 'review_done')
+  addItem(h, 'item_open')
+
+  h.apply('plan.accepted', {
+    planId: 'plan_1',
+    objectiveId: 'objective_1',
+    items: [
+      planItem('api', { dependencies: ['item_done'], requiredRole: 'backend' }),
+      planItem('ui', { dependencies: ['api'] }),
+      planItem('audit', { dependencies: ['item_open'] }),
+      planItem('docs', { requiredRole: 'review', risk: 'high' }),
+    ],
+  })
+
+  const state = h.state
+  assert.deepEqual(state.plans.plan_1, {
+    id: 'plan_1',
+    projectId: PROJECT_ID,
+    objectiveId: 'objective_1',
+    state: 'accepted',
+    items: [
+      { key: 'api', workItemId: 'wi_api' },
+      { key: 'ui', workItemId: 'wi_ui' },
+      { key: 'audit', workItemId: 'wi_audit' },
+      { key: 'docs', workItemId: 'wi_docs' },
+    ],
+    createdAt: h.events.at(-1).at,
+  })
+  assert.deepEqual(state.workItems.wi_api.dependencies, ['item_done'])
+  assert.deepEqual(state.workItems.wi_api.waitingOn, { kind: 'assignment' })
+  assert.equal(state.workItems.wi_api.state, 'ready')
+  assert.deepEqual(state.workItems.wi_api.acceptanceCriteria, ['done'])
+  assert.equal(state.workItems.wi_api.requiredRole, 'backend')
+  assert.deepEqual(state.workItems.wi_ui.dependencies, ['wi_api'])
+  assert.deepEqual(state.workItems.wi_ui.waitingOn, { kind: 'dependency' })
+  assert.equal(state.workItems.wi_ui.state, 'open')
+  assert.equal(state.workItems.wi_audit.state, 'open')
+  assert.equal(state.workItems.wi_docs.state, 'ready')
+  assert.deepEqual(state.workItems.wi_docs.waitingOn, { kind: 'assignment' })
+  assert.equal(state.workItems.wi_docs.risk, 'high')
+  for (const id of ['wi_api', 'wi_ui', 'wi_audit', 'wi_docs']) {
+    const item = state.workItems[id]
+    assert.equal(item.projectId, PROJECT_ID)
+    assert.equal(item.objectiveId, 'objective_1')
+    assert.equal(item.parentId, null)
+    assert.equal(item.createdAt, h.events.at(-1).at)
+    assert.equal(item.version, 1)
+  }
+  assert.deepEqual(replayProject(h.events), state)
+  assertProjectInvariants(state)
+
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_1',
+    objectiveId: 'objective_1',
+    items: [planItem('extra')],
+  }), 'duplicate_plan', 'planId')
+})
+
+test('invalid plans report structural, field, identity and approval issues without changing state', () => {
+  const h = new Harness()
+  addItem(h, 'existing_item')
+
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_empty',
+    objectiveId: 'objective_1',
+    items: [],
+  }), 'empty_items', 'items')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_not_array',
+    objectiveId: 'objective_1',
+    items: {},
+  }), 'invalid_type', 'items')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_too_many',
+    objectiveId: 'objective_1',
+    items: Array.from({ length: PLAN_LIMITS.maxItems + 1 }, (_, index) => planItem('k' + index)),
+  }), 'too_many_items', 'items')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_extra',
+    objectiveId: 'objective_1',
+    items: [planItem('a')],
+    extra: true,
+  }), 'unknown_field', 'extra')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: '__proto__',
+    objectiveId: 'objective_1',
+    items: [planItem('a')],
+  }), 'reserved_key', 'planId')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_item_extra',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { id: 'client-supplied' })],
+  }), 'unknown_field', 'items[0].id')
+  expectPlanIssue(invalidPlanIssues(h, {
+    objectiveId: 'objective_1',
+    items: [planItem('a')],
+  }), 'required_field', 'planId')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_no_objective',
+    items: [planItem('a')],
+  }), 'required_field', 'objectiveId')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_item_type',
+    objectiveId: 'objective_1',
+    items: ['not-an-object'],
+  }), 'invalid_type', 'items[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_reserved_key',
+    objectiveId: 'objective_1',
+    items: [planItem('__proto__')],
+  }), 'reserved_key', 'items[0].key')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_reserved_id',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { workItemId: 'constructor' })],
+  }), 'reserved_key', 'items[0].workItemId')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_objective',
+    objectiveId: 'objective_missing',
+    items: [planItem('a')],
+  }), 'objective_not_found', 'objectiveId')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_no_key',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { key: '' })],
+  }), 'required_field', 'items[0].key')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_no_title',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { title: '  ' })],
+  }), 'required_field', 'items[0].title')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_no_acceptance',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { acceptanceCriteria: [] })],
+  }), 'empty_acceptance_criteria', 'items[0].acceptanceCriteria')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_duplicate_key',
+    objectiveId: 'objective_1',
+    items: [planItem('a'), planItem('a', { workItemId: 'wi_second' })],
+  }), 'duplicate_key', 'items[1].key')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_duplicate_id',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { workItemId: 'wi_same' }), planItem('b', { workItemId: 'wi_same' })],
+  }), 'duplicate_work_item_id', 'items[1].workItemId')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_existing_id',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { workItemId: 'existing_item' })],
+  }), 'work_item_id_conflict', 'items[0].workItemId')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_key_existing',
+    objectiveId: 'objective_1',
+    items: [planItem('existing_item')],
+  }), 'key_conflict', 'items[0].key')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_cross_ids',
+    objectiveId: 'objective_1',
+    items: [planItem('alpha'), planItem('wi_alpha', { workItemId: 'wi_beta' })],
+  }), 'key_conflict', 'items[1].key')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_missing_role',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { requiredRole: 'pilot' })],
+  }), 'role_not_found', 'items[0].requiredRole')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_bad_risk',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { risk: 'critical' })],
+  }), 'invalid_value', 'items[0].risk')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_long_title',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { title: 'x'.repeat(PLAN_LIMITS.maxTitleLength + 1) })],
+  }), 'too_long', 'items[0].title')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_long_brief',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { brief: 'x'.repeat(PLAN_LIMITS.maxBriefLength + 1) })],
+  }), 'too_long', 'items[0].brief')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_long_criterion',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { acceptanceCriteria: ['x'.repeat(PLAN_LIMITS.maxAcceptanceCriterionLength + 1)] })],
+  }), 'too_long', 'items[0].acceptanceCriteria[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_duplicate_criterion',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { acceptanceCriteria: ['same', 'same'] })],
+  }), 'duplicate_acceptance_criterion', 'items[0].acceptanceCriteria[1]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_bad_dependencies_type',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { dependencies: 'existing_item' })],
+  }), 'invalid_type', 'items[0].dependencies')
+})
+
+test('plan dependency validation rejects unknown, self, duplicate and cyclic references', () => {
+  const h = new Harness()
+  addItem(h, 'existing_item')
+
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_unknown_dep',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { dependencies: ['missing'] })],
+  }), 'unknown_dependency', 'items[0].dependencies[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_proto_dep',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { dependencies: ['__proto__'] })],
+  }), 'unknown_dependency', 'items[0].dependencies[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_self_dep',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { dependencies: ['a'] })],
+  }), 'self_dependency', 'items[0].dependencies[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_duplicate_dep',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { dependencies: ['existing_item', 'existing_item'] })],
+  }), 'duplicate_dependency', 'items[0].dependencies[1]')
+  const cycleIssues = invalidPlanIssues(h, {
+    planId: 'plan_cycle',
+    objectiveId: 'objective_1',
+    items: [
+      planItem('a', { dependencies: ['b'] }),
+      planItem('b', { dependencies: ['c'] }),
+      planItem('c', { dependencies: ['a'] }),
+    ],
+  })
+  expectPlanIssue(cycleIssues, 'dependency_cycle', 'items')
+  assert.ok(cycleIssues.some(issue => issue.code === 'dependency_cycle' && issue.cycle?.length === 4))
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_too_many_deps',
+    objectiveId: 'objective_1',
+    items: [planItem('a', {
+      dependencies: Array.from({ length: PLAN_LIMITS.maxDependencies + 1 }, (_, index) => 'dep_' + index),
+    })],
+  }), 'too_many_dependencies', 'items[0].dependencies')
 })

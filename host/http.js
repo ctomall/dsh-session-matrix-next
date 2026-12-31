@@ -24,6 +24,7 @@ const CORE_BAD_REQUEST_CODES = new Set([
   'unknown_command',
   'invalid_command',
   'invalid_payload',
+  'invalid_plan',
   'wrong_project',
   'role_mismatch',
   'reviewer_not_independent',

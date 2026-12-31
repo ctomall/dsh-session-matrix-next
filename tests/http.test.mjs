@@ -155,3 +155,34 @@ test('core error responses map command conflicts and unavailable engines', async
   assert.equal(unavailable.status, 503)
   assert.equal(unavailable.json().error.code, 'core_unavailable')
 })
+
+test('core error responses map invalid plans to HTTP 400 with issues', async () => {
+  const issues = [
+    { path: 'items[0].title', code: 'required_field', message: '工作项标题不能为空。' },
+    { path: 'items[1].dependencies[0]', code: 'unknown_dependency', message: '依赖不存在：missing' },
+  ]
+  const http = createHttp({
+    async bootstrap() {
+      return {}
+    },
+    async listSessions() {
+      return { items: [] }
+    },
+    async submitCommand() {
+      const error = new Error('计划校验失败（2 项）：工作项标题不能为空。')
+      error.code = 'invalid_plan'
+      error.details = { issues }
+      throw error
+    },
+  })
+  const response = new MockResponse()
+  await http.handle(postRequest('/core/commands', {
+    type: 'plan.submit',
+    operationId: 'op_plan_bad',
+    expectedRevision: 4,
+    payload: { objectiveId: 'objective_1', items: [{ key: 'api' }] },
+  }), response, owner)
+  assert.equal(response.status, 400)
+  assert.equal(response.json().error.code, 'invalid_plan')
+  assert.deepEqual(response.json().error.details.issues, issues)
+})

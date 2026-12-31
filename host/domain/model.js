@@ -43,6 +43,31 @@ export const TERMINAL_RUN_STATES = ['settled', 'failed', 'cancelled']
 export const RUN_KINDS = ['execute', 'review', 'plan']
 export const RISK_LEVELS = ['low', 'medium', 'high']
 
+export const PLAN_LIMITS = Object.freeze({
+  maxItems: 20,
+  maxKeyLength: 80,
+  maxTitleLength: 160,
+  maxBriefLength: 4000,
+  maxAcceptanceCriteria: 10,
+  maxAcceptanceCriterionLength: 500,
+  maxDependencies: 20,
+  maxDependencyLength: 80,
+  maxRoleLength: 80,
+})
+
+const PLAN_FIELDS = new Set(['planId', 'objectiveId', 'items'])
+const PLAN_ITEM_FIELDS = new Set([
+  'key',
+  'workItemId',
+  'title',
+  'brief',
+  'acceptanceCriteria',
+  'requiredRole',
+  'dependencies',
+  'risk',
+])
+const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
+
 const WORK_ITEM_STATE_SET = new Set(WORK_ITEM_STATES)
 const TERMINAL_WORK_ITEM_STATE_SET = new Set(TERMINAL_WORK_ITEM_STATES)
 const RUN_STATE_SET = new Set(RUN_STATES)
@@ -122,6 +147,7 @@ export function createEmptyState() {
       retry: { maxAttempts: 2 },
     },
     objectives: {},
+    plans: {},
     seats: {},
     workItems: {},
     runs: {},
@@ -168,6 +194,320 @@ function executeRunSeatIds(state, item) {
 
 function dependenciesSatisfied(state, item) {
   return item.dependencies.every(dependencyId => state.workItems[dependencyId]?.state === 'done')
+}
+
+function planIssue(path, code, message, extra = {}) {
+  return { path, code, message, ...extra }
+}
+
+function findDependencyCycles(adjacency) {
+  const color = new Map()
+  const stack = []
+  const cycles = []
+  const seen = new Set()
+  function visit(node) {
+    color.set(node, 1)
+    stack.push(node)
+    for (const next of adjacency.get(node) ?? []) {
+      const nextColor = color.get(next) ?? 0
+      if (nextColor === 0) {
+        visit(next)
+      } else if (nextColor === 1) {
+        const start = stack.indexOf(next)
+        const cycle = stack.slice(start)
+        const key = [...cycle].sort().join('\u0000')
+        if (!seen.has(key)) {
+          seen.add(key)
+          cycles.push([...cycle, next])
+        }
+      }
+    }
+    stack.pop()
+    color.set(node, 2)
+  }
+  for (const node of adjacency.keys()) {
+    if (!color.has(node)) visit(node)
+  }
+  return cycles
+}
+
+function validatePlanAccepted(state, payload, { projectId, at }) {
+  const issues = []
+  const add = (path, code, message, extra) => issues.push(planIssue(path, code, message, extra))
+  if (!isPlainObject(payload)) {
+    add('', 'invalid_type', '计划必须是对象。')
+    return { issues, plan: null, workItems: [] }
+  }
+  for (const field of Object.keys(payload)) {
+    if (!PLAN_FIELDS.has(field)) add(field, 'unknown_field', '计划包含未知字段：' + field)
+  }
+
+  const planId = payload.planId
+  if (typeof planId !== 'string' || planId.trim().length === 0) {
+    add('planId', 'required_field', '计划 ID 不能为空。')
+  } else if (RESERVED_OBJECT_KEYS.has(planId)) {
+    add('planId', 'reserved_key', '计划 ID 不能使用保留名称：' + planId)
+  } else if (Object.hasOwn(state.plans, planId)) {
+    add('planId', 'duplicate_plan', '计划 ID 已存在：' + planId)
+  }
+
+  const objectiveId = payload.objectiveId
+  if (typeof objectiveId !== 'string' || objectiveId.trim().length === 0) {
+    add('objectiveId', 'required_field', '目标 ID 不能为空。')
+  } else if (!Object.hasOwn(state.objectives, objectiveId)) {
+    add('objectiveId', 'objective_not_found', '目标不存在：' + objectiveId)
+  }
+
+  const items = payload.items
+  if (!Array.isArray(items)) {
+    add('items', 'invalid_type', '计划 items 必须是数组。')
+    return { issues, plan: null, workItems: [] }
+  }
+  if (items.length === 0) {
+    add('items', 'empty_items', '计划至少需要一个工作项。')
+    return { issues, plan: null, workItems: [] }
+  }
+  if (items.length > PLAN_LIMITS.maxItems) {
+    add('items', 'too_many_items', '计划最多允许 ' + PLAN_LIMITS.maxItems + ' 个工作项。')
+    return { issues, plan: null, workItems: [] }
+  }
+
+  const roles = new Set()
+  for (const seat of Object.values(state.seats)) {
+    if (seat.state !== 'bound' || !Array.isArray(seat.roles)) continue
+    for (const role of seat.roles) roles.add(role)
+  }
+
+  const entries = []
+  const seenKeys = new Set()
+  const seenIds = new Set()
+  const byKey = new Map()
+
+  for (let index = 0; index < items.length; index += 1) {
+    const raw = items[index]
+    const path = 'items[' + index + ']'
+    if (!isPlainObject(raw)) {
+      add(path, 'invalid_type', '工作项必须是对象。')
+      continue
+    }
+    for (const field of Object.keys(raw)) {
+      if (!PLAN_ITEM_FIELDS.has(field)) add(path + '.' + field, 'unknown_field', '工作项包含未知字段：' + field)
+    }
+
+    let key = null
+    if (typeof raw.key !== 'string' || raw.key.trim().length === 0) {
+      add(path + '.key', 'required_field', '工作项 key 不能为空。')
+    } else if (raw.key.length > PLAN_LIMITS.maxKeyLength) {
+      add(path + '.key', 'too_long', '工作项 key 不能超过 ' + PLAN_LIMITS.maxKeyLength + ' 个字符。')
+    } else if (RESERVED_OBJECT_KEYS.has(raw.key)) {
+      add(path + '.key', 'reserved_key', '工作项 key 不能使用保留名称：' + raw.key)
+    } else if (seenKeys.has(raw.key)) {
+      add(path + '.key', 'duplicate_key', '同一计划中的 key 不能重复：' + raw.key)
+    } else {
+      seenKeys.add(raw.key)
+      if (Object.hasOwn(state.workItems, raw.key)) {
+        add(path + '.key', 'key_conflict', '工作项 key 不能与已有工作项 ID 相同：' + raw.key)
+      }
+      key = raw.key
+    }
+
+    let workItemId = null
+    if (typeof raw.workItemId !== 'string' || raw.workItemId.trim().length === 0) {
+      add(path + '.workItemId', 'required_field', '工作项 ID 不能为空。')
+    } else if (RESERVED_OBJECT_KEYS.has(raw.workItemId)) {
+      add(path + '.workItemId', 'reserved_key', '工作项 ID 不能使用保留名称：' + raw.workItemId)
+    } else if (seenIds.has(raw.workItemId)) {
+      add(path + '.workItemId', 'duplicate_work_item_id', '同一计划中的 workItemId 不能重复：' + raw.workItemId)
+    } else if (Object.hasOwn(state.workItems, raw.workItemId)) {
+      add(path + '.workItemId', 'work_item_id_conflict', '工作项 ID 已存在：' + raw.workItemId)
+    } else {
+      seenIds.add(raw.workItemId)
+      workItemId = raw.workItemId
+    }
+
+    if (typeof raw.title !== 'string' || raw.title.trim().length === 0) {
+      add(path + '.title', 'required_field', '工作项标题不能为空。')
+    } else if (raw.title.length > PLAN_LIMITS.maxTitleLength) {
+      add(path + '.title', 'too_long', '工作项标题不能超过 ' + PLAN_LIMITS.maxTitleLength + ' 个字符。')
+    }
+
+    const brief = raw.brief ?? ''
+    if (typeof brief !== 'string') {
+      add(path + '.brief', 'invalid_type', '工作项说明必须是字符串。')
+    } else if (brief.length > PLAN_LIMITS.maxBriefLength) {
+      add(path + '.brief', 'too_long', '工作项说明不能超过 ' + PLAN_LIMITS.maxBriefLength + ' 个字符。')
+    }
+
+    if (!Array.isArray(raw.acceptanceCriteria)) {
+      add(path + '.acceptanceCriteria', 'invalid_type', '验收标准必须是字符串数组。')
+    } else if (raw.acceptanceCriteria.length === 0) {
+      add(path + '.acceptanceCriteria', 'empty_acceptance_criteria', '至少需要一条验收标准。')
+    } else if (raw.acceptanceCriteria.length > PLAN_LIMITS.maxAcceptanceCriteria) {
+      add(path + '.acceptanceCriteria', 'too_many_acceptance_criteria', '验收标准最多允许 ' + PLAN_LIMITS.maxAcceptanceCriteria + ' 条。')
+    } else {
+      const seenCriteria = new Set()
+      raw.acceptanceCriteria.forEach((criterion, criterionIndex) => {
+        const criterionPath = path + '.acceptanceCriteria[' + criterionIndex + ']'
+        if (typeof criterion !== 'string') {
+          add(criterionPath, 'invalid_type', '验收标准必须是字符串。')
+          return
+        }
+        if (criterion.trim().length === 0) {
+          add(criterionPath, 'required_field', '验收标准不能为空。')
+          return
+        }
+        if (criterion.length > PLAN_LIMITS.maxAcceptanceCriterionLength) {
+          add(criterionPath, 'too_long', '单条验收标准不能超过 ' + PLAN_LIMITS.maxAcceptanceCriterionLength + ' 个字符。')
+        }
+        if (seenCriteria.has(criterion)) {
+          add(criterionPath, 'duplicate_acceptance_criterion', '验收标准不能重复：' + criterion)
+        }
+        seenCriteria.add(criterion)
+      })
+    }
+
+    const requiredRole = raw.requiredRole ?? null
+    if (requiredRole !== null) {
+      if (typeof requiredRole !== 'string' || requiredRole.trim().length === 0) {
+        add(path + '.requiredRole', 'invalid_type', '负责角色必须是非空字符串或 null。')
+      } else if (requiredRole.length > PLAN_LIMITS.maxRoleLength) {
+        add(path + '.requiredRole', 'too_long', '负责角色不能超过 ' + PLAN_LIMITS.maxRoleLength + ' 个字符。')
+      } else if (!roles.has(requiredRole)) {
+        add(path + '.requiredRole', 'role_not_found', '角色不存在：' + requiredRole + '。当前没有具备该角色的已绑定席位。')
+      }
+    }
+
+    const risk = raw.risk ?? 'medium'
+    if (!RISK_LEVEL_SET.has(risk)) {
+      add(path + '.risk', 'invalid_value', '工作项风险级别必须是 low、medium 或 high。')
+    }
+
+    const dependencyRefs = []
+    if (raw.dependencies !== undefined && raw.dependencies !== null) {
+      if (!Array.isArray(raw.dependencies)) {
+        add(path + '.dependencies', 'invalid_type', '工作项依赖必须是字符串数组。')
+      } else if (raw.dependencies.length > PLAN_LIMITS.maxDependencies) {
+        add(path + '.dependencies', 'too_many_dependencies', '工作项依赖最多允许 ' + PLAN_LIMITS.maxDependencies + ' 条。')
+      } else {
+        const seenDependencies = new Set()
+        raw.dependencies.forEach((dependency, dependencyIndex) => {
+          const dependencyPath = path + '.dependencies[' + dependencyIndex + ']'
+          if (typeof dependency !== 'string' || dependency.trim().length === 0) {
+            add(dependencyPath, 'invalid_type', '依赖必须是非空字符串。')
+            return
+          }
+          if (dependency.length > PLAN_LIMITS.maxDependencyLength) {
+            add(dependencyPath, 'too_long', '依赖引用不能超过 ' + PLAN_LIMITS.maxDependencyLength + ' 个字符。')
+            return
+          }
+          if (seenDependencies.has(dependency)) {
+            add(dependencyPath, 'duplicate_dependency', '同一工作项的依赖不能重复：' + dependency)
+            return
+          }
+          seenDependencies.add(dependency)
+          dependencyRefs.push(dependency)
+        })
+      }
+    }
+
+    if (key !== null && workItemId !== null) {
+      if (!byKey.has(key)) byKey.set(key, workItemId)
+      entries.push({ index, path, key, workItemId, raw, dependencyRefs, resolvedDependencies: [] })
+    }
+  }
+
+  for (const entry of entries) {
+    if (seenIds.has(entry.key)) {
+      add(entry.path + '.key', 'key_conflict', '工作项 key 与本次计划生成的工作项 ID 冲突：' + entry.key)
+    }
+  }
+
+  for (const entry of entries) {
+    entry.dependencyRefs.forEach((dependency, dependencyIndex) => {
+      const dependencyPath = entry.path + '.dependencies[' + dependencyIndex + ']'
+      if (dependency === entry.key) {
+        add(dependencyPath, 'self_dependency', '工作项不能依赖自己。')
+        return
+      }
+      let target
+      if (byKey.has(dependency)) target = byKey.get(dependency)
+      else if (Object.hasOwn(state.workItems, dependency)) target = dependency
+      else {
+        add(dependencyPath, 'unknown_dependency', '依赖不存在：' + dependency)
+        return
+      }
+      if (entry.resolvedDependencies.includes(target)) {
+        add(dependencyPath, 'duplicate_dependency', '依赖解析后重复：' + dependency)
+        return
+      }
+      entry.resolvedDependencies.push(target)
+    })
+  }
+
+  if (entries.length === items.length) {
+    const adjacency = new Map()
+    for (const entry of entries) adjacency.set(entry.key, new Set())
+    for (const entry of entries) {
+      for (const dependency of entry.dependencyRefs) {
+        if (dependency !== entry.key && byKey.has(dependency)) {
+          adjacency.get(entry.key).add(dependency)
+        }
+      }
+    }
+    for (const cycle of findDependencyCycles(adjacency)) {
+      add('items', 'dependency_cycle', '依赖关系存在环：' + cycle.join(' → '), { cycle })
+    }
+  }
+
+  if (issues.length > 0) return { issues, plan: null, workItems: [] }
+
+  const newIds = new Set(entries.map(entry => entry.workItemId))
+  const workItems = entries.map(entry => {
+    const dependencies = [...entry.resolvedDependencies]
+    const dependenciesDone = dependencies.every(dependencyId => (
+      !newIds.has(dependencyId)
+      && Object.hasOwn(state.workItems, dependencyId)
+      && state.workItems[dependencyId].state === 'done'
+    ))
+    const raw = entry.raw
+    return {
+      id: entry.workItemId,
+      projectId,
+      objectiveId,
+      parentId: null,
+      title: raw.title,
+      brief: raw.brief ?? '',
+      acceptanceCriteria: [...raw.acceptanceCriteria],
+      requiredRole: raw.requiredRole ?? null,
+      dependencies,
+      risk: raw.risk ?? 'medium',
+      requiresApproval: false,
+      state: dependenciesDone ? 'ready' : 'open',
+      assigneeSeatId: null,
+      reviewerSeatId: null,
+      runIds: [],
+      retryCount: 0,
+      reviewCycles: 0,
+      waitingOn: dependenciesDone ? { kind: 'assignment' } : { kind: 'dependency' },
+      supersededBy: null,
+      version: 1,
+      createdAt: at,
+      updatedAt: at,
+    }
+  })
+
+  return {
+    issues: [],
+    plan: {
+      id: planId,
+      projectId,
+      objectiveId,
+      state: 'accepted',
+      items: entries.map(entry => ({ key: entry.key, workItemId: entry.workItemId })),
+      createdAt: at,
+    },
+    workItems,
+  }
 }
 
 function touchWorkItem(item, at, changes) {
@@ -315,6 +655,20 @@ export function applyEvent(state, event) {
         createdAt: event.at,
         updatedAt: event.at,
       }
+      break
+    }
+
+    case 'plan.accepted': {
+      const result = validatePlanAccepted(draft, payload, { projectId: event.projectId, at: event.at })
+      if (result.issues.length > 0) {
+        throw new DomainError(
+          'invalid_plan',
+          '计划校验失败（' + result.issues.length + ' 项）：' + result.issues[0].message,
+          { issues: result.issues },
+        )
+      }
+      draft.plans[result.plan.id] = result.plan
+      for (const workItem of result.workItems) draft.workItems[workItem.id] = workItem
       break
     }
 
@@ -750,6 +1104,28 @@ export function assertProjectInvariants(state) {
     return
   }
   assertNonEmptyString(state.project.id, '项目 ID')
+
+  for (const [id, plan] of Object.entries(state.plans)) {
+    assert(plan.id === id, 'invariant_violation', '计划键与 ID 不一致：' + id)
+    assert(plan.projectId === state.project.id, 'invariant_violation', '计划不属于当前项目：' + id)
+    assert(plan.state === 'accepted', 'invariant_violation', '计划状态无效：' + id)
+    assert(Object.hasOwn(state.objectives, plan.objectiveId), 'invariant_violation', '计划引用的目标不存在：' + id)
+    assert(Array.isArray(plan.items), 'invariant_violation', '计划 items 必须是数组：' + id)
+    const keys = new Set()
+    const workItemIds = new Set()
+    for (const entry of plan.items) {
+      assert(isPlainObject(entry), 'invariant_violation', '计划条目必须是对象：' + id)
+      assert(typeof entry.key === 'string' && entry.key.length > 0, 'invariant_violation', '计划条目缺少 key：' + id)
+      assert(typeof entry.workItemId === 'string' && entry.workItemId.length > 0, 'invariant_violation', '计划条目缺少 workItemId：' + id)
+      assert(!keys.has(entry.key), 'invariant_violation', '计划条目 key 重复：' + id + ':' + entry.key)
+      assert(!workItemIds.has(entry.workItemId), 'invariant_violation', '计划条目 workItemId 重复：' + id + ':' + entry.workItemId)
+      keys.add(entry.key)
+      workItemIds.add(entry.workItemId)
+      assert(Object.hasOwn(state.workItems, entry.workItemId), 'invariant_violation', '计划引用的工作项不存在：' + entry.workItemId)
+      const workItem = state.workItems[entry.workItemId]
+      assert(workItem.objectiveId === plan.objectiveId, 'invariant_violation', '计划工作项目标不一致：' + entry.workItemId)
+    }
+  }
 
   for (const [id, item] of Object.entries(state.workItems)) {
     assert(item.id === id, 'invariant_violation', '工作项键与 ID 不一致：' + id)

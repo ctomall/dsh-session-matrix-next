@@ -117,3 +117,101 @@ test('CoreService bootstraps a project and exposes the owner command/query flow'
   await engine.close()
   assert.equal(storageDomain.closed, 1)
 })
+
+test('CoreService accepts valid plans and rejects invalid plans without advancing revision', async () => {
+  const storageDomain = new FakeStorageDomain()
+  const sessions = new FakeSessionAdapter()
+  const engine = new CoreService({
+    storageDomain,
+    sessions,
+    projectId: 'project_plan',
+    projectName: 'Plan project',
+    rootPath: '/tmp/plan-project',
+  })
+  await engine.open()
+
+  let view = await engine.bootstrap()
+  const session = await sessions.createSession({ cwd: '/tmp/plan-project', agentPreset: 'standard' })
+  const objective = await engine.submitCommand({
+    type: 'objective.create',
+    operationId: 'op_plan_objective',
+    expectedRevision: view.revision,
+    payload: { title: 'Plan goal', brief: '', risk: 'low' },
+  })
+  const seat = await engine.submitCommand({
+    type: 'seat.bind',
+    operationId: 'op_plan_seat',
+    expectedRevision: objective.revision,
+    payload: { sessionId: session.sessionId, label: 'Executor', roles: ['backend'], capacity: { maxRuns: 1 } },
+  })
+
+  const invalidPlan = {
+    type: 'plan.submit',
+    operationId: 'op_plan_submit',
+    expectedRevision: seat.revision,
+    payload: {
+      objectiveId: objective.data.objectiveId,
+      items: [
+        {
+          key: 'api',
+          title: 'Build API',
+          brief: '',
+          acceptanceCriteria: ['endpoint works'],
+          requiredRole: 'missing-role',
+          dependencies: [],
+          risk: 'medium',
+        },
+        {
+          key: 'ui',
+          title: 'Build UI',
+          brief: '',
+          acceptanceCriteria: ['screen works'],
+          requiredRole: 'backend',
+          dependencies: ['missing-dependency'],
+          risk: 'low',
+        },
+      ],
+    },
+  }
+  await assert.rejects(
+    () => engine.submitCommand(invalidPlan),
+    error => {
+      assert.equal(error.code, 'invalid_plan')
+      assert.ok(error.details.issues.some(issue => issue.code === 'role_not_found' && issue.path === 'items[0].requiredRole'))
+      assert.ok(error.details.issues.some(issue => issue.code === 'unknown_dependency' && issue.path === 'items[1].dependencies[0]'))
+      return true
+    },
+  )
+  view = await engine.bootstrap()
+  assert.equal(view.revision, seat.revision)
+  assert.equal(view.lastSeq, seat.lastSeq)
+  assert.deepEqual(view.snapshot.plans, {})
+  assert.equal(Object.keys(view.snapshot.workItems).length, 0)
+
+  invalidPlan.expectedRevision = view.revision
+  invalidPlan.payload.items[0].requiredRole = 'backend'
+  invalidPlan.payload.items[1].dependencies = ['api']
+  const accepted = await engine.submitCommand(invalidPlan)
+  assert.equal(accepted.replayed, false)
+  assert.match(accepted.data.planId, /^plan_/)
+  assert.deepEqual(accepted.data.items.map(item => item.key), ['api', 'ui'])
+  view = await engine.bootstrap()
+  assert.equal(view.revision, accepted.revision)
+  assert.equal(view.snapshot.plans[accepted.data.planId].state, 'accepted')
+  assert.deepEqual(view.snapshot.plans[accepted.data.planId].items, accepted.data.items)
+  assert.equal(view.snapshot.workItems[accepted.data.items[0].workItemId].state, 'ready')
+  assert.equal(view.snapshot.workItems[accepted.data.items[1].workItemId].state, 'open')
+  assert.deepEqual(
+    view.snapshot.workItems[accepted.data.items[1].workItemId].dependencies,
+    [accepted.data.items[0].workItemId],
+  )
+
+  const replayed = await engine.submitCommand(invalidPlan)
+  assert.equal(replayed.replayed, true)
+  assert.deepEqual(replayed.data, accepted.data)
+  const afterReplay = await engine.bootstrap()
+  assert.equal(afterReplay.revision, accepted.revision)
+  assert.equal(Object.keys(afterReplay.snapshot.plans).length, 1)
+  assert.equal(Object.keys(afterReplay.snapshot.workItems).length, 2)
+  await engine.close()
+})

@@ -374,3 +374,89 @@ test('invalid and failed commands do not write or consume operationId', async ()
   assert.equal(actor.snapshot().workItems.item_missing.state, 'assigned')
   assert.equal(actor.current().operations.some(operation => operation.operationId === 'op_assign_retry'), true)
 })
+
+test('plan.submit keeps failed operations reusable and replays accepted plans once', async () => {
+  const { storage, actor } = makeActor()
+  await execute(actor, 'project.create', { name: 'Project', rootPath: '/tmp/project' })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal', brief: '', risk: 'low',
+  })
+  await execute(actor, 'seat.bind', {
+    sessionId: 'session_exec', label: 'Executor', roles: ['backend'], capacity: { maxRuns: 1 },
+  })
+  const writesBeforePlan = storage.writes
+
+  const planCommand = {
+    type: 'plan.submit',
+    operationId: 'op_plan',
+    expectedRevision: actor.revision(),
+    payload: {
+      objectiveId: objective.data.objectiveId,
+      planId: 'client_plan_id',
+      items: [
+        {
+          key: 'api',
+          workItemId: 'client_work_item_id',
+          title: 'Build API',
+          brief: '',
+          acceptanceCriteria: ['endpoint works'],
+          requiredRole: 'pilot',
+          dependencies: [],
+          risk: 'medium',
+        },
+        {
+          key: 'ui',
+          title: 'Build UI',
+          brief: '',
+          acceptanceCriteria: ['reviewed'],
+          requiredRole: 'backend',
+          dependencies: ['api'],
+          risk: 'low',
+        },
+      ],
+    },
+  }
+  await assert.rejects(
+    () => actor.submit(planCommand),
+    error => {
+      assert.equal(error.code, 'invalid_plan')
+      assert.ok(error.details.issues.some(issue => issue.code === 'role_not_found' && issue.path === 'items[0].requiredRole'))
+      return true
+    },
+  )
+  assert.equal(storage.writes, writesBeforePlan)
+  assert.equal(actor.current().operations.some(operation => operation.operationId === 'op_plan'), false)
+  assert.equal(Object.keys(actor.snapshot().plans).length, 0)
+  assert.equal(Object.keys(actor.snapshot().workItems).length, 0)
+
+  planCommand.expectedRevision = actor.revision()
+  planCommand.payload.items[0].requiredRole = 'backend'
+  const accepted = await actor.submit(planCommand)
+  assert.equal(accepted.replayed, false)
+  assert.equal(accepted.type, 'plan.submit')
+  assert.match(accepted.data.planId, /^plan_/)
+  assert.notEqual(accepted.data.planId, 'client_plan_id')
+  assert.equal(accepted.data.objectiveId, objective.data.objectiveId)
+  assert.deepEqual(accepted.data.items.map(item => item.key), ['api', 'ui'])
+  for (const item of accepted.data.items) assert.match(item.workItemId, /^workItem_/)
+  assert.notEqual(accepted.data.items[0].workItemId, 'client_work_item_id')
+  assert.notEqual(accepted.data.items[0].workItemId, accepted.data.items[1].workItemId)
+  const snapshot = actor.snapshot()
+  assert.equal(Object.keys(snapshot.workItems).length, 2)
+  assert.equal(Object.keys(snapshot.plans).length, 1)
+  assert.deepEqual(
+    snapshot.workItems[accepted.data.items[1].workItemId].dependencies,
+    [accepted.data.items[0].workItemId],
+  )
+  assert.equal(snapshot.workItems[accepted.data.items[0].workItemId].state, 'ready')
+  assert.equal(snapshot.workItems[accepted.data.items[1].workItemId].state, 'open')
+
+  const writesAfterAccept = storage.writes
+  const replayed = await actor.submit(planCommand)
+  assert.equal(replayed.replayed, true)
+  assert.deepEqual(replayed.data, accepted.data)
+  assert.equal(replayed.revision, accepted.revision)
+  assert.equal(storage.writes, writesAfterAccept)
+  assert.equal(Object.keys(actor.snapshot().workItems).length, 2)
+  assert.equal(Object.keys(actor.snapshot().plans).length, 1)
+})

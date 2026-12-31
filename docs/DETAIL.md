@@ -1,6 +1,6 @@
 # Session Matrix Next
 
-Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now contains the completed M0 core engine and an owner-only project workbench; automatic delivery and autonomous execution are still in progress.
+Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now contains the completed M0 core engine, an owner-only project workbench, and M1-1 validated plan submission; automatic delivery and autonomous execution are still in progress.
 
 ## What the workbench does not include yet
 
@@ -10,7 +10,7 @@ Still in progress:
 
 - Automatic creation and dispatch of member sessions
 - Outbox delivery, receipts, structured reports, review runs, and gates
-- Task trees, dependencies, automatic unlocking, and parallel execution
+- Automatic unlocking of plan-created dependencies, task trees, and parallel execution
 - The full mobile 390px workflow, gate inbox, and diagnostic views
 
 ## Data
@@ -19,6 +19,7 @@ The plugin uses its own DSH storage domains and does not write to project direct
 
 - **Legacy goals and tasks** remain in domain `dsh_session_matrix_next`, table `state`, key `current`. This is the data shown in the "目标与任务" tab and is backward compatible with the first release.
 - **Core project state (M0)** lives in domain `dsh_session_matrix_next_core`, table `projects`, key `project/project_default`. The value is one schema-versioned project aggregate containing the event log, projection snapshot, outbox, timers, and durable command receipts. Project IDs default to `project_default`; the default project is created once on first open.
+- **Accepted plans (M1-1)** are stored inside the same core aggregate under `snapshot.plans`. Replaying `plan.accepted` reconstructs the plan record and its work items; older snapshots without `plans` are rebuilt from their event logs on recovery.
 
 ## Update source
 
@@ -32,7 +33,7 @@ Installation must also use a Git spec pinned to a full commit. DSH identifies an
 
 ## Core domain (M0-1)
 
-`host/domain/` is a pure, deterministic event reducer for a project's work items, runs, reports, review verdicts, and human gates. It has no DSH dependency and is validated by `tests/domain.test.mjs`. The reducer enforces the work-item and run state machines, dependency readiness, role matching, reviewer independence, retry and review-cycle limits, one non-terminal execute run per work item, one `waitingOn` for every non-terminal item, and irreversible terminal states. The legacy goals/tasks panel remains available as a separate tab while the M0 actor, commit store, adapters, and owner workbench built on this domain are developed.
+`host/domain/` is a pure, deterministic event reducer for a project's accepted plans, work items, runs, reports, review verdicts, and human gates. It has no DSH dependency and is validated by `tests/domain.test.mjs`. The reducer enforces the work-item and run state machines, dependency readiness, role matching, reviewer independence, retry and review-cycle limits, one non-terminal execute run per work item, one `waitingOn` for every non-terminal item, and irreversible terminal states. The legacy goals/tasks panel remains available as a separate tab while the M0 actor, commit store, adapters, and owner workbench built on this domain are developed.
 
 ## Commit batches and recovery (M0-2)
 
@@ -66,7 +67,7 @@ The owner-only HTTP routes are:
 - `GET /session-matrix-next/api/core/sessions`
 - `POST /session-matrix-next/api/core/commands`
 
-A command body is `{ type, operationId, expectedRevision, payload }`. The allowlist covers objective creation, seat binding, and work-item create/ready/assign/gateResolve/unblock/cancel/supersede. Conflicts such as `stale_revision` and `operation_conflict` map to HTTP 409, owner violations to 403, missing or unknown commands to 400/404, and an unavailable engine to 503. The legacy routes and the legacy goals/tasks panel remain available.
+A command body is `{ type, operationId, expectedRevision, payload }`. The allowlist covers objective creation, plan submission, seat binding, and work-item create/ready/assign/gateResolve/unblock/cancel/supersede. Conflicts such as `stale_revision` and `operation_conflict` map to HTTP 409, owner violations to 403, missing or unknown commands to 400/404, and an unavailable engine to 503. The legacy routes and the legacy goals/tasks panel remain available.
 
 `client.js` now renders two tabs. The default "工作台" tab loads `/core/bootstrap` and `/core/sessions`, shows the default project, a work-item state rail grouped by lifecycle state, objective cards with their work items, bound seats, and runs/pending deliveries. It supports:
 
@@ -103,6 +104,20 @@ For a real hot update, a temporary branch commit `f879f4c7ee544afa2c2c617d3333b8
 
 Uninstall through the Plugins page removed the profile dependency and package and removed the sidebar entry and HTTP route; the installed row and switch were gone. The core data file was retained by design (owner data is not silently deleted). The legacy plugin and production profile were not touched, and no public release was created. Details are in `docs/VERIFICATION-M0-7.md`.
 
+## Plan submission and schema validation (M1-1)
+
+`plan.submit` is an owner command that emits one `plan.accepted` event. The event creates one plan record and all its work items in the same commit; the existing ProjectActor still handles one event per command and keeps its single-writer mailbox, operation idempotency, and revision check. The Host always generates the plan ID and every work-item ID and overwrites any caller-supplied `planId` or `workItemId`. Each plan item has a required local `key`; dependencies may reference another item's key or an existing work-item ID, and the result returns `items: [{ key, workItemId }]`. Stored work-item dependencies are resolved to actual work-item IDs.
+
+Validation rejects unknown fields and requires:
+
+- 1–20 items; unique keys and generated IDs that do not collide with existing work items or with each other; reserved object keys are rejected.
+- A non-empty title up to 160 characters, an optional brief up to 4000 characters, 1–10 unique non-empty acceptance criteria up to 500 characters each, and a risk of `low`, `medium`, or `high`.
+- An existing objective; a null/absent required role or one held by at least one bound seat; up to 20 unique dependencies with no unknown, self, or cyclic references.
+
+Items whose dependencies are all already `done` start `ready`; items depending on a new plan item or an unfinished existing item start `open`. All issues are collected and returned as `invalid_plan` with `details.issues` (`path`, `code`, `message`; cycles also carry `cycle`). A failed plan changes no projection, writes no event, and consumes no `operationId`; HTTP maps it to 400 with the issues preserved.
+
+The role check is temporarily the union of roles on bound seats; M1-2 introduces the explicit role/capability model. There is still no coordinator plan run, `matrix_plan` tool, automatic assignment, outbox effect, automatic dependency unlocking, or plan-submission UI. Details and real-DSH evidence are in `docs/VERIFICATION-M1-1.md`.
+
 ## Verification status
 
-The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary; M0-7 adds real-DSH install, restart, disable/enable, one-click hot update, and uninstall evidence. M0 is complete on `main`; it has not been published as a new release.
+The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary; M0-7 adds real-DSH install, restart, disable/enable, one-click hot update, and uninstall evidence. M1-1 adds real-DSH owner-API evidence for a rejected plan, a corrected plan, idempotent retry, and the persisted `plan.accepted` event. `pnpm test` currently runs 49 passing tests. M0 is complete and M1 is in progress on `main`; neither has been published as a new release.

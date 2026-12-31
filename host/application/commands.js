@@ -34,6 +34,34 @@ const COMMANDS = {
       return { payload: { ...payload, id }, result: { objectiveId: id } }
     },
   },
+  'plan.submit': {
+    eventType: 'plan.accepted',
+    prepare(payload) {
+      const planId = generateId('plan')
+      const items = Array.isArray(payload.items)
+        ? payload.items.map(item => (
+            item !== null && typeof item === 'object' && !Array.isArray(item)
+              ? { ...item, workItemId: generateId('workItem') }
+              : item
+          ))
+        : payload.items
+      const resultItems = Array.isArray(items)
+        ? items.map(item => (
+            item !== null && typeof item === 'object' && !Array.isArray(item)
+              ? { key: item.key ?? null, workItemId: item.workItemId ?? null }
+              : { key: null, workItemId: null }
+          ))
+        : []
+      return {
+        payload: { ...payload, planId, items },
+        result: {
+          planId,
+          objectiveId: payload.objectiveId ?? null,
+          items: resultItems,
+        },
+      }
+    },
+  },
   'seat.bind': {
     eventType: 'seat.bound',
     prepare(payload) {
