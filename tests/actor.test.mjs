@@ -1012,3 +1012,121 @@ test('run delivery events claim, complete and clean up outbox effects with recei
   assert.match(secondEffect.lastError, /cancel before delivery/)
   assert.equal(actor.snapshot().runs[secondRunId].state, 'cancelled')
 })
+
+test('policy tightening gates a ready work item and opens the gate exception', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', { name: 'Project', rootPath: '/tmp/project' })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal',
+    brief: '',
+    risk: 'low',
+  })
+  await execute(actor, 'seat.bind', {
+    seatId: 'seat_exec',
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  await execute(actor, 'policy.update', { assignment: { mode: 'manual' } })
+  const created = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Risk item',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const itemId = created.data.workItemId
+  assert.equal(actor.snapshot().workItems[itemId].state, 'ready')
+
+  const tightened = await execute(actor, 'policy.update', {
+    assignment: { mode: 'auto' },
+    gates: { executionRisks: ['medium'] },
+  })
+  assert.deepEqual(tightened.data.autoGated, [itemId])
+  assert.equal(tightened.data.autoAssignments, undefined)
+  let snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[itemId].state, 'waiting_human')
+  assert.deepEqual(snapshot.workItems[itemId].waitingOn, { kind: 'gate', reason: 'execution' })
+  const exception = Object.values(snapshot.exceptions)
+    .find(candidate => candidate.workItemId === itemId && candidate.state === 'open')
+  assert.ok(exception)
+  assert.equal(exception.kind, 'gate')
+  assert.deepEqual(exception.options, ['approve', 'reject'])
+  await rejectsCode(
+    () => execute(actor, 'workItem.assign', { id: itemId, seatId: 'seat_exec' }),
+    'invalid_transition',
+  )
+
+  const approved = await execute(actor, 'exception.resolve', {
+    id: exception.id,
+    decision: 'approve',
+    reason: 'reviewed risk',
+  })
+  assert.equal(approved.data.autoAssignments.length, 1)
+  assert.equal(approved.data.autoAssignments[0].workItemId, itemId)
+  snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[itemId].state, 'assigned')
+  assert.equal(snapshot.workItems[itemId].executionGateResolved, true)
+  assert.equal(Object.values(snapshot.exceptions).filter(candidate => candidate.state === 'open').length, 0)
+})
+
+test('project pause persists across actor restart and resume dispatches waiting work', async () => {
+  const { storage, actor } = makeActor()
+  await execute(actor, 'project.create', { name: 'Project', rootPath: '/tmp/project' })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal',
+    brief: '',
+    risk: 'low',
+  })
+  await execute(actor, 'seat.bind', {
+    seatId: 'seat_exec',
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  await execute(actor, 'policy.update', { assignment: { mode: 'manual' } })
+  const created = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Waiting item',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const itemId = created.data.workItemId
+
+  const paused = await execute(actor, 'project.pause', { reason: 'maintenance' })
+  assert.equal(paused.data.reason, 'maintenance')
+  assert.equal(actor.snapshot().project.schedule, 'paused')
+  await rejectsCode(() => execute(actor, 'project.pause', { reason: 'again' }), 'invalid_transition')
+
+  const auto = await execute(actor, 'policy.update', { assignment: { mode: 'auto' } })
+  assert.equal(auto.data.autoAssignments, undefined)
+  assert.equal(actor.snapshot().workItems[itemId].state, 'ready')
+  assert.equal(actor.current().outbox.length, 0)
+
+  const restarted = makeActor(storage)
+  await restarted.actor.ensureLoaded()
+  assert.equal(restarted.actor.snapshot().project.schedule, 'paused')
+  const neutral = await execute(restarted.actor, 'policy.update', { review: { maxCycles: 3 } })
+  assert.equal(neutral.data.autoAssignments, undefined)
+  assert.equal(restarted.actor.snapshot().workItems[itemId].state, 'ready')
+
+  const resumed = await execute(restarted.actor, 'project.resume', { reason: 'maintenance done' })
+  assert.equal(resumed.data.reason, 'maintenance done')
+  assert.equal(restarted.actor.snapshot().project.schedule, 'running')
+  assert.equal(resumed.data.autoAssignments.length, 1)
+  assert.equal(resumed.data.autoAssignments[0].workItemId, itemId)
+  assert.equal(restarted.actor.snapshot().workItems[itemId].state, 'assigned')
+  assert.equal(restarted.actor.current().outbox.length, 1)
+  await rejectsCode(() => execute(restarted.actor, 'project.resume', { reason: 'again' }), 'invalid_transition')
+})

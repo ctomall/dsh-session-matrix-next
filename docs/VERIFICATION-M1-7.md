@@ -29,7 +29,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
   - 阻塞报告与已取消依赖产生对应异常，`unblock` / `requeue` 后恢复推进；
   - 既有 `workItem.gateResolve` 与 `workItem.unblock` 命令同步关闭已打开的异常；
   - 不可重试投递失败产生 `not_retryable` 异常，owner `retry` 后恢复自动分派；
-  - 运行取消事件产生 `run_cancelled` 异常，owner `retry` 后恢复自动分派（`run.cancel` 尚未加入 Owner API 白名单，属 M2-1，测试通过引擎级命令触发）；
+  - 运行取消事件产生 `run_cancelled` 异常，owner `retry` 后恢复自动分派（`run.cancel` 尚未加入 Owner API 白名单，M2-1 未包含该命令，测试通过引擎级命令触发）；
   - 进程重启：在持久存储域重新打开项目，恢复已保存的过期 `run.sla`，触发 `no_report` 失败并保存 `run.retry`，同时确认 `timer.reconciled` 与 `timer.fired` 事件。
 - `tests/commit-store.test.mjs`：新增 `timerUpdates` 与事件同批持久化、`firedAt` 恢复、重复触发与未知 Timer 拒绝测试。
 - `tests/domain.test.mjs`：更新执行失败用例，验证 `dueAt`、等待重试、`timer.fired` 恢复分派和耗尽路径。
@@ -97,13 +97,13 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 
 ## 限制与未实现项
 
-- 当前活动会话或等待审批会话的 SLA 只催办一次；尚未在催办后、或会话终止但未汇报时继续复查/升级。完整的可配置 SLA、催办节奏、重派与升级策略属于 M2-1。
-- 重试次数、退避基数/上限、执行与评审 SLA 均为代码常量；owner 还没有配置命令或策略界面，属于 M2-1。
+- 当前活动会话或等待审批会话的 SLA 只催办一次；尚未在催办后、或会话终止但未汇报时继续复查/升级。可配置 SLA、连续失败席位隔离与重派恢复已由 M2-1 完成，见 [VERIFICATION-M2-1.md](VERIFICATION-M2-1.md)；催办后的再次升级与催办节奏仍未实现。
+- 重试次数、退避基数/上限、执行与评审 SLA 已由 M2-1 改为可配置策略，并提供 owner 命令与工作台策略面板，见 [VERIFICATION-M2-1.md](VERIFICATION-M2-1.md)。
 - 启动对账每次会提交一条 `timer.reconciled` 事件；事件压缩与保留策略属于 M3-1。
 - 工作台只展示 open 异常；已解决异常的决定保留在 `snapshot.exceptions` 与事件日志中，但还没有独立的已处理历史视图（M2-5/M2-6）。
 - 收件箱按钮使用固定 `reason`（“工作台收件箱处理”）；Owner API 可以传自定义 `reason`，工作台尚无自由文本输入。
 - 已取消/取代依赖的“强制继续”是 owner 显式越过后继依赖等待；依赖编辑表单仍未实现（M2-4/M2-5）。
-- 门禁、重试、重派/升级与暂停的策略配置属于 M2-1；owner 手动覆盖命令 `run.cancel` / `run.retry` 还没有加入 Owner API 白名单，`run_cancelled` 异常路径已由引擎级测试覆盖。
+- 门禁、重试、重派与暂停的策略配置已由 M2-1 完成，见 [VERIFICATION-M2-1.md](VERIFICATION-M2-1.md)；owner 手动覆盖命令 `run.cancel` / `run.retry` 仍未加入 Owner API 白名单，`run_cancelled` 异常路径由引擎级测试覆盖。
 - 390px 只做了工作台/收件箱空态的横向溢出测量；带多个收件箱条目的完整移动端交互、策略面板与诊断视图属于 M2-4/M2-5。
 - 真实 DSH 的模型自主端到端与 SIGKILL 崩溃注入已由 M1-8 完成；跨 principal 的 HTTP 越权仍未在真实 DSH 上验证，提交崩溃边界由 M0-6 覆盖，`exception.resolve` 的 owner/agent/outbox/timer 隔离由 `tests/core-service.test.mjs` 覆盖。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。

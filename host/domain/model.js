@@ -49,6 +49,39 @@ export const RETRY_BACKOFF_MAX_MS = 300_000
 export const RUN_SLA_MS = 10 * 60_000
 export const REVIEW_SLA_MS = 20 * 60_000
 
+export const POLICY_LIMITS = Object.freeze({
+  reviewMaxCycles: Object.freeze({ min: 1, max: 20 }),
+  retryMaxAttempts: Object.freeze({ min: 0, max: 20 }),
+  retryBackoffBaseMs: Object.freeze({ min: 1_000, max: 3_600_000 }),
+  retryBackoffMaxMs: Object.freeze({ min: 1_000, max: 3_600_000 }),
+  retryQuarantineAfterFailures: Object.freeze({ min: 1, max: 20 }),
+  retryQuarantineMs: Object.freeze({ min: 1_000, max: 3_600_000 }),
+  slaExecuteMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
+  slaReviewMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
+})
+
+export function createDefaultPolicy() {
+  return {
+    assignment: { mode: 'auto' },
+    review: { maxCycles: 2 },
+    retry: {
+      maxAttempts: 2,
+      backoffBaseMs: RETRY_BACKOFF_BASE_MS,
+      backoffMaxMs: RETRY_BACKOFF_MAX_MS,
+      quarantineAfterFailures: 3,
+      quarantineMs: 300_000,
+    },
+    sla: {
+      executeMs: RUN_SLA_MS,
+      reviewMs: REVIEW_SLA_MS,
+    },
+    gates: {
+      executionRisks: ['high'],
+      completionRisks: ['high'],
+    },
+  }
+}
+
 export const EXCEPTION_KINDS = [
   'gate',
   'blocked',
@@ -178,6 +211,7 @@ const RISK_LEVEL_SET = new Set(RISK_LEVELS)
 const ASSIGNMENT_MODE_SET = new Set(ASSIGNMENT_MODES)
 const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
 const EXCEPTION_KIND_SET = new Set(EXCEPTION_KINDS)
+const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'gates'])
 
 const WAITING_KINDS_BY_WORK_ITEM_STATE = {
   open: ['dependency'],
@@ -365,10 +399,33 @@ function assertRoleCatalogUpdateSafe(state, nextCatalog) {
   }
 }
 
+function policyInteger(value, label, limits) {
+  assert(Number.isSafeInteger(value), 'invalid_payload', label + ' 必须是整数。')
+  assert(
+    value >= limits.min && value <= limits.max,
+    'invalid_payload',
+    label + ' 必须在 ' + limits.min + ' 到 ' + limits.max + ' 之间。',
+  )
+  return value
+}
+
+function policyRiskList(value, label) {
+  assert(Array.isArray(value), 'invalid_payload', label + ' 必须是风险级别数组。')
+  const result = []
+  const seen = new Set()
+  for (const risk of value) {
+    assert(RISK_LEVEL_SET.has(risk), 'invalid_payload', label + ' 包含无效风险级别：' + String(risk))
+    assert(!seen.has(risk), 'invalid_payload', label + ' 不能包含重复风险级别。')
+    seen.add(risk)
+    result.push(risk)
+  }
+  return result
+}
+
 function parsePolicyPatch(value) {
   assert(isPlainObject(value), 'invalid_payload', '策略必须是对象。')
   for (const field of Object.keys(value)) {
-    assert(field === 'assignment', 'invalid_payload', '策略包含不支持的字段：' + field)
+    assert(POLICY_FIELDS.has(field), 'invalid_payload', '策略包含不支持的字段：' + field)
   }
   const patch = {}
   if (Object.hasOwn(value, 'assignment')) {
@@ -379,11 +436,121 @@ function parsePolicyPatch(value) {
     assert(ASSIGNMENT_MODE_SET.has(value.assignment.mode), 'invalid_payload', '自动分派模式必须是 auto 或 manual。')
     patch.assignment = { mode: value.assignment.mode }
   }
+  if (Object.hasOwn(value, 'review')) {
+    assert(isPlainObject(value.review), 'invalid_payload', 'review 策略必须是对象。')
+    assert(Object.keys(value.review).length > 0, 'invalid_payload', 'review 策略至少需要一个字段。')
+    for (const field of Object.keys(value.review)) {
+      assert(field === 'maxCycles', 'invalid_payload', 'review 策略包含不支持的字段：' + field)
+    }
+    patch.review = {
+      maxCycles: policyInteger(value.review.maxCycles, 'review.maxCycles', POLICY_LIMITS.reviewMaxCycles),
+    }
+  }
+  if (Object.hasOwn(value, 'retry')) {
+    assert(isPlainObject(value.retry), 'invalid_payload', 'retry 策略必须是对象。')
+    assert(Object.keys(value.retry).length > 0, 'invalid_payload', 'retry 策略至少需要一个字段。')
+    const retry = {}
+    const fieldSpecs = {
+      maxAttempts: ['maxAttempts', POLICY_LIMITS.retryMaxAttempts],
+      backoffBaseMs: ['backoffBaseMs', POLICY_LIMITS.retryBackoffBaseMs],
+      backoffMaxMs: ['backoffMaxMs', POLICY_LIMITS.retryBackoffMaxMs],
+      quarantineAfterFailures: ['quarantineAfterFailures', POLICY_LIMITS.retryQuarantineAfterFailures],
+      quarantineMs: ['quarantineMs', POLICY_LIMITS.retryQuarantineMs],
+    }
+    for (const field of Object.keys(value.retry)) {
+      const specification = fieldSpecs[field]
+      assert(specification !== undefined, 'invalid_payload', 'retry 策略包含不支持的字段：' + field)
+      retry[specification[0]] = policyInteger(value.retry[field], 'retry.' + field, specification[1])
+    }
+    patch.retry = retry
+  }
+  if (Object.hasOwn(value, 'sla')) {
+    assert(isPlainObject(value.sla), 'invalid_payload', 'sla 策略必须是对象。')
+    assert(Object.keys(value.sla).length > 0, 'invalid_payload', 'sla 策略至少需要一个字段。')
+    const sla = {}
+    const fieldSpecs = {
+      executeMs: ['executeMs', POLICY_LIMITS.slaExecuteMs],
+      reviewMs: ['reviewMs', POLICY_LIMITS.slaReviewMs],
+    }
+    for (const field of Object.keys(value.sla)) {
+      const specification = fieldSpecs[field]
+      assert(specification !== undefined, 'invalid_payload', 'sla 策略包含不支持的字段：' + field)
+      sla[specification[0]] = policyInteger(value.sla[field], 'sla.' + field, specification[1])
+    }
+    patch.sla = sla
+  }
+  if (Object.hasOwn(value, 'gates')) {
+    assert(isPlainObject(value.gates), 'invalid_payload', 'gates 策略必须是对象。')
+    assert(Object.keys(value.gates).length > 0, 'invalid_payload', 'gates 策略至少需要一个字段。')
+    const gates = {}
+    for (const field of Object.keys(value.gates)) {
+      if (field === 'executionRisks') {
+        gates.executionRisks = policyRiskList(value.gates.executionRisks, 'gates.executionRisks')
+      } else if (field === 'completionRisks') {
+        gates.completionRisks = policyRiskList(value.gates.completionRisks, 'gates.completionRisks')
+      } else {
+        assert(false, 'invalid_payload', 'gates 策略包含不支持的字段：' + field)
+      }
+    }
+    patch.gates = gates
+  }
   return patch
+}
+
+function mergePolicyPatch(current, patch) {
+  const next = structuredClone(current)
+  if (patch.assignment !== undefined) next.assignment = { ...patch.assignment }
+  if (patch.review !== undefined) next.review = { ...next.review, ...patch.review }
+  if (patch.retry !== undefined) next.retry = { ...next.retry, ...patch.retry }
+  if (patch.sla !== undefined) next.sla = { ...next.sla, ...patch.sla }
+  if (patch.gates !== undefined) next.gates = { ...next.gates, ...patch.gates }
+  assert(
+    next.retry.backoffMaxMs >= next.retry.backoffBaseMs,
+    'invalid_payload',
+    'retry.backoffMaxMs 不能小于 retry.backoffBaseMs。',
+  )
+  return next
+}
+
+function riskGateMatches(policyRisks, state, item) {
+  if (!Array.isArray(policyRisks) || policyRisks.length === 0) return false
+  const blockedRisks = new Set(policyRisks)
+  if (typeof item?.risk === 'string' && blockedRisks.has(item.risk)) return true
+  const objective = state.objectives?.[item?.objectiveId]
+  return typeof objective?.risk === 'string' && blockedRisks.has(objective.risk)
+}
+
+export function workItemRequiresExecutionGate(state, item) {
+  if (item?.requiresApproval === true) return true
+  return riskGateMatches(state.policy?.gates?.executionRisks, state, item)
+}
+
+export function workItemRequiresCompletionGate(state, item) {
+  if (item?.requiresApproval === true) return true
+  return riskGateMatches(state.policy?.gates?.completionRisks, state, item)
+}
+
+function executionGatePending(state, item) {
+  return item?.executionGateResolved !== true && workItemRequiresExecutionGate(state, item)
+}
+
+export function planExecutionGates(state) {
+  return Object.values(state.workItems)
+    .filter(item => (
+      item.state === 'ready'
+      && item.waitingOn?.kind === 'assignment'
+      && executionGatePending(state, item)
+    ))
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
+    .map(item => item.id)
 }
 
 export function planAutoAssignments(state) {
   if (state.policy?.assignment?.mode !== 'auto') return []
+  if (state.project?.schedule === 'paused') return []
   const catalog = roleCatalogOf(state)
   const activeBySeat = new Map()
   const totalBySeat = new Map()
@@ -401,7 +568,11 @@ export function planAutoAssignments(state) {
     }
   }
   const readyItems = Object.values(state.workItems)
-    .filter(item => item.state === 'ready' && item.waitingOn?.kind === 'assignment')
+    .filter(item => (
+      item.state === 'ready'
+      && item.waitingOn?.kind === 'assignment'
+      && !executionGatePending(state, item)
+    ))
     .sort((left, right) => (
       compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
       || compareStrings(left.id, right.id)
@@ -412,6 +583,7 @@ export function planAutoAssignments(state) {
     let selectedActive = 0
     let selectedTotal = 0
     for (const seat of Object.values(state.seats)) {
+      if (seat.quarantined === true) continue
       if (!seatSupportsWorkItem(catalog, seat, item)) continue
       const active = activeBySeat.get(seat.id) ?? 0
       if (active >= seat.capacity.maxRuns) continue
@@ -441,6 +613,7 @@ export function planAutoAssignments(state) {
  * selection: the engine always tries to keep the review loop moving.
  */
 export function planAutoReviews(state) {
+  if (state.project?.schedule === 'paused') return []
   const catalog = roleCatalogOf(state)
   const activeBySeat = new Map()
   const totalReviewBySeat = new Map()
@@ -475,6 +648,7 @@ export function planAutoReviews(state) {
     let selectedActive = 0
     let selectedTotal = 0
     for (const seat of Object.values(state.seats)) {
+      if (seat.quarantined === true) continue
       if (seat.state !== 'bound') continue
       if (executorSeatIds.has(seat.id)) continue
       if (!seatCapabilitySet(catalog, seat).has('review')) continue
@@ -538,11 +712,7 @@ export function createEmptyState() {
   return {
     schemaVersion: SCHEMA_VERSION,
     project: null,
-    policy: {
-      assignment: { mode: 'auto' },
-      review: { maxCycles: 2 },
-      retry: { maxAttempts: 2 },
-    },
+    policy: createDefaultPolicy(),
     objectives: {},
     plans: {},
     seats: {},
@@ -920,6 +1090,12 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       && state.workItems[dependencyId].state === 'done'
     ))
     const raw = entry.raw
+    const risk = raw.risk ?? 'medium'
+    const executionGate = dependenciesDone && workItemRequiresExecutionGate(state, {
+      objectiveId,
+      risk,
+      requiresApproval: false,
+    })
     return {
       id: entry.workItemId,
       projectId,
@@ -931,15 +1107,18 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       requiredRole: raw.requiredRole ?? null,
       requiredCapabilities: [...entry.requiredCapabilities],
       dependencies,
-      risk: raw.risk ?? 'medium',
+      risk,
       requiresApproval: false,
-      state: dependenciesDone ? 'ready' : 'open',
+      executionGateResolved: false,
+      state: dependenciesDone ? (executionGate ? 'waiting_human' : 'ready') : 'open',
       assigneeSeatId: null,
       reviewerSeatId: null,
       runIds: [],
       retryCount: 0,
       reviewCycles: 0,
-      waitingOn: dependenciesDone ? { kind: 'assignment' } : { kind: 'dependency' },
+      waitingOn: dependenciesDone
+        ? (executionGate ? { kind: 'gate', reason: 'execution' } : { kind: 'assignment' })
+        : { kind: 'dependency' },
       supersededBy: null,
       version: 1,
       createdAt: at,
@@ -984,9 +1163,15 @@ function moveToWaitingHuman(item, at, waitingOn, { clearAssignee = false, clearR
   })
 }
 
-export function retryBackoffMs(retryCount) {
+export function retryBackoffMs(retryCount, retryPolicy = null) {
   const attempt = Number.isSafeInteger(retryCount) && retryCount > 0 ? retryCount : 1
-  return Math.min(RETRY_BACKOFF_BASE_MS * (2 ** (attempt - 1)), RETRY_BACKOFF_MAX_MS)
+  const base = Number.isSafeInteger(retryPolicy?.backoffBaseMs)
+    ? retryPolicy.backoffBaseMs
+    : RETRY_BACKOFF_BASE_MS
+  const max = Number.isSafeInteger(retryPolicy?.backoffMaxMs)
+    ? retryPolicy.backoffMaxMs
+    : RETRY_BACKOFF_MAX_MS
+  return Math.min(base * (2 ** (attempt - 1)), max)
 }
 
 function moveToReadyForRetry(item, at, runId, dueAt) {
@@ -1015,6 +1200,7 @@ function applyGateDecision(item, decision, at) {
   assert(item.state === 'waiting_human', 'invalid_transition', '工作项当前不在等待人决策。')
   assert(item.waitingOn?.kind === 'gate', 'invalid_transition', '工作项当前没有人工门禁。')
   assert(decision === 'approve' || decision === 'reject', 'invalid_payload', '门禁决定必须是 approve 或 reject。')
+  item.executionGateResolved = true
   if (decision === 'reject') {
     moveToWaitingHuman(item, at, { kind: 'input', reason: 'gate_rejected' })
   } else if (item.waitingOn.reason === 'completion') {
@@ -1147,7 +1333,7 @@ function applyRunFailure(draft, run, { at, retryable, error }) {
     const maxAttempts = draft.policy.retry.maxAttempts
     if (retryable && item.retryCount < maxAttempts) {
       item.retryCount += 1
-      const dueAt = new Date(Date.parse(at) + retryBackoffMs(item.retryCount)).toISOString()
+      const dueAt = new Date(Date.parse(at) + retryBackoffMs(item.retryCount, draft.policy.retry)).toISOString()
       moveToReadyForRetry(item, at, run.id, dueAt)
     } else {
       moveToWaitingHuman(item, at, {
@@ -1166,6 +1352,27 @@ function applyRunFailure(draft, run, { at, retryable, error }) {
       refId: run.id,
     }, { clearReviewer: true })
   }
+  const seat = draft.seats?.[run.seatId]
+  if (seat !== undefined) {
+    const streak = (Number.isSafeInteger(seat.failureStreak) ? seat.failureStreak : 0) + 1
+    seat.failureStreak = streak
+    if (seat.quarantined !== true && streak >= draft.policy.retry.quarantineAfterFailures) {
+      seat.quarantined = true
+      seat.quarantineUntil = new Date(Date.parse(at) + draft.policy.retry.quarantineMs).toISOString()
+    }
+    seat.updatedAt = at
+  }
+}
+
+function clearSeatQuarantineForRun(state, runId, at) {
+  if (typeof runId !== 'string') return
+  const run = state.runs?.[runId]
+  const seat = run === undefined ? undefined : state.seats?.[run.seatId]
+  if (seat === undefined || seat.quarantined !== true) return
+  seat.quarantined = false
+  seat.quarantineUntil = null
+  seat.failureStreak = 0
+  seat.updatedAt = at
 }
 
 function normalizeFailedError(error) {
@@ -1464,16 +1671,21 @@ export function applyEvent(state, event) {
       const rootPath = payload.rootPath ?? ''
       assertString(rootPath, '项目目录')
       const roleCatalog = payload.roles === undefined ? cloneDefaultRoleCatalog() : normalizeRoleCatalog(payload.roles)
+      let initialPolicy = createDefaultPolicy()
       if (payload.policy !== undefined) {
         const policyPatch = parsePolicyPatch(payload.policy)
-        if (policyPatch.assignment !== undefined) draft.policy.assignment = policyPatch.assignment
+        initialPolicy = mergePolicyPatch(initialPolicy, policyPatch)
       }
+      draft.policy = initialPolicy
       draft.project = {
         id: payload.id,
         name: payload.name,
         rootPath,
         roleCatalog,
         schedule: 'running',
+        pausedAt: null,
+        pausedBy: null,
+        pauseReason: null,
         createdAt: event.at,
         updatedAt: event.at,
       }
@@ -1494,10 +1706,46 @@ export function applyEvent(state, event) {
       break
     }
 
+    case 'project.paused': {
+      assert(draft.project !== null, 'project_not_created', '项目尚未创建。')
+      for (const field of Object.keys(payload)) {
+        assert(field === 'reason', 'invalid_payload', 'project.paused 包含不支持的字段：' + field)
+      }
+      if (payload.reason !== undefined && payload.reason !== null) {
+        assert(typeof payload.reason === 'string', 'invalid_payload', 'project.paused 的 reason 必须是字符串或 null。')
+      }
+      assert(draft.project.schedule === 'running', 'invalid_transition', '项目已经处于暂停状态。')
+      draft.project.schedule = 'paused'
+      draft.project.pausedAt = event.at
+      draft.project.pausedBy = event.actor?.id ?? 'owner'
+      draft.project.pauseReason = typeof payload.reason === 'string' && payload.reason.trim().length > 0
+        ? payload.reason
+        : null
+      draft.project.updatedAt = event.at
+      break
+    }
+
+    case 'project.resumed': {
+      assert(draft.project !== null, 'project_not_created', '项目尚未创建。')
+      for (const field of Object.keys(payload)) {
+        assert(field === 'reason', 'invalid_payload', 'project.resumed 包含不支持的字段：' + field)
+      }
+      if (payload.reason !== undefined && payload.reason !== null) {
+        assert(typeof payload.reason === 'string', 'invalid_payload', 'project.resumed 的 reason 必须是字符串或 null。')
+      }
+      assert(draft.project.schedule === 'paused', 'invalid_transition', '项目当前没有暂停。')
+      draft.project.schedule = 'running'
+      draft.project.pausedAt = null
+      draft.project.pausedBy = null
+      draft.project.pauseReason = null
+      draft.project.updatedAt = event.at
+      break
+    }
+
     case 'policy.updated': {
       const policyPatch = parsePolicyPatch(payload)
-      assert(policyPatch.assignment !== undefined, 'invalid_payload', 'policy.updated 需要 assignment 策略。')
-      draft.policy.assignment = policyPatch.assignment
+      assert(Object.keys(policyPatch).length > 0, 'invalid_payload', 'policy.updated 至少需要一个策略字段。')
+      draft.policy = mergePolicyPatch(draft.policy, policyPatch)
       break
     }
 
@@ -1565,6 +1813,9 @@ export function applyEvent(state, event) {
         capacity: { maxRuns },
         state: 'bound',
         bindingEpoch: 1,
+        failureStreak: 0,
+        quarantined: false,
+        quarantineUntil: null,
         createdAt: event.at,
         updatedAt: event.at,
       }
@@ -1667,12 +1918,17 @@ export function applyEvent(state, event) {
       }
 
       const depsDone = dependencies.every(dependencyId => draft.workItems[dependencyId].state === 'done')
+      const executionGate = workItemRequiresExecutionGate(draft, {
+        objectiveId: payload.objectiveId,
+        risk,
+        requiresApproval,
+      })
       let state = 'ready'
       let waitingOn = { kind: 'assignment' }
       if (!depsDone) {
         state = 'open'
         waitingOn = { kind: 'dependency' }
-      } else if (requiresApproval) {
+      } else if (executionGate) {
         state = 'waiting_human'
         waitingOn = { kind: 'gate', reason: 'execution' }
       }
@@ -1690,6 +1946,7 @@ export function applyEvent(state, event) {
         dependencies: [...dependencies],
         risk,
         requiresApproval,
+        executionGateResolved: false,
         state,
         assigneeSeatId: null,
         reviewerSeatId: null,
@@ -1710,7 +1967,7 @@ export function applyEvent(state, event) {
       assert(item.state === 'open', 'invalid_transition', '只有 open 工作项可以评估就绪。')
       assert(item.waitingOn?.kind === 'dependency', 'invalid_transition', '工作项当前不在等待依赖。')
       assert(dependenciesSatisfied(draft, item), 'dependencies_unmet', '工作项依赖尚未全部完成。')
-      if (item.requiresApproval) {
+      if (workItemRequiresExecutionGate(draft, item)) {
         moveToWaitingHuman(item, event.at, { kind: 'gate', reason: 'execution' })
       } else {
         moveToReady(item, event.at, undefined)
@@ -1718,10 +1975,24 @@ export function applyEvent(state, event) {
       break
     }
 
+    case 'workItem.gateRequired': {
+      const item = requireWorkItem(draft, payload.id)
+      assert(item.state === 'ready', 'invalid_transition', '只有 ready 工作项可以进入门禁。')
+      assert(item.waitingOn?.kind === 'assignment', 'invalid_transition', '工作项当前不在等待分派。')
+      assert(workItemRequiresExecutionGate(draft, item), 'invalid_transition', '工作项当前不需要执行门禁。')
+      moveToWaitingHuman(item, event.at, { kind: 'gate', reason: 'execution' })
+      break
+    }
+
     case 'workItem.assigned': {
       const item = requireWorkItem(draft, payload.id)
       assert(item.state === 'ready', 'invalid_transition', '只有 ready 工作项可以分派。')
       assert(item.waitingOn?.kind === 'assignment', 'invalid_transition', '工作项当前不在等待分派。')
+      assert(
+        !executionGatePending(draft, item),
+        'gate_required',
+        '工作项需要人工门禁批准后才能分派。',
+      )
       assertNonEmptyString(payload.runId, '运行 ID')
       assert(draft.runs[payload.runId] === undefined, 'duplicate', '运行已存在：' + payload.runId)
       const seat = requireSeat(draft, payload.seatId)
@@ -1922,6 +2193,11 @@ export function applyEvent(state, event) {
       run.state = 'settled'
       run.settledAt = event.at
       run.updatedAt = event.at
+      const seat = draft.seats?.[run.seatId]
+      if (seat !== undefined) {
+        seat.failureStreak = 0
+        seat.updatedAt = event.at
+      }
       break
     }
 
@@ -2019,7 +2295,7 @@ export function applyEvent(state, event) {
       }
       item.reviewCycles += 1
       if (verdict.verdict === 'pass') {
-        if (item.requiresApproval) {
+        if (workItemRequiresCompletionGate(draft, item)) {
           moveToWaitingHuman(item, event.at, { kind: 'gate', reason: 'completion' })
         } else {
           touchWorkItem(item, event.at, { state: 'done', waitingOn: null })
@@ -2133,10 +2409,12 @@ export function applyEvent(state, event) {
       } else if (exception.kind === 'review_cycles_exhausted' || exception.kind === 'review_run_failed') {
         assert(payload.value === 'retry_review', 'invalid_payload', '评审异常只能重新评审或取消。')
         assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
+        clearSeatQuarantineForRun(draft, exception.runId, event.at)
         moveToReviewRetry(item, event.at)
       } else {
         assert(payload.value === 'retry', 'invalid_payload', '运行异常只能重试或取消。')
         assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
+        clearSeatQuarantineForRun(draft, exception.runId, event.at)
         moveToReady(item, event.at, 'exception_retry')
       }
       exception.state = 'resolved'
@@ -2155,6 +2433,16 @@ export function applyEvent(state, event) {
       assertNonEmptyString(payload.timerId, 'Timer ID')
       assertNonEmptyString(payload.kind, 'Timer kind')
       assertNonEmptyString(payload.refId, 'Timer refId')
+      if (payload.kind === 'seat.recover') {
+        const seat = draft.seats[payload.refId]
+        if (seat === undefined || seat.quarantined !== true) break
+        if (typeof payload.untilAt === 'string' && seat.quarantineUntil !== payload.untilAt) break
+        seat.quarantined = false
+        seat.quarantineUntil = null
+        seat.failureStreak = 0
+        seat.updatedAt = event.at
+        break
+      }
       const run = draft.runs[payload.refId]
       if (payload.kind === 'run.retry') {
         if (run === undefined || run.kind !== 'execute') break
@@ -2202,6 +2490,22 @@ export function applyEvent(state, event) {
   return draft
 }
 
+function assertInvariantRiskList(value, label) {
+  assert(Array.isArray(value), 'invariant_violation', label + ' 必须是风险级别数组。')
+  for (const risk of value) {
+    assert(RISK_LEVEL_SET.has(risk), 'invariant_violation', label + ' 包含无效风险级别。')
+  }
+  assert(new Set(value).size === value.length, 'invariant_violation', label + ' 不能重复。')
+}
+
+function assertInvariantPolicyInteger(value, label, limits) {
+  assert(
+    Number.isSafeInteger(value) && value >= limits.min && value <= limits.max,
+    'invariant_violation',
+    label + ' 无效。',
+  )
+}
+
 export function assertProjectInvariants(state) {
   assertPlainObject(state, '项目投影')
   assert(state.schemaVersion === SCHEMA_VERSION, 'invariant_violation', '项目投影版本不匹配。')
@@ -2211,12 +2515,40 @@ export function assertProjectInvariants(state) {
     'invariant_violation',
     '自动分派策略无效。',
   )
+  assert(isPlainObject(state.policy?.review), 'invariant_violation', 'review 策略无效。')
+  assertInvariantPolicyInteger(state.policy.review.maxCycles, 'review.maxCycles', POLICY_LIMITS.reviewMaxCycles)
+  assert(isPlainObject(state.policy?.retry), 'invariant_violation', 'retry 策略无效。')
+  assertInvariantPolicyInteger(state.policy.retry.maxAttempts, 'retry.maxAttempts', POLICY_LIMITS.retryMaxAttempts)
+  assertInvariantPolicyInteger(state.policy.retry.backoffBaseMs, 'retry.backoffBaseMs', POLICY_LIMITS.retryBackoffBaseMs)
+  assertInvariantPolicyInteger(state.policy.retry.backoffMaxMs, 'retry.backoffMaxMs', POLICY_LIMITS.retryBackoffMaxMs)
+  assert(
+    state.policy.retry.backoffMaxMs >= state.policy.retry.backoffBaseMs,
+    'invariant_violation',
+    'retry.backoffMaxMs 不能小于 retry.backoffBaseMs。',
+  )
+  assertInvariantPolicyInteger(
+    state.policy.retry.quarantineAfterFailures,
+    'retry.quarantineAfterFailures',
+    POLICY_LIMITS.retryQuarantineAfterFailures,
+  )
+  assertInvariantPolicyInteger(state.policy.retry.quarantineMs, 'retry.quarantineMs', POLICY_LIMITS.retryQuarantineMs)
+  assert(isPlainObject(state.policy?.sla), 'invariant_violation', 'sla 策略无效。')
+  assertInvariantPolicyInteger(state.policy.sla.executeMs, 'sla.executeMs', POLICY_LIMITS.slaExecuteMs)
+  assertInvariantPolicyInteger(state.policy.sla.reviewMs, 'sla.reviewMs', POLICY_LIMITS.slaReviewMs)
+  assert(isPlainObject(state.policy?.gates), 'invariant_violation', 'gates 策略无效。')
+  assertInvariantRiskList(state.policy.gates.executionRisks, 'gates.executionRisks')
+  assertInvariantRiskList(state.policy.gates.completionRisks, 'gates.completionRisks')
   assert(isPlainObject(state.exceptions), 'invariant_violation', '项目 exceptions 必须是对象。')
   if (state.project === null) {
     assert(state.lastSeq === 0, 'invariant_violation', '空投影不应有事件序号。')
     return
   }
   assertNonEmptyString(state.project.id, '项目 ID')
+  assert(
+    state.project.schedule === 'running' || state.project.schedule === 'paused',
+    'invariant_violation',
+    '项目调度状态无效。',
+  )
   assert(Array.isArray(state.project.roleCatalog), 'invariant_violation', '项目角色目录必须是数组。')
   const catalogRoleIds = new Set()
   for (const role of state.project.roleCatalog) {
@@ -2243,6 +2575,25 @@ export function assertProjectInvariants(state) {
       'invariant_violation',
       '席位容量无效：' + id,
     )
+    assert(
+      Number.isSafeInteger(seat.failureStreak) && seat.failureStreak >= 0,
+      'invariant_violation',
+      '席位连续失败计数无效：' + id,
+    )
+    assert(typeof seat.quarantined === 'boolean', 'invariant_violation', '席位隔离标记无效：' + id)
+    if (seat.quarantined) {
+      assert(
+        typeof seat.quarantineUntil === 'string' && !Number.isNaN(Date.parse(seat.quarantineUntil)),
+        'invariant_violation',
+        '隔离席位缺少有效恢复时间：' + id,
+      )
+    } else {
+      assert(
+        seat.quarantineUntil === null || seat.quarantineUntil === undefined,
+        'invariant_violation',
+        '未隔离席位不应有恢复时间：' + id,
+      )
+    }
   }
 
   for (const [id, plan] of Object.entries(state.plans)) {

@@ -28,6 +28,12 @@ const COMMANDS = {
     },
   },
   'project.update': simple('project.updated', () => ({})),
+  'project.pause': simple('project.paused', payload => ({
+    reason: payload.reason ?? null,
+  })),
+  'project.resume': simple('project.resumed', payload => ({
+    reason: payload.reason ?? null,
+  })),
   'policy.update': simple('policy.updated', payload => ({
     assignmentMode: payload.assignment?.mode ?? null,
   })),

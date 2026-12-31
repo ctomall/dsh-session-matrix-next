@@ -57,7 +57,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 
 - 本轮真实 DSH 验证了评审通过路径；评审驳回后的自动返工、第二次评审与 `maxCycles` 耗尽由自动化测试覆盖，未在真实 DSH 上额外注入驳回。
 - 隔离 profile 没有模型 API key，真实 DSH 的工具调用由临时探测插件直接执行已注册工具定义，未验证模型自主选择评审工具；模型驱动的完整闭环已由 M1-8 完成。
-- `review.maxCycles` 当前读取项目策略中已持久化的值（默认 2）；本轮未增加 owner 修改 `review.maxCycles` 的命令/UI，属于后续策略任务（M2-1）。
+- `review.maxCycles` 当前读取项目策略中已持久化的值（默认 2）；owner 修改 `review.maxCycles` 的命令/UI 已由 M2-1 完成，见 [VERIFICATION-M2-1.md](VERIFICATION-M2-1.md)。
 - `findings` 目前为非空字符串数组；评审必审约束项、逐项发现覆盖与漏审拒绝属于 M2-3。`fail` 不强制要求至少 1 条 finding。
 - 评审选择始终自动；`assignment.mode = manual` 时执行 Run 的手动政策仍适用于返工，owner 需要手动分派返工项。
 - 工作台只显示评审席位、轮次与结论摘要；完整报告/发现视图与会话内诊断时间线属于 M2-5/M2-6。

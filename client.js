@@ -68,6 +68,59 @@ window.__ModuleLoader__.load({
       cancel: '取消工作项',
     }
 
+    const RISK_OPTIONS = [
+      { id: 'low', label: '低' },
+      { id: 'medium', label: '中' },
+      { id: 'high', label: '高' },
+    ]
+
+    function formatClock(value) {
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return ''
+      return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
+    }
+
+    function policySeconds(ms, fallback) {
+      const value = Number(ms)
+      if (!Number.isFinite(value) || value <= 0) return String(fallback)
+      return String(Math.max(1, Math.round(value / 1000)))
+    }
+
+    function policyFormFrom(policy) {
+      const retry = policy?.retry ?? {}
+      const review = policy?.review ?? {}
+      const sla = policy?.sla ?? {}
+      const gates = policy?.gates ?? {}
+      return {
+        maxCycles: String(review.maxCycles ?? 2),
+        maxAttempts: String(retry.maxAttempts ?? 2),
+        backoffBaseSec: policySeconds(retry.backoffBaseMs, 30),
+        backoffMaxSec: policySeconds(retry.backoffMaxMs, 300),
+        quarantineAfter: String(retry.quarantineAfterFailures ?? 3),
+        quarantineSec: policySeconds(retry.quarantineMs, 300),
+        executeSec: policySeconds(sla.executeMs, 600),
+        reviewSec: policySeconds(sla.reviewMs, 1200),
+        executionRisks: Array.isArray(gates.executionRisks) ? [...gates.executionRisks] : ['high'],
+        completionRisks: Array.isArray(gates.completionRisks) ? [...gates.completionRisks] : ['high'],
+      }
+    }
+
+    function policyFormValid(form) {
+      const integerIn = (value, min, max) => {
+        const parsed = Number(value)
+        return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max
+      }
+      return integerIn(form.maxCycles, 1, 20)
+        && integerIn(form.maxAttempts, 0, 20)
+        && integerIn(form.backoffBaseSec, 1, 3600)
+        && integerIn(form.backoffMaxSec, 1, 3600)
+        && Number(form.backoffMaxSec) >= Number(form.backoffBaseSec)
+        && integerIn(form.quarantineAfter, 1, 20)
+        && integerIn(form.quarantineSec, 1, 3600)
+        && integerIn(form.executeSec, 1, 86400)
+        && integerIn(form.reviewSec, 1, 86400)
+    }
+
     function newOperationId(type) {
       const uuid = window.crypto?.randomUUID?.() ?? (Date.now().toString(36) + Math.random().toString(36).slice(2))
       return 'ui_' + type.replaceAll('.', '_') + '_' + String(uuid).replaceAll('-', '').slice(0, 20)
@@ -328,9 +381,35 @@ window.__ModuleLoader__.load({
       .smn-wb-inbox-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-wb-inbox-empty { margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-wb-note { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-policy { margin-top: 16px; }
+      .smn-policy-copy { min-width: 0; }
+      .smn-policy-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-policy-state { display: inline-flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+      .smn-policy-state-enter { animation: smn-policy-state-in 200ms var(--smn-ease) both; }
+      .smn-policy-form { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+      .smn-policy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+      .smn-policy-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+      .smn-policy-legend { margin: 0; padding: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 1.4; }
+      .smn-policy-hint { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-policy-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
+      .smn-policy-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .smn-policy-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-policy-input-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .smn-policy-input { min-height: 36px; padding: 8px 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+      .smn-policy-unit { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-policy-gate-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+      .smn-policy-gate-label { flex: 0 0 48px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-policy-checks { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+      .smn-policy-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.4; cursor: pointer; }
+      .smn-policy-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-brand-primary); }
+      .smn-policy-check input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-policy-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-policy-save-hint { flex: 1 1 320px; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      @keyframes smn-policy-state-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
       @keyframes smn-inbox-item-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
       @media (max-width: 900px) {
         .smn-wb-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-policy-grid { grid-template-columns: minmax(0, 1fr); }
         .smn-wb-flow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
         .smn-wb-objective-form, .smn-wb-item-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
         .smn-wb-objective-form .smn-btn, .smn-wb-item-form .smn-btn { grid-column: 1 / -1; justify-self: start; }
@@ -344,6 +423,7 @@ window.__ModuleLoader__.load({
         .smn-wb-objective-form, .smn-wb-item-form, .smn-wb-role-form { grid-template-columns: minmax(0, 1fr); }
         .smn-wb-inbox { padding: 16px; border-radius: 12px; }
         .smn-wb-inbox-actions { width: 100%; }
+        .smn-policy-actions .smn-btn { width: 100%; }
         .smn-goal-head { flex-wrap: wrap; gap: 8px; }
         .smn-task { flex-wrap: wrap; gap: 8px; }
         .smn-task-title { flex-basis: calc(100% - 80px); }
@@ -357,6 +437,7 @@ window.__ModuleLoader__.load({
       @media (prefers-reduced-motion: reduce) {
         .smn-btn, .smn-tab, .smn-tab-indicator, .smn-progress > span, .smn-status { transition: none; }
         .smn-btn:active:not(:disabled) { transform: none; }
+        .smn-policy-state-enter { animation: none; }
         .smn-wb-inbox-item { animation: none; }
       }
     `
@@ -463,6 +544,7 @@ window.__ModuleLoader__.load({
       const requiredCapabilities = item.requiredCapabilities ?? []
       const eligibleSeats = seats.filter(candidate => {
         if (candidate.state !== 'bound') return false
+        if (candidate.quarantined === true) return false
         if (item.requiredRole && !(candidate.roles ?? []).includes(item.requiredRole)) return false
         const capabilities = seatCapabilities(candidate, capabilityMap)
         if (!capabilities.has('execute')) return false
@@ -520,7 +602,7 @@ window.__ModuleLoader__.load({
                     }, '分派'))
                 : h('span', { className: 'smn-wb-hint' }, item.requiredRole || requiredCapabilities.length
                   ? '没有满足角色、能力与容量的席位'
-                  : '暂无可分派席位（可能容量已满）'))
+                  : '暂无可分派席位（可能容量已满或席位隔离中）'))
           : item.state === 'ready' && item.waitingOn?.kind === 'retry'
             ? h('div', { className: 'smn-wb-item-side' },
                 h('span', { className: 'smn-wb-hint' }, '退避中，等待定时器自动重试'))
@@ -641,10 +723,14 @@ window.__ModuleLoader__.load({
               seats.map(seat => {
                 const session = sessionById.get(seat.sessionId)
                 const title = session?.projections?.values?.title
+                const failureLabel = seat.quarantined
+                  ? '隔离中' + (seat.quarantineUntil ? '至 ' + formatClock(seat.quarantineUntil) : '')
+                  : (Number(seat.failureStreak) > 0 ? '连续失败 ' + seat.failureStreak + ' 次' : null)
                 return h('li', { key: seat.id, className: 'smn-wb-list-row' },
                   h('div', { className: 'smn-wb-list-title' }, seat.label),
                   h('div', { className: 'smn-wb-list-meta' },
-                    (title ? title + ' · ' : '') + shortSessionId(seat.sessionId) + ' · ' + seat.roles.join(', ')))
+                    (title ? title + ' · ' : '') + shortSessionId(seat.sessionId) + ' · ' + seat.roles.join(', ')
+                    + (failureLabel ? ' · ' + failureLabel : '')))
               }))
           : h('p', { className: 'smn-wb-empty' }, '还没有席位。绑定一个普通 DSH 会话后，才能把工作项分派给它。'),
         sessionsError ? h('div', { className: 'smn-error', role: 'alert' }, sessionsError) : null,
@@ -792,6 +878,172 @@ window.__ModuleLoader__.load({
             })))
     }
 
+    function RiskChecks({ field, group, selected, busy, onToggle }) {
+      return h('div', { className: 'smn-policy-checks' },
+        RISK_OPTIONS.map(option => h('label', { key: option.id, className: 'smn-policy-check' },
+          h('input', {
+            type: 'checkbox',
+            checked: selected.includes(option.id),
+            disabled: busy,
+            'aria-label': group + ' ' + option.label,
+            onChange: () => onToggle(field, option.id),
+          }),
+          option.label)))
+    }
+
+    function PolicyPanel({ policy, schedule, busy, onUpdatePolicy, onSetSchedule }) {
+      const paused = schedule === 'paused'
+      const [form, setForm] = useState(() => policyFormFrom(policy))
+      const policyKey = JSON.stringify({
+        review: policy?.review,
+        retry: policy?.retry,
+        sla: policy?.sla,
+        gates: policy?.gates,
+      })
+      useEffect(() => {
+        setForm(policyFormFrom(policy))
+      }, [policyKey])
+      const valid = policyFormValid(form)
+
+      function setField(name, value) {
+        setForm(current => ({ ...current, [name]: value }))
+      }
+
+      function toggleRisk(name, risk) {
+        setForm(current => {
+          const currentRisks = current[name]
+          const next = currentRisks.includes(risk)
+            ? currentRisks.filter(item => item !== risk)
+            : [...currentRisks, risk]
+          return {
+            ...current,
+            [name]: RISK_OPTIONS.map(option => option.id).filter(id => next.includes(id)),
+          }
+        })
+      }
+
+      function save(event) {
+        event.preventDefault()
+        if (!valid || busy) return
+        void onUpdatePolicy({
+          review: { maxCycles: Number(form.maxCycles) },
+          retry: {
+            maxAttempts: Number(form.maxAttempts),
+            backoffBaseMs: Number(form.backoffBaseSec) * 1000,
+            backoffMaxMs: Number(form.backoffMaxSec) * 1000,
+            quarantineAfterFailures: Number(form.quarantineAfter),
+            quarantineMs: Number(form.quarantineSec) * 1000,
+          },
+          sla: {
+            executeMs: Number(form.executeSec) * 1000,
+            reviewMs: Number(form.reviewSec) * 1000,
+          },
+          gates: {
+            executionRisks: [...form.executionRisks],
+            completionRisks: [...form.completionRisks],
+          },
+        })
+      }
+
+      async function toggleSchedule() {
+        if (busy) return
+        await onSetSchedule(paused ? 'running' : 'paused')
+      }
+
+      function numberField(name, label, min, max, unit) {
+        return h('label', { className: 'smn-policy-field' },
+          h('span', { className: 'smn-policy-label' }, label),
+          h('span', { className: 'smn-policy-input-row' },
+            h('input', {
+              className: 'smn-input smn-policy-input',
+              type: 'number',
+              min,
+              max,
+              step: 1,
+              inputMode: 'numeric',
+              value: form[name],
+              disabled: busy,
+              'aria-label': label,
+              onChange: event => setField(name, event.target.value),
+            }),
+            h('span', { className: 'smn-policy-unit' }, unit)))
+      }
+
+      return h('section', { className: 'smn-wb-panel smn-policy', 'aria-label': '调度策略' },
+        h('div', { className: 'smn-wb-panel-head' },
+          h('div', { className: 'smn-policy-copy' },
+            h('h3', { className: 'smn-wb-panel-title' }, '调度策略'),
+            h('p', { className: 'smn-muted' }, '控制自动推进的边界；策略与暂停状态重启后保留。')),
+          h('div', { className: 'smn-policy-head-side' },
+            h('span', {
+              key: schedule,
+              className: 'smn-policy-state smn-policy-state-enter',
+            },
+              h('span', { className: 'smn-wb-dot tone-' + (paused ? 'warn' : 'success'), 'aria-hidden': true }),
+              paused ? '自动推进已暂停' : '自动推进中'),
+            h('button', {
+              className: 'smn-btn',
+              type: 'button',
+              disabled: busy,
+              onClick: () => { void toggleSchedule() },
+            }, paused ? '恢复自动推进' : '暂停自动调度'))),
+        h('form', { className: 'smn-policy-form', onSubmit: save },
+          h('div', { className: 'smn-policy-grid' },
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '审批门禁'),
+              h('p', { className: 'smn-policy-hint' }, '按风险级别设置执行前或完成后的 owner 批准；显式要求审批的工作项始终受控。'),
+              h('div', { className: 'smn-policy-gate-row' },
+                h('span', { className: 'smn-policy-gate-label' }, '执行前'),
+                h(RiskChecks, {
+                  field: 'executionRisks',
+                  group: '执行前',
+                  selected: form.executionRisks,
+                  busy,
+                  onToggle: toggleRisk,
+                })),
+              h('div', { className: 'smn-policy-gate-row' },
+                h('span', { className: 'smn-policy-gate-label' }, '完成后'),
+                h(RiskChecks, {
+                  field: 'completionRisks',
+                  group: '完成后',
+                  selected: form.completionRisks,
+                  busy,
+                  onToggle: toggleRisk,
+                }))),
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '重试与重派'),
+              h('p', { className: 'smn-policy-hint' }, '连续失败达到阈值后隔离席位，后续工作项与重试改派到其它可用席位；隔离到期自动恢复。'),
+              h('div', { className: 'smn-policy-fields' },
+                numberField('maxAttempts', '最多重试次数', 0, 20, '次'),
+                numberField('backoffBaseSec', '首次退避', 1, 3600, '秒'),
+                numberField('backoffMaxSec', '最大退避', 1, 3600, '秒'),
+                numberField('quarantineAfter', '连续失败隔离阈值', 1, 20, '次'),
+                numberField('quarantineSec', '隔离时长', 1, 3600, '秒'))),
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '评审'),
+              h('p', { className: 'smn-policy-hint' }, '评审驳回达到轮次上限后进入异常收件箱。'),
+              h('div', { className: 'smn-policy-fields' },
+                numberField('maxCycles', '最多评审轮次', 1, 20, '次'))),
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '超时'),
+              h('p', { className: 'smn-policy-hint' }, '会话空闲且无汇报或结论时按超时处理；运行中的会话只催办一次。'),
+              h('div', { className: 'smn-policy-fields' },
+                numberField('executeSec', '执行超时', 1, 86400, '秒'),
+                numberField('reviewSec', '评审超时', 1, 86400, '秒')))),
+          h('div', { className: 'smn-policy-actions' },
+            h('p', { className: 'smn-policy-save-hint' },
+              paused
+                ? '暂停期间不会自动分派或自动创建评审；已创建的运行、重试与超时处理继续，重启后保持暂停。'
+                : (valid
+                    ? '策略变更只影响之后发生的状态迁移；重启或升级不会重置。'
+                    : '请检查数值范围：退避上限不能小于首次退避，时间单位为秒。')),
+            h('button', {
+              className: 'smn-btn',
+              type: 'submit',
+              disabled: busy || !valid,
+            }, '保存策略'))))
+    }
+
     function Workbench({
       core,
       sessions,
@@ -807,6 +1059,8 @@ window.__ModuleLoader__.load({
       onBindSeat,
       onAssign,
       onSetAssignmentMode,
+      onUpdatePolicy,
+      onSetSchedule,
       onResolveException,
     }) {
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
@@ -824,6 +1078,7 @@ window.__ModuleLoader__.load({
 
       const snapshot = core.snapshot ?? {}
       const project = core.project ?? snapshot.project ?? null
+      const schedule = project?.schedule === 'paused' ? 'paused' : 'running'
       const objectives = sortByCreatedAt(Object.values(snapshot.objectives ?? {}))
       const workItems = sortByCreatedAt(Object.values(snapshot.workItems ?? {}))
       const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
@@ -851,7 +1106,7 @@ window.__ModuleLoader__.load({
       const assignmentMode = snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto'
       const pendingDelivery = outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
       const controlsBusy = busy || loading
-      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派')
+      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '')
 
       return h('div', { className: 'smn-wb' },
         errorBlock,
@@ -882,6 +1137,13 @@ window.__ModuleLoader__.load({
           runsById,
           busy: controlsBusy,
           onResolve: onResolveException,
+        }),
+        h(PolicyPanel, {
+          policy: snapshot.policy ?? {},
+          schedule,
+          busy: controlsBusy,
+          onUpdatePolicy,
+          onSetSchedule,
         }),
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
@@ -919,7 +1181,7 @@ window.__ModuleLoader__.load({
               onBindSeat,
             }),
             h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
-        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报、独立评审、依赖解锁与异常收件箱；超时或重试耗尽会进入收件箱，等待你重试或取消。'))
+        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报、独立评审、依赖解锁、异常收件箱与调度策略；暂停自动调度后仍可手动分派与处理异常，策略与暂停状态在重启后保留。'))
     }
 
     function MatrixNextPage() {
@@ -1057,6 +1319,19 @@ window.__ModuleLoader__.load({
 
       async function setAssignmentMode(mode) {
         return submitCore('policy.update', { assignment: { mode } }, mode === 'auto' ? '已切换为自动分派。' : '已切换为手动分派。')
+      }
+
+      async function updatePolicy(patch) {
+        return submitCore('policy.update', patch, '策略已保存。')
+      }
+
+      async function setSchedule(next) {
+        const paused = next === 'paused'
+        return submitCore(
+          paused ? 'project.pause' : 'project.resume',
+          { reason: paused ? '工作台暂停自动调度' : '工作台恢复自动调度' },
+          paused ? '已暂停自动调度。' : '已恢复自动调度。',
+        )
       }
 
       async function resolveException(exception, decision) {
@@ -1246,6 +1521,8 @@ window.__ModuleLoader__.load({
                 onBindSeat: bindSeat,
                 onAssign: assignWorkItem,
                 onSetAssignmentMode: setAssignmentMode,
+                onUpdatePolicy: updatePolicy,
+                onSetSchedule: setSchedule,
                 onResolveException: resolveException,
               }))
           : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },

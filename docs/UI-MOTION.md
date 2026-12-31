@@ -142,3 +142,51 @@
 4. 按钮在 busy 时禁用，hover / active / focus-visible 沿用既有控件样式；快速重复点击不会重复提交。
 5. 真实 DSH 1440px 截图：`workbench-m1-7.png`、`workbench-m1-7-gate.png`、`workbench-m1-7-resolved.png`；页面无 console/page 错误。
 6. 真实 DSH 390px 测量在收件箱空态的工作台完成：`innerWidth = documentElement.scrollWidth = 390`，收件箱宽度 358px，无横向溢出；带多个收件箱条目的完整移动端交互留 M2-4。
+
+## M2-1 调度策略与暂停（2027-01-01）
+
+沿用 M0-5 与 M1-7 的 unslop 方向与三行 token 契约：安静、精确、像仪表；不新增颜色值、字体或间距 token。新增的“调度策略”是工作台里的中性策略配置面板，不新增主操作；异常收件箱仍是唯一需要 owner 决定的语义区域。
+
+### unslop 处理
+
+- **位置**：异常收件箱之后、主栅格（目标、席位、运行与待投递）之前。先处理异常，再调整自动推进的边界，最后查看运行。
+- **主操作**：每屏唯一主操作仍是“创建目标”。保存策略使用普通 `.smn-btn`，不使用 `primary`；“暂停自动调度 / 恢复自动推进”也是普通按钮，避免与创建目标争抢注意力。
+- **颜色**：面板表面、边框、输入与标签沿用中性层级；运行状态使用现有 success 状态点，暂停使用现有 warn 状态点；不新增渐变、光晕或彩色阴影。复选框使用既有 `--dsw-alias-brand-primary`。
+- **类型**：沿用 12 / 13 / 15 字号；字段标签、提示与单位 12px，分组标题字重 500；数字使用 `font-variant-numeric: tabular-nums`；不新增字体。
+- **间距与圆角**：面板沿用 `.smn-wb-panel`（padding 20、圆角 16；≤640px padding 16、圆角 12）；表单 gap 16、字段网格 gap 12、输入最小高 36；全部落在 4px 网格。
+- **状态**：策略状态在“自动推进中”（success 点）与“自动推进已暂停”（warn 点）之间切换；项目 meta 同步显示“自动推进已暂停”；席位行显示“隔离中至 HH:MM”或“连续失败 N 次”；暂停/恢复与保存按钮在页面 busy 时禁用。
+- **空/加载/失败**：策略面板在 core 未加载时不渲染，沿用页面加载态；表单非法值禁用保存并显示范围提示；保存失败沿用页面级错误条；未认证请求由 API 返回 401。
+- **响应式**：表单双列（≥901px），≤900px 单列；字段网格按 `repeat(auto-fit, minmax(150px, 1fr))` 自适应；≤640px 保存按钮占满一行。
+
+### ui-motion 选型
+
+| 用途 | 选型 | 理由 |
+|---|---|---|
+| 主效果：工作台 / 目标与任务切换 | `NAV-01`（既有） | 页面导航保持不变。 |
+| 策略状态反馈（暂停 / 恢复） | 库外推导（状态反馈进入） | 暂停/恢复是同一面板内的小范围状态变化，不需要拉走注意力；用一次 200ms 的淡入 + 2px 上移确认新状态，不改变布局。 |
+| 按钮反馈 | 库外推导（按压，既有） | 沿用既有 150ms `scale(0.98)` 与 hover/focus。 |
+
+### 六段式提示词（策略状态反馈，库外推导）
+
+```text
+我想在 DSH Web Client 插件 client.js 的调度策略面板里实现一个策略状态反馈动效。
+
+【效果】策略状态反馈进入
+【触发】工作台加载或刷新后策略状态首次出现，或点击“暂停自动调度 / 恢复自动推进”后 schedule 改变导致状态节点以新 key 重挂载
+【过程】0–200ms：状态文字从 opacity 0、translateY(2px) 到 opacity 1、translateY(0)；唯一的状态点随文字一起出现，其它字段和按钮不动
+【结束与反馈】停在原位；不回弹；不阻塞按钮点击；不改变面板高度
+【参数】时长 200ms；缓动 cubic-bezier(0.22, 1, 0.36, 1)；无 stagger
+【约束】只动 opacity / transform；不循环；支持 prefers-reduced-motion；快速连续切换时由新状态替换旧状态，不叠加
+【不要】瞬间出现 / 硬切 / 直接变色 / 整块面板飞入 / 布局跳动 / 闪烁 / 状态点单独旋转
+```
+
+实现位置：`client.js` 的 `PolicyPanel` 与 `.smn-policy-state` / `.smn-policy-state-enter` 样式；状态节点使用 `key: schedule`，`schedule` 变化时重挂载并播放一次。面板本身不加入场动画，避免策略配置与异常收件箱争夺注意力。
+
+### 验收结果
+
+1. 真实 Chromium 测得 `.smn-policy-state` 的 `animationName = smn-policy-state-in`、`animationDuration = 0.2s`、`animationTimingFunction = cubic-bezier(0.22, 1, 0.36, 1)`；动画只使用 `opacity` 与 `transform`，没有改变高度、top/left 或 margin。
+2. `prefers-reduced-motion: reduce` 下状态 `animationName = none`、按钮 `transitionDuration = 0s`；普通状态下按钮过渡为 0.15s × 4，缓动与全站一致。
+3. 375 / 390 / 768 / 1280 / 1440 宽度均满足 `document.documentElement.scrollWidth = innerWidth`，无横向溢出；1440 策略面板宽 1096px、双列各 519px；390 宽 358px、单列 324px。
+4. “保存策略”使用普通 `.smn-btn`，不是 `primary`；合法表单保存后出现“策略已保存。”，非法值禁用保存并显示范围提示；状态语义只使用既有 success / warn token。
+5. 真实 DSH 1440px 截图：`workbench-m2-1-policy.png`、`workbench-m2-1-paused-gate.png`、`workbench-m2-1-paused.png`、`workbench-m2-1-quarantine.png`；390px 策略面板：`workbench-m2-1-mobile.png`。
+6. 页面无 pageerror；唯一出现的 console error 是验证脚本故意发出未认证 `fetch` 时浏览器记录的两条 401，不是页面自身请求。

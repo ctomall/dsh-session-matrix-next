@@ -232,6 +232,7 @@ export class TimerManager {
         kind: timer.kind,
         refId: timer.refId,
         sessionIdle: sessionIdle === true,
+        ...(timer.kind === 'seat.recover' ? { untilAt: timer.dueAt } : {}),
       },
     })
   }

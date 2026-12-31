@@ -365,6 +365,38 @@ test('invalid batches are rejected before any storage write', async () => {
   assert.deepEqual(storage.peek(), before)
 })
 
+test('repeated seat.recover timers are allowed while other timer keys remain unique', async () => {
+  const storage = new MemoryStorage()
+  const store = makeStore(storage)
+  await store.open()
+  const committed = await store.commit({
+    events: baseEvents(),
+    timers: [
+      {
+        id: 'timer_seat_recover_1',
+        kind: 'seat.recover',
+        refId: 'seat_exec',
+        dueAt: '2026-02-01T00:10:00.000Z',
+      },
+      {
+        id: 'timer_seat_recover_2',
+        kind: 'seat.recover',
+        refId: 'seat_exec',
+        dueAt: '2026-02-01T00:11:00.000Z',
+      },
+    ],
+  })
+  assert.equal(committed.aggregate.timers.length, 2)
+  assert.deepEqual(
+    committed.aggregate.timers.map(timer => timer.dueAt),
+    ['2026-02-01T00:10:00.000Z', '2026-02-01T00:11:00.000Z'],
+  )
+
+  const reopened = new CommitStore({ storage, projectId: PROJECT_ID, now: () => NOW })
+  const opened = await reopened.open()
+  assert.equal(opened.timers.length, 2)
+})
+
 test('outbox effects can be updated in the same atomic batch as run events', async () => {
   const storage = new MemoryStorage()
   const store = makeStore(storage)

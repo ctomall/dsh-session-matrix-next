@@ -13,6 +13,13 @@ const EFFECT_TRANSITIONS = {
 }
 const EFFECT_UPDATE_FIELDS = new Set(['id', 'state', 'attempts', 'nextAttemptAt', 'leaseUntil', 'lastError'])
 const TIMER_UPDATE_FIELDS = new Set(['id', 'firedAt'])
+// 席位隔离可以在同一席位上反复发生；旧的 seat.recover Timer 保留用于审计，
+// 新的隔离周期会创建独立的 seat.recover Timer，由 timer.fire 的 untilAt 决定是否生效。
+const REPEATABLE_TIMER_KINDS = new Set(['seat.recover'])
+
+function timerKeyCanRepeat(kind) {
+  return REPEATABLE_TIMER_KINDS.has(kind)
+}
 
 export class CommitError extends Error {
   constructor(code, message) {
@@ -195,7 +202,11 @@ export function recoverProjectAggregate(raw) {
   for (const timer of timers) {
     const key = timer.kind + '\u0000' + timer.refId
     assert(!timerIds.has(timer.id), 'invalid_aggregate', 'Timer ID 重复：' + timer.id)
-    assert(!timerKeys.has(key), 'invalid_aggregate', '同一 kind/refId 的 Timer 重复：' + timer.kind + '/' + timer.refId)
+    assert(
+      timerKeyCanRepeat(timer.kind) || !timerKeys.has(key),
+      'invalid_aggregate',
+      '同一 kind/refId 的 Timer 重复：' + timer.kind + '/' + timer.refId,
+    )
     timerIds.add(timer.id)
     timerKeys.add(key)
   }
@@ -318,7 +329,11 @@ function normalizeNewTimer(input, context) {
     assert(false, 'invalid_payload', '新提交的 Timer 不能已经触发。')
   }
   const key = input.kind + '\u0000' + input.refId
-  assert(!context.timerKeys.has(key), 'duplicate_timer', '同一 kind/refId 的 Timer 已存在。')
+  assert(
+    timerKeyCanRepeat(input.kind) || !context.timerKeys.has(key),
+    'duplicate_timer',
+    '同一 kind/refId 的 Timer 已存在。',
+  )
   const record = {
     id,
     projectId: context.projectId,

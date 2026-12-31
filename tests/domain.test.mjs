@@ -8,6 +8,7 @@ import {
   planAutoAssignments,
   planAutoReviews,
   planDependencyUnlocks,
+  planExecutionGates,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -731,8 +732,8 @@ test('accepted plans create mapped work items, dependencies, readiness and repla
   assert.deepEqual(state.workItems.wi_ui.waitingOn, { kind: 'dependency' })
   assert.equal(state.workItems.wi_ui.state, 'open')
   assert.equal(state.workItems.wi_audit.state, 'open')
-  assert.equal(state.workItems.wi_docs.state, 'ready')
-  assert.deepEqual(state.workItems.wi_docs.waitingOn, { kind: 'assignment' })
+  assert.equal(state.workItems.wi_docs.state, 'waiting_human')
+  assert.deepEqual(state.workItems.wi_docs.waitingOn, { kind: 'gate', reason: 'execution' })
   assert.equal(state.workItems.wi_docs.risk, 'high')
   for (const id of ['wi_api', 'wi_ui', 'wi_audit', 'wi_docs']) {
     const item = state.workItems[id]
@@ -1011,6 +1012,9 @@ test('project creation can start with a custom role catalog and manual assignmen
   assert.equal(state.policy.assignment.mode, 'manual')
   assert.equal(state.policy.review.maxCycles, 2)
   assert.equal(state.policy.retry.maxAttempts, 2)
+  assert.equal(state.policy.retry.quarantineAfterFailures, 3)
+  assert.equal(state.policy.sla.executeMs, 600_000)
+  assert.deepEqual(state.policy.gates, { executionRisks: ['high'], completionRisks: ['high'] })
 })
 
 test('project role catalog validates seats and prevents unsafe role or capability removal', () => {
@@ -1423,4 +1427,148 @@ test('seat role, capacity and policy updates validate catalog, active work and l
   assert.equal(h.state.policy.assignment.mode, 'manual')
   h.apply('policy.updated', { assignment: { mode: 'auto' } })
   assert.equal(h.state.policy.assignment.mode, 'auto')
+})
+
+test('policy updates expose gates, retry, review and SLA settings with validation and replay', () => {
+  const h = new Harness()
+  assert.deepEqual(h.state.policy.gates, { executionRisks: ['high'], completionRisks: ['high'] })
+  assert.equal(h.state.policy.review.maxCycles, 2)
+  assert.equal(h.state.policy.retry.maxAttempts, 2)
+  assert.equal(h.state.policy.retry.backoffBaseMs, 30_000)
+  assert.equal(h.state.policy.retry.quarantineAfterFailures, 3)
+  assert.equal(h.state.policy.sla.executeMs, 600_000)
+  assert.equal(h.state.policy.sla.reviewMs, 1_200_000)
+
+  h.apply('policy.updated', {
+    review: { maxCycles: 1 },
+    retry: {
+      maxAttempts: 1,
+      backoffBaseMs: 1_000,
+      backoffMaxMs: 2_000,
+      quarantineAfterFailures: 2,
+      quarantineMs: 5_000,
+    },
+    sla: { executeMs: 2_000, reviewMs: 4_000 },
+    gates: { executionRisks: [], completionRisks: ['medium', 'high'] },
+  })
+  assert.equal(h.state.policy.review.maxCycles, 1)
+  assert.equal(h.state.policy.retry.maxAttempts, 1)
+  assert.equal(h.state.policy.retry.backoffMaxMs, 2_000)
+  assert.equal(h.state.policy.retry.quarantineAfterFailures, 2)
+  assert.deepEqual(h.state.policy.sla, { executeMs: 2_000, reviewMs: 4_000 })
+  assert.deepEqual(h.state.policy.gates, { executionRisks: [], completionRisks: ['medium', 'high'] })
+
+  for (const payload of [
+    { review: { maxCycles: 0 } },
+    { retry: { maxAttempts: 21 } },
+    { retry: { backoffBaseMs: 900 } },
+    { retry: { backoffMaxMs: 900 } },
+    { retry: { unknown: 1 } },
+    { sla: { executeMs: 999 } },
+    { gates: { executionRisks: ['critical'] } },
+    { gates: { completionRisks: ['high', 'high'] } },
+    { review: {} },
+    { unknown: {} },
+  ]) {
+    throwsCode(() => h.apply('policy.updated', payload), 'invalid_payload')
+  }
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('risk gates require owner approval before execution and completion unless policy clears them', () => {
+  const h = new Harness()
+  addItem(h, 'item_high', { requiredRole: 'backend', risk: 'high' })
+  let item = h.state.workItems.item_high
+  assert.equal(item.state, 'waiting_human')
+  assert.deepEqual(item.waitingOn, { kind: 'gate', reason: 'execution' })
+  assert.equal(planAutoAssignments(h.state).length, 0)
+
+  h.apply('workItem.gateResolved', { id: 'item_high', decision: 'approve' })
+  item = h.state.workItems.item_high
+  assert.equal(item.state, 'ready')
+  assert.equal(item.executionGateResolved, true)
+  assert.deepEqual(planExecutionGates(h.state), [])
+  assert.equal(planAutoAssignments(h.state).length, 1)
+  executeToReportDone(h, 'item_high', 'run_high')
+  reviewToVerdict(h, 'item_high', 'review_high', 'pass')
+  item = h.state.workItems.item_high
+  assert.equal(item.state, 'waiting_human')
+  assert.deepEqual(item.waitingOn, { kind: 'gate', reason: 'completion' })
+  h.apply('workItem.gateResolved', { id: 'item_high', decision: 'approve' })
+  assert.equal(h.state.workItems.item_high.state, 'done')
+
+  const relaxed = new Harness()
+  relaxed.apply('policy.updated', { gates: { executionRisks: [], completionRisks: [] } })
+  addItem(relaxed, 'item_medium', { risk: 'medium', requiredRole: 'backend' })
+  assert.equal(relaxed.state.workItems.item_medium.state, 'ready')
+  addItem(relaxed, 'item_explicit', { risk: 'low', requiresApproval: true })
+  assert.equal(relaxed.state.workItems.item_explicit.state, 'waiting_human')
+  assert.deepEqual(relaxed.state.workItems.item_explicit.waitingOn, { kind: 'gate', reason: 'execution' })
+
+  const tightened = new Harness()
+  addItem(tightened, 'item_medium', { risk: 'medium', requiredRole: 'backend' })
+  assert.deepEqual(planExecutionGates(tightened.state), [])
+  tightened.apply('policy.updated', { gates: { executionRisks: ['medium'] } })
+  assert.deepEqual(planExecutionGates(tightened.state), ['item_medium'])
+  tightened.apply('workItem.gateRequired', { id: 'item_medium' })
+  assert.equal(tightened.state.workItems.item_medium.state, 'waiting_human')
+  assert.deepEqual(tightened.state.workItems.item_medium.waitingOn, { kind: 'gate', reason: 'execution' })
+})
+
+test('project pause persists and suppresses automatic planning until resume', () => {
+  const h = new Harness()
+  addItem(h, 'item_ready', { risk: 'medium', requiredRole: 'backend' })
+  assert.equal(planAutoAssignments(h.state).length, 1)
+  h.apply('project.paused', { reason: 'maintenance' })
+  assert.equal(h.state.project.schedule, 'paused')
+  assert.equal(h.state.project.pauseReason, 'maintenance')
+  assert.equal(h.state.project.pausedBy, 'owner')
+  assert.equal(planAutoAssignments(h.state).length, 0)
+  throwsCode(() => h.apply('project.paused', {}), 'invalid_transition')
+  h.apply('project.resumed', { reason: 'maintenance done' })
+  assert.equal(h.state.project.schedule, 'running')
+  assert.equal(h.state.project.pauseReason, null)
+  assert.equal(planAutoAssignments(h.state).length, 1)
+  throwsCode(() => h.apply('project.resumed', {}), 'invalid_transition')
+  assert.deepEqual(replayProject(h.events), h.state)
+
+  const review = new Harness()
+  addItem(review, 'item_review', { risk: 'medium', requiredRole: 'backend' })
+  executeToReportDone(review, 'item_review', 'run_review')
+  assert.equal(planAutoReviews(review.state).length, 1)
+  review.apply('project.paused', { reason: 'pause reviews' })
+  assert.equal(planAutoReviews(review.state).length, 0)
+  review.apply('project.resumed', {})
+  assert.equal(planAutoReviews(review.state).length, 1)
+})
+
+test('consecutive seat failures quarantine the seat and a seat recovery timer restores it', () => {
+  const h = new Harness()
+  h.apply('policy.updated', { retry: { quarantineAfterFailures: 2, quarantineMs: 5_000 } })
+  addItem(h, 'item_q', { requiredRole: 'backend' })
+  h.apply('workItem.assigned', { id: 'item_q', runId: 'run_q1', seatId: 'seat_exec' })
+  h.apply('run.dispatching', { runId: 'run_q1' })
+  h.apply('run.delivered', { runId: 'run_q1' })
+  h.apply('run.failed', { runId: 'run_q1', error: 'boom', retryable: true })
+  assert.equal(h.state.seats.seat_exec.failureStreak, 1)
+  assert.equal(h.state.seats.seat_exec.quarantined, false)
+
+  h.apply('timer.fired', { timerId: 'timer_retry_q1', kind: 'run.retry', refId: 'run_q1' })
+  h.apply('workItem.assigned', { id: 'item_q', runId: 'run_q2', seatId: 'seat_exec' })
+  h.apply('run.dispatching', { runId: 'run_q2' })
+  h.apply('run.delivered', { runId: 'run_q2' })
+  const secondFailure = h.apply('run.failed', { runId: 'run_q2', error: 'boom', retryable: true })
+  const seat = h.state.seats.seat_exec
+  assert.equal(seat.failureStreak, 2)
+  assert.equal(seat.quarantined, true)
+  assert.equal(Date.parse(seat.quarantineUntil) - Date.parse(secondFailure.at), 5_000)
+
+  addItem(h, 'item_other', { requiredRole: 'backend' })
+  assert.equal(planAutoAssignments(h.state).some(assignment => assignment.seatId === 'seat_exec'), false)
+  h.apply('timer.fired', { timerId: 'timer_seat_recover', kind: 'seat.recover', refId: 'seat_exec' })
+  assert.equal(h.state.seats.seat_exec.quarantined, false)
+  assert.equal(h.state.seats.seat_exec.quarantineUntil, null)
+  assert.equal(h.state.seats.seat_exec.failureStreak, 0)
+  assert.equal(planAutoAssignments(h.state).some(assignment => assignment.seatId === 'seat_exec'), true)
+  assert.deepEqual(replayProject(h.events), h.state)
 })

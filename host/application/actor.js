@@ -6,9 +6,8 @@ import {
   planAutoAssignments,
   planAutoReviews,
   planDependencyUnlocks,
+  planExecutionGates,
   workItemExceptionSpec,
-  RUN_SLA_MS,
-  REVIEW_SLA_MS,
 } from '../domain/model.js'
 
 function isPlainObject(value) {
@@ -157,13 +156,27 @@ function deriveEffectUpdates({ aggregate, finalState, events, now, defaultLeaseM
 function planTimers({ aggregate, finalState, now }) {
   const existingKeys = new Set(aggregate.timers.map(timer => timer.kind + '\u0000' + timer.refId))
   const existingIds = new Set(aggregate.timers.map(timer => timer.id))
+  const unfiredSeatRecovery = new Map()
+  for (const timer of aggregate.timers) {
+    if (timer.kind !== 'seat.recover' || (timer.firedAt !== null && timer.firedAt !== undefined)) continue
+    const dueTimes = unfiredSeatRecovery.get(timer.refId) ?? new Set()
+    dueTimes.add(timer.dueAt)
+    unfiredSeatRecovery.set(timer.refId, dueTimes)
+  }
   const specs = []
-  const add = (kind, refId, dueAt) => {
+  const add = (kind, refId, dueAt, { allowAfterFired = false } = {}) => {
     const key = kind + '\u0000' + refId
-    if (existingKeys.has(key)) return
+    if (allowAfterFired) {
+      const dueTimes = unfiredSeatRecovery.get(refId)
+      if (dueTimes?.has(dueAt)) return
+      if (dueTimes === undefined) unfiredSeatRecovery.set(refId, new Set([dueAt]))
+      else dueTimes.add(dueAt)
+    } else {
+      if (existingKeys.has(key)) return
+      existingKeys.add(key)
+    }
     let id = 'timer_' + kind.replaceAll('.', '_') + '_' + refId
     while (existingIds.has(id)) id = generateId('timer')
-    existingKeys.add(key)
     existingIds.add(id)
     specs.push({ id, kind, refId, dueAt })
   }
@@ -190,10 +203,18 @@ function planTimers({ aggregate, finalState, now }) {
     if (run.reportIdempotencyKey !== undefined) continue
     if (run.kind !== 'execute' && run.kind !== 'review') continue
     const kind = run.kind === 'execute' ? 'run.sla' : 'review.sla'
-    const delay = run.kind === 'execute' ? RUN_SLA_MS : REVIEW_SLA_MS
+    const delay = run.kind === 'execute' ? finalState.policy.sla.executeMs : finalState.policy.sla.reviewMs
     const baseMs = Date.parse(run.deliveredAt ?? run.createdAt ?? now)
     const dueAt = new Date((Number.isNaN(baseMs) ? nowMs : baseMs) + delay).toISOString()
     add(kind, run.id, dueAt)
+  }
+  const sortedSeats = Object.values(finalState.seats ?? {})
+    .sort((left, right) => compareText(left.id, right.id))
+  for (const seat of sortedSeats) {
+    if (seat.quarantined !== true) continue
+    const parsed = typeof seat.quarantineUntil === 'string' ? Date.parse(seat.quarantineUntil) : Number.NaN
+    const dueAt = new Date(Number.isNaN(parsed) ? nowMs : parsed).toISOString()
+    add('seat.recover', seat.id, dueAt, { allowAfterFired: true })
   }
   return specs
 }
@@ -351,11 +372,13 @@ export class ProjectActor {
     let afterBase = aggregate.snapshot
     for (const event of baseEvents) afterBase = applyEvent(afterBase, event)
 
+    let offset = baseEvents.length
     const settleSpecs = Object.values(afterBase.runs)
       .filter(run => run.state === 'reported')
       .sort((left, right) => compareText(left.id, right.id))
       .map(run => ({ type: 'run.settled', payload: { runId: run.id } }))
-    const settleEvents = makeEvents(settleSpecs, baseEvents.length)
+    const settleEvents = makeEvents(settleSpecs, offset)
+    offset += settleEvents.length
     let afterSettle = afterBase
     for (const event of settleEvents) afterSettle = applyEvent(afterSettle, event)
 
@@ -364,12 +387,23 @@ export class ProjectActor {
       type: 'workItem.ready',
       payload: { id: workItemId },
     }))
-    const unlockEvents = makeEvents(unlockSpecs, baseEvents.length + settleEvents.length)
+    const unlockEvents = makeEvents(unlockSpecs, offset)
+    offset += unlockEvents.length
     let afterUnlock = afterSettle
     for (const event of unlockEvents) afterUnlock = applyEvent(afterUnlock, event)
 
-    const usedRunIds = new Set(Object.keys(afterUnlock.runs))
-    const autoAssignments = planAutoAssignments(afterUnlock).map(selection => {
+    const gated = planExecutionGates(afterUnlock)
+    const gateSpecs = gated.map(workItemId => ({
+      type: 'workItem.gateRequired',
+      payload: { id: workItemId },
+    }))
+    const gateEvents = makeEvents(gateSpecs, offset)
+    offset += gateEvents.length
+    let afterGate = afterUnlock
+    for (const event of gateEvents) afterGate = applyEvent(afterGate, event)
+
+    const usedRunIds = new Set(Object.keys(afterGate.runs))
+    const autoAssignments = planAutoAssignments(afterGate).map(selection => {
       let runId
       do {
         runId = generateId('run')
@@ -389,11 +423,9 @@ export class ProjectActor {
         seatId: assignment.seatId,
       },
     }))
-    const autoEvents = makeEvents(
-      autoSpecs,
-      baseEvents.length + settleEvents.length + unlockEvents.length,
-    )
-    let afterAssign = afterUnlock
+    const autoEvents = makeEvents(autoSpecs, offset)
+    offset += autoEvents.length
+    let afterAssign = afterGate
     for (const event of autoEvents) afterAssign = applyEvent(afterAssign, event)
 
     const autoReviews = planAutoReviews(afterAssign).map(selection => {
@@ -416,10 +448,8 @@ export class ProjectActor {
         reviewerSeatId: review.reviewerSeatId,
       },
     }))
-    const autoReviewEvents = makeEvents(
-      autoReviewSpecs,
-      baseEvents.length + settleEvents.length + unlockEvents.length + autoEvents.length,
-    )
+    const autoReviewEvents = makeEvents(autoReviewSpecs, offset)
+    offset += autoReviewEvents.length
     let finalState = afterAssign
     for (const event of autoReviewEvents) finalState = applyEvent(finalState, event)
 
@@ -434,20 +464,15 @@ export class ProjectActor {
         apply: false,
       },
     }))
-    const exceptionCloseEvents = makeEvents(
-      exceptionCloseSpecs,
-      baseEvents.length + settleEvents.length + unlockEvents.length + autoEvents.length + autoReviewEvents.length,
-    )
+    const exceptionCloseEvents = makeEvents(exceptionCloseSpecs, offset)
+    offset += exceptionCloseEvents.length
     let afterExceptionClose = finalState
     for (const event of exceptionCloseEvents) afterExceptionClose = applyEvent(afterExceptionClose, event)
     const exceptionOpenSpecs = exceptionPlan.openSpecs.map(item => ({
       type: 'exception.opened',
       payload: item,
     }))
-    const exceptionOpenEvents = makeEvents(
-      exceptionOpenSpecs,
-      baseEvents.length + settleEvents.length + unlockEvents.length + autoEvents.length + autoReviewEvents.length + exceptionCloseEvents.length,
-    )
+    const exceptionOpenEvents = makeEvents(exceptionOpenSpecs, offset)
     let finalStateWithExceptions = afterExceptionClose
     for (const event of exceptionOpenEvents) finalStateWithExceptions = applyEvent(finalStateWithExceptions, event)
     const timerSpecs = planTimers({ aggregate, finalState: finalStateWithExceptions, now })
@@ -456,6 +481,7 @@ export class ProjectActor {
       ...baseSpecs,
       ...settleSpecs,
       ...unlockSpecs,
+      ...gateSpecs,
       ...autoSpecs,
       ...autoReviewSpecs,
       ...exceptionCloseSpecs,
@@ -465,6 +491,7 @@ export class ProjectActor {
       ...baseEvents,
       ...settleEvents,
       ...unlockEvents,
+      ...gateEvents,
       ...autoEvents,
       ...autoReviewEvents,
       ...exceptionCloseEvents,
@@ -485,6 +512,7 @@ export class ProjectActor {
     if (autoReviews.length > 0) result.autoReviews = autoReviews
     if (settleSpecs.length > 0) result.autoSettled = settleSpecs.map(spec => spec.payload.runId)
     if (unlocked.length > 0) result.autoUnlocked = unlocked
+    if (gated.length > 0) result.autoGated = gated
     if (timerSpecs.length > 0) result.autoTimers = timerSpecs
     if (exceptionOpenSpecs.length > 0) result.autoExceptionsOpened = exceptionOpenSpecs.map(spec => spec.payload)
     if (exceptionCloseSpecs.length > 0) result.autoExceptionsResolved = exceptionCloseSpecs.map(spec => spec.payload.id)

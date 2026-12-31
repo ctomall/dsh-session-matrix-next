@@ -363,3 +363,77 @@ test('CoreService exposes role catalog and seat updates and automatically dispat
   assert.equal(view.outbox.length, 2)
   await engine.close()
 })
+
+test('owner-only policy, pause and resume commands reject agent, outbox and timer callers', async () => {
+  const storageDomain = new FakeStorageDomain()
+  const sessions = new FakeSessionAdapter()
+  const engine = new CoreService({
+    storageDomain,
+    sessions,
+    projectId: 'project_m21_owner',
+    projectName: 'M2-1 owner project',
+    rootPath: '/tmp/m21-owner',
+  })
+  await engine.open()
+  const view = await engine.bootstrap()
+  for (const type of ['project.pause', 'project.resume', 'policy.update']) {
+    await assert.rejects(
+      () => engine.submitAgentCommand('session_agent', {
+        type,
+        operationId: 'agent_' + type,
+        payload: {},
+      }),
+      error => error instanceof Error && error.code === 'invalid_command',
+    )
+    await assert.rejects(
+      () => engine.submitInternal({
+        type,
+        operationId: 'internal_' + type,
+        payload: {},
+      }),
+      error => error instanceof Error && error.code === 'invalid_command',
+    )
+    await assert.rejects(
+      () => engine.submitTimer({
+        type,
+        operationId: 'timer_' + type,
+        payload: {},
+      }),
+      error => error instanceof Error && error.code === 'invalid_command',
+    )
+  }
+
+  const policy = await engine.submitCommand({
+    type: 'policy.update',
+    operationId: 'owner_policy_m21',
+    expectedRevision: view.revision,
+    payload: { review: { maxCycles: 1 }, retry: { maxAttempts: 1 }, gates: { executionRisks: [] } },
+  })
+  assert.equal(policy.replayed, false)
+  assert.equal(policy.data.assignmentMode, null)
+  let current = await engine.bootstrap()
+  assert.equal(current.snapshot.policy.review.maxCycles, 1)
+  assert.equal(current.snapshot.policy.retry.maxAttempts, 1)
+  assert.deepEqual(current.snapshot.policy.gates.executionRisks, [])
+
+  const paused = await engine.submitCommand({
+    type: 'project.pause',
+    operationId: 'owner_pause_m21',
+    expectedRevision: current.revision,
+    payload: { reason: 'owner maintenance' },
+  })
+  assert.equal(paused.data.reason, 'owner maintenance')
+  current = await engine.bootstrap()
+  assert.equal(current.snapshot.project.schedule, 'paused')
+
+  const resumed = await engine.submitCommand({
+    type: 'project.resume',
+    operationId: 'owner_resume_m21',
+    expectedRevision: current.revision,
+    payload: { reason: 'done' },
+  })
+  assert.equal(resumed.data.reason, 'done')
+  current = await engine.bootstrap()
+  assert.equal(current.snapshot.project.schedule, 'running')
+  await engine.close()
+})

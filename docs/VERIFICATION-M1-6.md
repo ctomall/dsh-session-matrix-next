@@ -61,7 +61,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - 隔离 profile 没有模型 API key，真实 DSH 中的报告与评审工具由临时探测插件直接执行已注册工具定义，未验证模型自主选择工具；完整模型闭环已由 M1-8 完成。
 - 工作台提供依赖显示，但尚未提供依赖编辑表单；依赖目前通过 `workItem.create` Owner API 或 `plan.submit` 写入。完整依赖编辑体验留待后续 UI 任务。
 - 已取消/取代的前置项不会自动解锁或升级后继项；其后继项保持 `open` 等待。M1-7 已在启动对账/后续命令中为这类后继项打开 `dependency_cancelled` 收件箱异常，owner 可“强制继续”或取消；真实 DSH 的 `Plan result view` 已在 M1-7 中通过“强制继续”自动分派，见 [VERIFICATION-M1-7.md](VERIFICATION-M1-7.md)。
-- `workItem.ready` 对需要执行审批的后继项转到 `waiting_human` 执行门禁，不自动分派；后续门禁批准与执行策略属于 M2-1。
+- `workItem.ready` 对需要执行审批的后继项转到 `waiting_human` 执行门禁，不自动分派；执行门禁批准由 M1-7 的异常收件箱承接，风险门禁策略已由 M2-1 完成，见 [VERIFICATION-M2-1.md](VERIFICATION-M2-1.md)。
 - 工作台只显示依赖标题；完整依赖图、诊断时间线与移动端体验属于 M2-4/M2-5。
 - 未在真实 DSH 上执行依赖解锁前后进程崩溃注入；自动解锁与命令提交共享同一原子批次，提交崩溃边界由 M0-6 覆盖，M1 崩溃演练已由 M1-8 完成。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。
