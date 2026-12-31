@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "会话矩阵 Next",
-    "description": "设置目标并拆成任务。首版聚焦目标/任务设置与 DSH 内 GitHub 更新。",
+    "description": "在 DSH 内管理目标、工作项、会话席位与运行，并检查 GitHub 新版本。",
     "detail": "docs/DETAIL.md"
   }
 }

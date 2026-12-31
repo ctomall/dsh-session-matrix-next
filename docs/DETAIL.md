@@ -1,6 +1,6 @@
 # Session Matrix Next
 
-Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now adds the M0 core engine and an owner-only project workbench; automatic delivery and autonomous execution are still in progress.
+Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now contains the completed M0 core engine and an owner-only project workbench; automatic delivery and autonomous execution are still in progress.
 
 ## What the workbench does not include yet
 
@@ -93,6 +93,16 @@ A second direct-commit drill puts an event, an outbox effect, and a `run.sla` ti
 
 The drill does not execute external side effects: delivery, session prompts, and delivery receipts belong to M1. The harness mirrors the observed atomic-write shape of DSH's JSON backend (`@deepseek-ai/dsh-storage-json/lib/index.js`: temp sibling, file fsync, rename, directory fsync). M0-5 already exercised the real DSH core storage domain and page flow; M0-7 covers lifecycle and real-process integration. Details are in `docs/VERIFICATION-M0-6.md`.
 
+## Plugin lifecycle and real-DSH integration (M0-7)
+
+An isolated `DSH_HOME` created from the shipped web template installed commit `68738c6539e55686bf8f91e386ac117248848f67` from GitHub with a full commit pin. The plugin loaded in a real DSH `0.4.0-alpha.1` Web page, and the owner API exercised the list → bind → objective → work item → assign flow against a top-level DSH session. The real `dsh_session_matrix_next_core` domain held revision 5. A full process restart (stop and start with the same `DSH_HOME`) preserved the plugin and the revision-5 state.
+
+The Plugins page's bundle switch disabled the plugin: the sidebar entry and HTTP route disappeared (the route returned 404 with an empty body). Enabling it again restored the entry and route and reopened the same storage domain with the revision-5 data, without an `already-open` failure. This verifies the `ctx.effect` disposer path and the route/slot cleanup.
+
+For a real hot update, a temporary branch commit `f879f4c7ee544afa2c2c617d3333b8f5bcf5c4b7` with version `0.1.2-m07.1` was installed through the plugin's own one-click update path. The manifest URL was pointed at a local test server through the existing `SESSION_MATRIX_NEXT_UPDATE_URL` test override; the target spec was still the real GitHub commit and the call chain was `UpdateManager` → `pluginManager.updateBundle` → HMR. The old plugin was removed, the route briefly returned 404, and the target loaded without a DSH process restart. The API then returned the target version and the same revision-5 data. The plugin-manager dependency moved to the target commit. The test branch was deleted.
+
+Uninstall through the Plugins page removed the profile dependency and package and removed the sidebar entry and HTTP route; the installed row and switch were gone. The core data file was retained by design (owner data is not silently deleted). The legacy plugin and production profile were not touched, and no public release was created. Details are in `docs/VERIFICATION-M0-7.md`.
+
 ## Verification status
 
-The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary. Lifecycle checks (install, uninstall, hot reload) remain in M0-7.
+The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary; M0-7 adds real-DSH install, restart, disable/enable, one-click hot update, and uninstall evidence. M0 is complete on `main`; it has not been published as a new release.

@@ -2,7 +2,7 @@
   "name": "dsh-session-matrix-next",
   "version": "0.1.1",
   "private": true,
-  "description": "Session Matrix Next: set goals and tasks, install from GitHub, and receive in-DSH one-click updates.",
+  "description": "Session Matrix Next: coordinate goals, work items, DSH session seats, and in-DSH GitHub updates.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ctomall/dsh-session-matrix-next.git"

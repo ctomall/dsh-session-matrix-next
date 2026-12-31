@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session Matrix Next",
-    "description": "Set goals and break them into tasks. This first release focuses on goal/task setup and in-DSH GitHub updates.",
+    "description": "Manage goals, work items, session seats, and runs inside DSH, with GitHub update checks.",
     "detail": "docs/DETAIL.md"
   }
 }
