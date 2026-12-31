@@ -31,3 +31,9 @@ Installation must also use a Git spec pinned to a full commit. DSH identifies an
 ## Core domain (M0-1)
 
 `host/domain/` is a pure, deterministic event reducer for a project's work items, runs, reports, review verdicts, and human gates. It has no DSH dependency and is validated by `tests/domain.test.mjs`. The reducer enforces the work-item and run state machines, dependency readiness, role matching, reviewer independence, retry and review-cycle limits, one non-terminal execute run per work item, one `waitingOn` for every non-terminal item, and irreversible terminal states. The existing goals/tasks panel remains the stored user-facing feature; the new domain is the foundation for the M0 actor, commit batches, and owner API that will replace it.
+
+## Commit batches and recovery (M0-2)
+
+`host/infra/commit-store.js` keeps one aggregate per project at `project/<projectId>`. The aggregate contains the event log, the derived projection snapshot, pending outbox effects, and timers. A commit applies its event batch to a copy of the projection, normalizes the new outbox/timer records, and writes the entire aggregate with **one** `storage.write(key, value)` call. The storage adapter is responsible for atomic replacement (for example rename); a commit is therefore either fully present or absent.
+
+Recovery treats the event log as the source of truth. `open()` replays the committed events, rebuilds the projection, validates every outbox/timer record, and preserves committed side effects. A missing or stale stored snapshot is repaired from the event log. If `storage.write` fails, the store marks itself unloaded and reloads the durable record before its next operation, whether the failure happened before or after the durable write. Commits within one store are serialized; command-level idempotency (operation IDs) is added by the M0-3 actor.

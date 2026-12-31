@@ -1,0 +1,353 @@
+import { randomUUID } from 'node:crypto'
+import { applyEvent, createEmptyState, replayProject } from '../domain/model.js'
+
+export const AGGREGATE_SCHEMA_VERSION = 1
+
+const EFFECT_STATES = ['pending', 'inflight', 'done', 'failed']
+const EFFECT_STATE_SET = new Set(EFFECT_STATES)
+
+export class CommitError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.name = 'CommitError'
+    this.code = code
+  }
+}
+
+function fail(code, message) {
+  throw new CommitError(code, message)
+}
+
+function assert(condition, code, message) {
+  if (!condition) fail(code, message)
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function assertPlainObject(value, label, code = 'invalid_payload') {
+  assert(isPlainObject(value), code, label + ' 必须是对象。')
+}
+
+function assertNonEmptyString(value, label, code = 'invalid_payload') {
+  assert(typeof value === 'string' && value.trim().length > 0, code, label + ' 必须是非空字符串。')
+}
+
+function assertTimestamp(value, label) {
+  assertNonEmptyString(value, label)
+  assert(!Number.isNaN(Date.parse(value)), 'invalid_payload', label + ' 必须是可解析的时间。')
+}
+
+function assertArray(value, label) {
+  assert(Array.isArray(value), 'invalid_payload', label + ' 必须是数组。')
+}
+
+function compactUuid() {
+  return randomUUID().replaceAll('-', '')
+}
+
+function newId(prefix) {
+  return prefix + '_' + compactUuid().slice(0, 20)
+}
+
+/**
+ * One project's entire durable state lives in one JSON value:
+ * event log, derived projection, pending outbox, and timers.
+ * The backing storage's write(key, value) is the commit boundary; it must
+ * replace the value atomically (for example via atomic rename).
+ */
+export function createEmptyAggregate(projectId) {
+  assertNonEmptyString(projectId, '项目 ID')
+  return {
+    schemaVersion: AGGREGATE_SCHEMA_VERSION,
+    projectId,
+    commitSeq: 0,
+    lastSeq: 0,
+    events: [],
+    snapshot: createEmptyState(),
+    outbox: [],
+    timers: [],
+    committedAt: null,
+  }
+}
+
+function validateEventsForCommit(events, startSeq, projectId) {
+  assertArray(events, '事件批次')
+  assert(events.length > 0, 'empty_commit', '提交批次至少需要一个事件。')
+  const seenIds = new Set()
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]
+    assertPlainObject(event, '事件', 'invalid_event')
+    assert(event.projectId === projectId, 'wrong_project', '事件不属于当前项目。')
+    assert(event.seq === startSeq + index, 'sequence_gap', '事件序号必须从 ' + startSeq + ' 连续递增。')
+    if (event.id !== undefined) {
+      assertNonEmptyString(event.id, '事件 ID', 'invalid_event')
+      assert(!seenIds.has(event.id), 'duplicate_event_id', '同一批次的事件 ID 不能重复：' + event.id)
+      seenIds.add(event.id)
+    }
+  }
+}
+
+function validateStoredEffect(effect, projectId) {
+  assertPlainObject(effect, 'Outbox 记录', 'invalid_aggregate')
+  assert(effect.projectId === projectId, 'invalid_aggregate', 'Outbox 记录不属于当前项目。')
+  assertNonEmptyString(effect.id, 'Outbox ID', 'invalid_aggregate')
+  assertNonEmptyString(effect.kind, 'Outbox kind', 'invalid_aggregate')
+  assert(effect.target !== undefined && effect.target !== null, 'invalid_aggregate', 'Outbox 记录缺少 target。')
+  assert(effect.payload !== undefined, 'invalid_aggregate', 'Outbox 记录缺少 payload。')
+  assertNonEmptyString(effect.idempotencyKey, 'Outbox 幂等键', 'invalid_aggregate')
+  assert(EFFECT_STATE_SET.has(effect.state), 'invalid_aggregate', 'Outbox 状态无效：' + effect.id)
+  assert(Number.isSafeInteger(effect.attempts) && effect.attempts >= 0, 'invalid_aggregate', 'Outbox attempts 无效：' + effect.id)
+  assertTimestamp(effect.nextAttemptAt, 'Outbox nextAttemptAt')
+  if (effect.leaseUntil !== null && effect.leaseUntil !== undefined) {
+    assertTimestamp(effect.leaseUntil, 'Outbox leaseUntil')
+  }
+  assertTimestamp(effect.createdAt, 'Outbox createdAt')
+  assertTimestamp(effect.updatedAt, 'Outbox updatedAt')
+  return structuredClone(effect)
+}
+
+function validateStoredTimer(timer, projectId) {
+  assertPlainObject(timer, 'Timer 记录', 'invalid_aggregate')
+  assert(timer.projectId === projectId, 'invalid_aggregate', 'Timer 记录不属于当前项目。')
+  assertNonEmptyString(timer.id, 'Timer ID', 'invalid_aggregate')
+  assertNonEmptyString(timer.kind, 'Timer kind', 'invalid_aggregate')
+  assertNonEmptyString(timer.refId, 'Timer refId', 'invalid_aggregate')
+  assertTimestamp(timer.dueAt, 'Timer dueAt')
+  if (timer.firedAt !== null && timer.firedAt !== undefined) {
+    assertTimestamp(timer.firedAt, 'Timer firedAt')
+  }
+  assertTimestamp(timer.createdAt, 'Timer createdAt')
+  return structuredClone(timer)
+}
+
+/**
+ * Rebuild the authoritative projection from the event log. The stored
+ * snapshot is a cache and may be stale or missing; it is never trusted.
+ */
+export function recoverProjectAggregate(raw) {
+  assertPlainObject(raw, '项目聚合', 'invalid_aggregate')
+  assert(raw.schemaVersion === AGGREGATE_SCHEMA_VERSION, 'invalid_aggregate', '项目聚合版本不匹配。')
+  assertNonEmptyString(raw.projectId, '项目 ID', 'invalid_aggregate')
+  assert(Number.isSafeInteger(raw.commitSeq) && raw.commitSeq >= 0, 'invalid_aggregate', 'commitSeq 无效。')
+  assert(Number.isSafeInteger(raw.lastSeq) && raw.lastSeq >= 0, 'invalid_aggregate', 'lastSeq 无效。')
+  assertArray(raw.events, '事件日志')
+  assertArray(raw.outbox, 'Outbox')
+  assertArray(raw.timers, 'Timers')
+  if (raw.committedAt !== null && raw.committedAt !== undefined) {
+    assertTimestamp(raw.committedAt, 'committedAt')
+  }
+
+  let snapshot
+  if (raw.events.length === 0) {
+    assert(raw.lastSeq === 0, 'invalid_aggregate', '空事件日志不应有 lastSeq。')
+    snapshot = createEmptyState()
+  } else {
+    validateEventsForCommit(raw.events, 1, raw.projectId)
+    snapshot = replayProject(raw.events)
+    assert(snapshot.lastSeq === raw.lastSeq, 'invalid_aggregate', '事件序号与 lastSeq 不一致。')
+  }
+
+  const outbox = raw.outbox.map(effect => validateStoredEffect(effect, raw.projectId))
+  const effectIds = new Set()
+  const effectKeys = new Set()
+  for (const effect of outbox) {
+    assert(!effectIds.has(effect.id), 'invalid_aggregate', 'Outbox ID 重复：' + effect.id)
+    assert(!effectKeys.has(effect.idempotencyKey), 'invalid_aggregate', 'Outbox 幂等键重复：' + effect.idempotencyKey)
+    effectIds.add(effect.id)
+    effectKeys.add(effect.idempotencyKey)
+  }
+
+  const timers = raw.timers.map(timer => validateStoredTimer(timer, raw.projectId))
+  const timerIds = new Set()
+  const timerKeys = new Set()
+  for (const timer of timers) {
+    const key = timer.kind + '\u0000' + timer.refId
+    assert(!timerIds.has(timer.id), 'invalid_aggregate', 'Timer ID 重复：' + timer.id)
+    assert(!timerKeys.has(key), 'invalid_aggregate', '同一 kind/refId 的 Timer 重复：' + timer.kind + '/' + timer.refId)
+    timerIds.add(timer.id)
+    timerKeys.add(key)
+  }
+
+  return {
+    schemaVersion: AGGREGATE_SCHEMA_VERSION,
+    projectId: raw.projectId,
+    commitSeq: raw.commitSeq,
+    lastSeq: snapshot.lastSeq,
+    events: structuredClone(raw.events),
+    snapshot,
+    outbox,
+    timers,
+    committedAt: raw.committedAt ?? null,
+  }
+}
+
+function normalizeNewEffect(input, context) {
+  assertPlainObject(input, 'Outbox 请求')
+  const id = input.id ?? newId('effect')
+  assertNonEmptyString(id, 'Outbox ID')
+  assert(!context.effectIds.has(id), 'duplicate_effect', 'Outbox ID 已存在：' + id)
+  assertNonEmptyString(input.kind, 'Outbox kind')
+  assert(input.target !== undefined && input.target !== null, 'invalid_payload', 'Outbox 缺少 target。')
+  const idempotencyKey = input.idempotencyKey ?? ('effect:' + id)
+  assertNonEmptyString(idempotencyKey, 'Outbox 幂等键')
+  assert(!context.effectKeys.has(idempotencyKey), 'duplicate_effect', 'Outbox 幂等键已存在：' + idempotencyKey)
+  if (input.state !== undefined) {
+    assert(input.state === 'pending', 'invalid_payload', '新提交的 Outbox 状态必须是 pending。')
+  }
+  if (input.attempts !== undefined) {
+    assert(input.attempts === 0, 'invalid_payload', '新提交的 Outbox attempts 必须是 0。')
+  }
+  const nextAttemptAt = input.nextAttemptAt ?? context.now
+  assertTimestamp(nextAttemptAt, 'Outbox nextAttemptAt')
+  const record = {
+    id,
+    projectId: context.projectId,
+    kind: input.kind,
+    target: structuredClone(input.target),
+    payload: structuredClone(input.payload ?? {}),
+    idempotencyKey,
+    state: 'pending',
+    attempts: 0,
+    nextAttemptAt,
+    leaseUntil: null,
+    lastError: null,
+    createdAt: context.now,
+    updatedAt: context.now,
+  }
+  context.effectIds.add(id)
+  context.effectKeys.add(idempotencyKey)
+  return record
+}
+
+function normalizeNewTimer(input, context) {
+  assertPlainObject(input, 'Timer 请求')
+  const id = input.id ?? newId('timer')
+  assertNonEmptyString(id, 'Timer ID')
+  assert(!context.timerIds.has(id), 'duplicate_timer', 'Timer ID 已存在：' + id)
+  assertNonEmptyString(input.kind, 'Timer kind')
+  assertNonEmptyString(input.refId, 'Timer refId')
+  assertTimestamp(input.dueAt, 'Timer dueAt')
+  if (input.firedAt !== undefined && input.firedAt !== null) {
+    assert(false, 'invalid_payload', '新提交的 Timer 不能已经触发。')
+  }
+  const key = input.kind + '\u0000' + input.refId
+  assert(!context.timerKeys.has(key), 'duplicate_timer', '同一 kind/refId 的 Timer 已存在。')
+  const record = {
+    id,
+    projectId: context.projectId,
+    kind: input.kind,
+    refId: input.refId,
+    dueAt: input.dueAt,
+    firedAt: null,
+    createdAt: context.now,
+  }
+  context.timerIds.add(id)
+  context.timerKeys.add(key)
+  return record
+}
+
+export class CommitStore {
+  constructor({ storage, projectId, key, now = () => new Date().toISOString() }) {
+    assert(storage !== null && typeof storage === 'object', 'invalid_storage', 'CommitStore 需要 storage。')
+    assert(typeof storage.read === 'function' && typeof storage.write === 'function', 'invalid_storage', 'storage 必须提供 read/write。')
+    assertNonEmptyString(projectId, '项目 ID')
+    assertNonEmptyString(key ?? ('project/' + projectId), '聚合键')
+    assert(typeof now === 'function', 'invalid_clock', 'now 必须是函数。')
+    this.storage = storage
+    this.projectId = projectId
+    this.key = key ?? ('project/' + projectId)
+    this.now = now
+    this.aggregate = createEmptyAggregate(projectId)
+    this.loaded = false
+    this.queue = Promise.resolve()
+  }
+
+  /**
+   * Load the committed aggregate. A missing record is an empty aggregate;
+   * an existing record always rebuilds its projection from the event log.
+   */
+  async open() {
+    const raw = await this.storage.read(this.key)
+    if (raw === undefined || raw === null) {
+      this.aggregate = createEmptyAggregate(this.projectId)
+    } else {
+      const recovered = recoverProjectAggregate(raw)
+      assert(recovered.projectId === this.projectId, 'project_mismatch', '存储记录属于其他项目。')
+      this.aggregate = recovered
+    }
+    this.loaded = true
+    return structuredClone(this.aggregate)
+  }
+
+  current() {
+    return structuredClone(this.aggregate)
+  }
+
+  /**
+   * Appends one event batch and its outbox/timers with a single storage write.
+   * If the write throws, the store is marked unloaded so the next operation
+   * re-reads the durable record instead of continuing from a stale projection.
+   */
+  commit(input) {
+    const run = this.queue.then(() => this.commitInternal(input))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  async commitInternal(input) {
+    if (!this.loaded) await this.open()
+    assertPlainObject(input, '提交请求')
+    const events = input.events
+    assertArray(events, '事件批次')
+    const effectsInput = input.effects ?? []
+    const timersInput = input.timers ?? []
+    assertArray(effectsInput, 'Outbox 批次')
+    assertArray(timersInput, 'Timer 批次')
+    validateEventsForCommit(events, this.aggregate.lastSeq + 1, this.projectId)
+
+    const committedAt = this.now()
+    assertTimestamp(committedAt, '提交时间')
+    const next = structuredClone(this.aggregate)
+    for (const event of events) next.snapshot = applyEvent(next.snapshot, event)
+    assert(next.snapshot.lastSeq === events[events.length - 1].seq, 'sequence_gap', '事件投影序号与批次不一致。')
+
+    const effectIds = new Set(next.outbox.map(item => item.id))
+    const effectKeys = new Set(next.outbox.map(item => item.idempotencyKey))
+    const timerIds = new Set(next.timers.map(item => item.id))
+    const timerKeys = new Set(next.timers.map(item => item.kind + '\u0000' + item.refId))
+    const effects = effectsInput.map(item => normalizeNewEffect(item, {
+      projectId: this.projectId,
+      now: committedAt,
+      effectIds,
+      effectKeys,
+    }))
+    const timers = timersInput.map(item => normalizeNewTimer(item, {
+      projectId: this.projectId,
+      now: committedAt,
+      timerIds,
+      timerKeys,
+    }))
+
+    next.events.push(...structuredClone(events))
+    next.outbox.push(...effects)
+    next.timers.push(...timers)
+    next.lastSeq = next.snapshot.lastSeq
+    next.commitSeq += 1
+    next.committedAt = committedAt
+
+    try {
+      await this.storage.write(this.key, structuredClone(next))
+    } catch (error) {
+      this.loaded = false
+      throw error
+    }
+    this.aggregate = next
+    return {
+      aggregate: structuredClone(next),
+      effects: structuredClone(effects),
+      timers: structuredClone(timers),
+    }
+  }
+}
