@@ -110,7 +110,7 @@ test('ProjectActor commits and recovers through the DSH table storage adapter', 
 })
 
 test('DshSessionAdapter maps DSH sessionController requests and signals', async () => {
-  const calls = { create: [], prompt: [], resumeQueue: [], state: [], wait: [], cancel: [], list: [] }
+  const calls = { create: [], prompt: [], resumeQueue: [], state: [], wait: [], cancel: [], list: [], events: [] }
   const controller = {
     async create(request) {
       calls.create.push(request)
@@ -139,6 +139,21 @@ test('DshSessionAdapter maps DSH sessionController requests and signals', async 
     async list(request, signal) {
       calls.list.push({ request, signal })
       return { items: [] }
+    },
+    async events(request, signal) {
+      calls.events.push({ request, signal })
+      return {
+        cursor: 1,
+        records: [{
+          type: 'event',
+          event: {
+            type: 'agent/inbox/spliced',
+            seq: 1,
+            data: { inserted: [{ id: 'message_1', source: { kind: 'user', rpcId: 'req_history' } }] },
+          },
+        }],
+        hasMore: false,
+      }
     },
   }
   const adapter = new DshSessionAdapter(controller)
@@ -200,6 +215,20 @@ test('DshSessionAdapter maps DSH sessionController requests and signals', async 
   assert.deepEqual(calls.resumeQueue[0], { sessionId: 'session_1' })
   assert.deepEqual(calls.cancel[0], { sessionId: 'session_1' })
 
+  const receipt = await adapter.findPromptReceipt({ sessionId: 'session_1', requestId: 'req_history' })
+  assert.deepEqual(receipt, {
+    found: true,
+    messageId: 'message_1',
+    seq: 1,
+    eventType: 'agent/inbox/spliced',
+  })
+  assert.deepEqual(calls.events[0].request, {
+    address: { kind: 'session', sessionId: 'session_1' },
+    maxMessages: 200,
+  })
+  assert.ok(calls.events[0].signal instanceof AbortSignal)
+  assert.equal(await adapter.findPromptReceipt({ sessionId: 'session_1', requestId: 'req_missing' }), null)
+
   const listed = await adapter.listSessions()
   assert.deepEqual(listed, { items: [] })
   assert.deepEqual(calls.list[0].request, {})
@@ -231,6 +260,68 @@ test('FakeSessionAdapter provides a controllable session port for tests', async 
   assert.equal((await fake.state(created.sessionId)).running, false)
   assert.equal((await fake.listSessions()).items.length, 1)
   assert.equal(fake.calls.some(call => call.method === 'promptText'), true)
+})
+
+test('DshSessionAdapter reconciles user/message receipts across history pages', async () => {
+  const calls = []
+  const noop = async () => ({})
+  const controller = {
+    create: noop,
+    prompt: noop,
+    resumeQueue: noop,
+    state: noop,
+    wait: noop,
+    cancel: noop,
+    list: noop,
+    async events(request) {
+      calls.push(request)
+      if (request.beforeSeq === undefined) {
+        return {
+          cursor: 10,
+          records: [
+            { type: 'event', event: { type: 'turn/start', seq: 7, data: { turn: 1 } } },
+            { type: 'event', event: { type: 'turn/end', seq: 5, data: { turn: 1 } } },
+          ],
+          hasMore: true,
+        }
+      }
+      return {
+        cursor: 10,
+        records: [{
+          type: 'event',
+          event: {
+            type: 'user/message',
+            seq: 3,
+            data: {
+              id: 'message_older',
+              role: 'user',
+              content: [{ type: 'text', text: 'older work order' }],
+              source: { kind: 'user', rpcId: 'req_older' },
+            },
+          },
+        }],
+        hasMore: false,
+      }
+    },
+  }
+  const adapter = new DshSessionAdapter(controller)
+  const receipt = await adapter.findPromptReceipt({
+    sessionId: 'session_1',
+    requestId: 'req_older',
+    maxMessages: 50,
+    maxPages: 2,
+  })
+  assert.deepEqual(receipt, {
+    found: true,
+    messageId: 'message_older',
+    seq: 3,
+    eventType: 'user/message',
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].beforeSeq, undefined)
+  assert.equal(calls[1].beforeSeq, 5)
+  assert.equal(calls[0].address.kind, 'session')
+  assert.equal(calls[0].address.sessionId, 'session_1')
 })
 
 test('DshToolsAdapter delegates scoped tools service methods and disposers', () => {

@@ -117,7 +117,11 @@ const COMMANDS = {
     supersededBy: payload.supersededBy ?? null,
   })),
   'run.dispatching': simple('run.dispatching', payload => ({ runId: payload.runId ?? null })),
-  'run.delivered': simple('run.delivered', payload => ({ runId: payload.runId ?? null })),
+  'run.delivered': simple('run.delivered', payload => ({
+    runId: payload.runId ?? null,
+    deliveryId: payload.deliveryId ?? null,
+    messageId: payload.messageId ?? null,
+  })),
   'run.activate': simple('run.activated', payload => ({ runId: payload.runId ?? null })),
   'run.report': simple('run.reported', payload => ({
     runId: payload.runId ?? null,

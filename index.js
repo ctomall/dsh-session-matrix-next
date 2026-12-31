@@ -3,6 +3,7 @@ import { UpdateManager, CURRENT_VERSION } from './host/update.js'
 import { MatrixNextHttp } from './host/http.js'
 import { CoreService } from './host/core-service.js'
 import { DshSessionAdapter } from './host/adapters/sessions.js'
+import { OutboxWorker } from './host/application/outbox-worker.js'
 
 export const name = 'session-matrix-next'
 export const inject = ['webServer', 'storageDomain', 'sessionController']
@@ -12,11 +13,13 @@ export async function apply(ctx) {
   const store = new StateStore(ctx)
   let core = null
   let http = null
+  let worker = null
   try {
     await store.open()
+    const sessions = new DshSessionAdapter(ctx.sessionController)
     core = new CoreService({
       storageDomain: ctx.storageDomain,
-      sessions: new DshSessionAdapter(ctx.sessionController),
+      sessions,
     })
     await core.open()
     const upgrader = new UpdateManager({
@@ -32,12 +35,16 @@ export async function apply(ctx) {
       engine: core,
     })
     http.install()
+    worker = new OutboxWorker({ core, sessions, logger })
+    worker.start()
     ctx.effect(() => async () => {
+      await worker?.stop().catch(() => {})
       http?.dispose()
       await core?.close().catch(() => {})
       await store.close().catch(() => {})
     }, 'session-matrix-next: host resources')
   } catch (error) {
+    await worker?.stop().catch(() => {})
     http?.dispose()
     await core?.close().catch(() => {})
     await store.close().catch(() => {})

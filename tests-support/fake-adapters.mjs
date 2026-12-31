@@ -59,6 +59,7 @@ export class FakeSessionAdapter {
       cwd: request.cwd,
       state: { cursor: 0, active: true, running: false, queue: null, pendingInput: [] },
       prompts: [],
+      nextSeq: 1,
     })
     return {
       sessionId,
@@ -71,7 +72,12 @@ export class FakeSessionAdapter {
     const session = this.requireSession(sessionId)
     if (typeof text !== 'string' || text.trim().length === 0) throw new TypeError('text 不能为空。')
     if (mode !== 'queue' && mode !== 'steer') throw new TypeError('mode 只能是 queue 或 steer。')
-    session.prompts.push({ id: requestId ?? ('prompt_' + this.nextPromptId++), text, mode })
+    session.prompts.push({
+      id: requestId ?? ('prompt_' + this.nextPromptId++),
+      text,
+      mode,
+      seq: session.nextSeq++,
+    })
     session.state = { ...session.state, active: true, running: true }
     return { accepted: true }
   }
@@ -80,6 +86,19 @@ export class FakeSessionAdapter {
     this.calls.push({ method: 'resumeQueue', sessionId })
     this.requireSession(sessionId)
     return { accepted: true }
+  }
+
+  async findPromptReceipt({ sessionId, requestId } = {}) {
+    this.calls.push({ method: 'findPromptReceipt', sessionId, requestId })
+    const session = this.requireSession(sessionId)
+    const prompt = session.prompts.find(item => item.id === requestId)
+    if (prompt === undefined) return null
+    return {
+      found: true,
+      messageId: 'message_' + prompt.seq,
+      seq: prompt.seq,
+      eventType: 'user/message',
+    }
   }
 
   async listSessions() {

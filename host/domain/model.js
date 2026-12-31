@@ -1196,6 +1196,9 @@ export function applyEvent(state, event) {
         attemptNo,
         state: 'queued',
         idempotencyKey: payload.idempotencyKey ?? ('execute:' + payload.runId),
+        deliveryId: null,
+        messageId: null,
+        receiptSeq: null,
         createdAt: event.at,
         updatedAt: event.at,
       }
@@ -1277,6 +1280,22 @@ export function applyEvent(state, event) {
       assert(run.state === 'dispatching', 'invalid_transition', '只有 dispatching 运行可以标记已投递。')
       run.state = 'delivered'
       run.deliveredAt = event.at
+      if (payload.deliveryId !== undefined && payload.deliveryId !== null) {
+        assertNonEmptyString(payload.deliveryId, '投递 ID')
+        run.deliveryId = payload.deliveryId
+      }
+      if (payload.messageId !== undefined && payload.messageId !== null) {
+        assertNonEmptyString(payload.messageId, '消息 ID')
+        run.messageId = payload.messageId
+      }
+      if (payload.receiptSeq !== undefined && payload.receiptSeq !== null) {
+        assert(
+          Number.isSafeInteger(payload.receiptSeq) && payload.receiptSeq >= 0,
+          'invalid_payload',
+          '回执序号必须是非负整数。',
+        )
+        run.receiptSeq = payload.receiptSeq
+      }
       run.updatedAt = event.at
       break
     }
@@ -1433,6 +1452,9 @@ export function applyEvent(state, event) {
         attemptNo,
         state: 'queued',
         idempotencyKey: 'review:' + payload.reviewRunId,
+        deliveryId: null,
+        messageId: null,
+        receiptSeq: null,
         createdAt: event.at,
         updatedAt: event.at,
       }
@@ -1619,6 +1641,9 @@ export function assertProjectInvariants(state) {
     assert(run.id === id, 'invariant_violation', '运行键与 ID 不一致：' + id)
     assert(RUN_KIND_SET.has(run.kind), 'invariant_violation', '运行类型无效：' + id)
     assert(RUN_STATE_SET.has(run.state), 'invariant_violation', '运行状态无效：' + id)
+    assert(run.deliveryId === null || (typeof run.deliveryId === 'string' && run.deliveryId.length > 0), 'invariant_violation', '运行 deliveryId 无效：' + id)
+    assert(run.messageId === null || (typeof run.messageId === 'string' && run.messageId.length > 0), 'invariant_violation', '运行 messageId 无效：' + id)
+    assert(run.receiptSeq === null || (Number.isSafeInteger(run.receiptSeq) && run.receiptSeq >= 0), 'invariant_violation', '运行 receiptSeq 无效：' + id)
     assert(run.kind === 'plan' || run.workItemId !== null, 'invariant_violation', '执行/评审运行必须关联工作项：' + id)
     if (run.workItemId !== null) {
       const item = state.workItems[run.workItemId]

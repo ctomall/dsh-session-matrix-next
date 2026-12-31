@@ -24,6 +24,12 @@ export const OWNER_COMMAND_TYPES = new Set([
   'workItem.supersede',
 ])
 
+export const OUTBOX_COMMAND_TYPES = new Set([
+  'run.dispatching',
+  'run.delivered',
+  'run.fail',
+])
+
 /**
  * Host-side composition of the core engine for one project. It owns the DSH
  * domain handle and serializes owner commands through one ProjectActor.
@@ -121,6 +127,25 @@ export class CoreService {
       ...command,
       actor: { kind: 'owner', id: 'owner' },
     })
+  }
+
+  async submitInternal(command) {
+    await this.requireOpen()
+    if (command === null || typeof command !== 'object' || Array.isArray(command)) {
+      throw new CommandError('invalid_command', '命令必须是对象。')
+    }
+    if (!OUTBOX_COMMAND_TYPES.has(command.type)) {
+      throw new CommandError('invalid_command', '该命令不能通过内部 Outbox 接口调用。')
+    }
+    return this.actor.submit({
+      ...command,
+      actor: { kind: 'system', id: 'outbox' },
+    })
+  }
+
+  async updateOutbox(effectUpdates) {
+    await this.requireOpen()
+    return this.actor.updateOutbox(effectUpdates)
   }
 
   async close() {

@@ -86,6 +86,61 @@ function planEffects(snapshot, eventSpecs) {
   return effects
 }
 
+const DEFAULT_OUTBOX_LEASE_MS = 30_000
+
+function deliveryEffectId(runId) {
+  return 'effect_deliver_' + runId
+}
+
+function deriveEffectUpdates({ aggregate, finalState, events, now, defaultLeaseMs = DEFAULT_OUTBOX_LEASE_MS }) {
+  const existing = new Map(aggregate.outbox.map(effect => [effect.id, effect]))
+  const updates = new Map()
+  const setUpdate = (effectId, patch) => {
+    updates.set(effectId, { ...(updates.get(effectId) ?? { id: effectId }), ...patch })
+  }
+  for (const event of events) {
+    if (event.type === 'run.dispatching') {
+      const runId = event.payload?.runId
+      if (typeof runId !== 'string') continue
+      const effectId = deliveryEffectId(runId)
+      const effect = existing.get(effectId)
+      if (effect === undefined || (effect.state !== 'pending' && effect.state !== 'inflight')) continue
+      const leaseMs = Number.isSafeInteger(event.payload.leaseMs) && event.payload.leaseMs > 0
+        ? event.payload.leaseMs
+        : defaultLeaseMs
+      setUpdate(effectId, {
+        state: 'inflight',
+        attempts: effect.attempts + 1,
+        leaseUntil: new Date(Date.parse(now) + leaseMs).toISOString(),
+        lastError: null,
+      })
+    } else if (event.type === 'run.delivered') {
+      const runId = event.payload?.runId
+      if (typeof runId !== 'string') continue
+      const effectId = deliveryEffectId(runId)
+      const effect = existing.get(effectId)
+      if (effect === undefined || (effect.state !== 'pending' && effect.state !== 'inflight')) continue
+      setUpdate(effectId, { state: 'done', leaseUntil: null, lastError: null })
+    }
+  }
+  for (const [runId, run] of Object.entries(finalState.runs)) {
+    const previous = aggregate.snapshot.runs[runId]
+    if (previous === undefined || previous.state === run.state) continue
+    if (run.state !== 'failed' && run.state !== 'cancelled') continue
+    const effectId = deliveryEffectId(runId)
+    const effect = existing.get(effectId)
+    if (effect === undefined || effect.state === 'done' || effect.state === 'failed') continue
+    if (updates.get(effectId)?.state === 'done') continue
+    const message = run.error?.message ?? run.cancellationReason ?? '投递运行已终止。'
+    setUpdate(effectId, {
+      state: 'failed',
+      leaseUntil: null,
+      lastError: typeof message === 'string' ? message : '投递运行已终止。',
+    })
+  }
+  return [...updates.values()]
+}
+
 function publicResult(operation, replayed) {
   return {
     ok: true,
@@ -103,6 +158,7 @@ export class ProjectActor {
   constructor({ store, clock = () => new Date().toISOString() }) {
     assert(store !== null && typeof store === 'object', 'invalid_actor', 'ProjectActor 需要 store。')
     assert(typeof store.open === 'function' && typeof store.ensureLoaded === 'function' && typeof store.commit === 'function' && typeof store.current === 'function', 'invalid_actor', 'store 接口不完整。')
+    assert(typeof store.updateEffects === 'function', 'invalid_actor', 'store 缺少 updateEffects。')
     assert(typeof clock === 'function', 'invalid_actor', 'clock 必须是函数。')
     this.store = store
     this.clock = clock
@@ -133,6 +189,17 @@ export class ProjectActor {
     const run = this.queue.then(() => this.handle(command))
     this.queue = run.catch(() => {})
     return run
+  }
+
+  updateOutbox(effectUpdates) {
+    const run = this.queue.then(() => this.handleOutboxUpdate(effectUpdates))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  async handleOutboxUpdate(effectUpdates) {
+    await this.store.ensureLoaded()
+    return this.store.updateEffects(effectUpdates)
   }
 
   async handle(command) {
@@ -204,6 +271,7 @@ export class ProjectActor {
     const eventSpecs = [...baseSpecs, ...autoSpecs]
     const events = [...baseEvents, ...autoEvents]
     const effects = planEffects(finalState, eventSpecs)
+    const effectUpdates = deriveEffectUpdates({ aggregate, finalState, events, now })
     const result = { ...(prepared.result ?? {}) }
     if (autoAssignments.length > 0) result.autoAssignments = autoAssignments
     const operation = {
@@ -216,6 +284,7 @@ export class ProjectActor {
     const committed = await this.store.commit({
       events,
       effects,
+      effectUpdates,
       timers: [],
       operations: [operation],
     })

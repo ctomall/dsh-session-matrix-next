@@ -5,6 +5,13 @@ export const AGGREGATE_SCHEMA_VERSION = 1
 
 const EFFECT_STATES = ['pending', 'inflight', 'done', 'failed']
 const EFFECT_STATE_SET = new Set(EFFECT_STATES)
+const EFFECT_TRANSITIONS = {
+  pending: new Set(['pending', 'inflight', 'failed']),
+  inflight: new Set(['inflight', 'done', 'failed', 'pending']),
+  done: new Set(),
+  failed: new Set(),
+}
+const EFFECT_UPDATE_FIELDS = new Set(['id', 'state', 'attempts', 'nextAttemptAt', 'leaseUntil', 'lastError'])
 
 export class CommitError extends Error {
   constructor(code, message) {
@@ -252,6 +259,52 @@ function normalizeNewEffect(input, context) {
   return record
 }
 
+function normalizeEffectUpdate(input, context) {
+  assertPlainObject(input, 'Outbox 更新')
+  assertNonEmptyString(input.id, 'Outbox ID')
+  const existing = context.byId.get(input.id)
+  assert(existing !== undefined, 'not_found', 'Outbox 记录不存在：' + input.id)
+  assert(existing.state !== 'done' && existing.state !== 'failed', 'invalid_transition', 'Outbox 已处于终态：' + input.id)
+  for (const field of Object.keys(input)) {
+    assert(EFFECT_UPDATE_FIELDS.has(field), 'invalid_payload', 'Outbox 更新包含不支持的字段：' + field)
+  }
+  const next = structuredClone(existing)
+  if (input.state !== undefined) {
+    assert(EFFECT_STATE_SET.has(input.state), 'invalid_payload', 'Outbox 状态无效：' + input.state)
+    const allowed = EFFECT_TRANSITIONS[existing.state] ?? new Set()
+    assert(
+      allowed.has(input.state),
+      'invalid_transition',
+      'Outbox 状态不能从 ' + existing.state + ' 变为 ' + input.state + '：' + input.id,
+    )
+    next.state = input.state
+  }
+  if (input.attempts !== undefined) {
+    assert(
+      Number.isSafeInteger(input.attempts) && input.attempts >= existing.attempts,
+      'invalid_payload',
+      'Outbox attempts 不能减少：' + input.id,
+    )
+    next.attempts = input.attempts
+  }
+  if (input.nextAttemptAt !== undefined) {
+    assertTimestamp(input.nextAttemptAt, 'Outbox nextAttemptAt')
+    next.nextAttemptAt = input.nextAttemptAt
+  }
+  if (input.leaseUntil !== undefined) {
+    if (input.leaseUntil !== null) assertTimestamp(input.leaseUntil, 'Outbox leaseUntil')
+    next.leaseUntil = input.leaseUntil
+  }
+  if (input.lastError !== undefined) {
+    assert(input.lastError === null || typeof input.lastError === 'string', 'invalid_payload', 'Outbox lastError 必须是字符串或 null。')
+    next.lastError = input.lastError
+  }
+  if (next.state === 'done' || next.state === 'failed') next.leaseUntil = null
+  next.updatedAt = context.now
+  context.byId.set(input.id, next)
+  return next
+}
+
 function normalizeNewTimer(input, context) {
   assertPlainObject(input, 'Timer 请求')
   const id = input.id ?? newId('timer')
@@ -361,15 +414,27 @@ export class CommitStore {
     return run
   }
 
+  /**
+   * Update only existing Outbox records without adding an event or operation.
+   * This is internal worker bookkeeping; event revision and projection stay unchanged.
+   */
+  updateEffects(effectUpdates) {
+    const run = this.queue.then(() => this.updateEffectsInternal(effectUpdates))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
   async commitInternal(input) {
     if (!this.loaded) await this.open()
     assertPlainObject(input, '提交请求')
     const events = input.events
     assertArray(events, '事件批次')
     const effectsInput = input.effects ?? []
+    const effectUpdatesInput = input.effectUpdates ?? []
     const timersInput = input.timers ?? []
     const operationsInput = input.operations ?? []
     assertArray(effectsInput, 'Outbox 批次')
+    assertArray(effectUpdatesInput, 'Outbox 更新批次')
     assertArray(timersInput, 'Timer 批次')
     assertArray(operationsInput, 'Operation 批次')
     validateEventsForCommit(events, this.aggregate.lastSeq + 1, this.projectId)
@@ -408,8 +473,14 @@ export class CommitStore {
       lastSeq: next.snapshot.lastSeq,
     }))
 
+    const combinedOutbox = [...next.outbox, ...effects]
+    const effectById = new Map(combinedOutbox.map(effect => [effect.id, effect]))
+    const updatedEffects = effectUpdatesInput.map(update => normalizeEffectUpdate(update, {
+      now: committedAt,
+      byId: effectById,
+    }))
     next.events.push(...structuredClone(events))
-    next.outbox.push(...effects)
+    next.outbox = combinedOutbox.map(effect => effectById.get(effect.id))
     next.timers.push(...timers)
     next.operations.push(...operations)
     next.lastSeq = next.snapshot.lastSeq
@@ -426,8 +497,36 @@ export class CommitStore {
     return {
       aggregate: structuredClone(next),
       effects: structuredClone(effects),
+      effectUpdates: structuredClone(updatedEffects),
       timers: structuredClone(timers),
       operations: structuredClone(operations),
+    }
+  }
+
+  async updateEffectsInternal(effectUpdates) {
+    if (!this.loaded) await this.open()
+    assertArray(effectUpdates, 'Outbox 更新批次')
+    assert(effectUpdates.length > 0, 'empty_outbox_update', 'Outbox 更新批次不能为空。')
+    const updatedAt = this.now()
+    assertTimestamp(updatedAt, 'Outbox 更新时间')
+    const next = structuredClone(this.aggregate)
+    const effectById = new Map(next.outbox.map(effect => [effect.id, effect]))
+    const updatedEffects = effectUpdates.map(update => normalizeEffectUpdate(update, {
+      now: updatedAt,
+      byId: effectById,
+    }))
+    next.outbox = next.outbox.map(effect => effectById.get(effect.id))
+    next.committedAt = updatedAt
+    try {
+      await this.storage.write(this.key, structuredClone(next))
+    } catch (error) {
+      this.loaded = false
+      throw error
+    }
+    this.aggregate = next
+    return {
+      aggregate: structuredClone(next),
+      effectUpdates: structuredClone(updatedEffects),
     }
   }
 }

@@ -1,15 +1,15 @@
 # Session Matrix Next
 
-Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now contains the completed M0 core engine, an owner-only project workbench, M1-1 validated plan submission, and M1-2 role/capability-based deterministic automatic assignment; actual delivery and autonomous execution are still in progress.
+Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now contains the completed M0 core engine, an owner-only project workbench, M1-1 validated plan submission, M1-2 role/capability-based deterministic automatic assignment, and M1-3 persistent Outbox delivery with delivery receipts; reports, reviews and autonomous completion are still in progress.
 
 ## What the workbench does not include yet
 
-The M0-5 workbench can record objectives, work items, seats, and assignments, but assignment only creates a queued run plus a pending `run.deliver` outbox effect. It does not send a prompt to any session yet.
+The workbench can record objectives, work items, seats, and assignments. M1-3's Outbox worker now delivers queued `run.deliver` work orders to bound DSH sessions and records delivery receipts; reports, reviews and gates remain in progress.
 
 Still in progress:
 
-- Automatic creation and dispatch of member sessions
-- Outbox delivery, receipts, structured reports, review runs, and gates
+- Automatic creation of member sessions
+- Run activation, structured reports, review runs, gates, and exception handling
 - Automatic unlocking of plan-created dependencies, task trees, and parallel execution
 - The full mobile 390px workflow, gate inbox, and diagnostic views
 
@@ -21,6 +21,7 @@ The plugin uses its own DSH storage domains and does not write to project direct
 - **Core project state (M0)** lives in domain `dsh_session_matrix_next_core`, table `projects`, key `project/project_default`. The value is one schema-versioned project aggregate containing the event log, projection snapshot, outbox, timers, and durable command receipts. Project IDs default to `project_default`; the default project is created once on first open.
 - **Accepted plans (M1-1)** are stored inside the same core aggregate under `snapshot.plans`. Replaying `plan.accepted` reconstructs the plan record and its work items; older snapshots without `plans` are rebuilt from their event logs on recovery.
 - **Role catalog and assignment policy (M1-2)** live in `project.roleCatalog` and `policy.assignment.mode` in the project aggregate. Older aggregates replay with the default catalog and `auto` mode.
+- **Outbox records (M1-3)** live in the same aggregate. Their state, attempts, lease and last error are updated atomically with run events or through an eventless internal Outbox update that does not advance `commitSeq`/`lastSeq`.
 
 ## Update source
 
@@ -76,7 +77,7 @@ A command body is `{ type, operationId, expectedRevision, payload }`. The allowl
 - Adding a work item with a title, one acceptance criterion, and an optional required role; the role options come from the project role catalog.
 - Binding a top-level, unbound DSH session as a seat with one or more roles (the UI submits one `member` role by default until edited).
 - Viewing the assignment mode (`auto` by default) and switching between automatic and manual assignment.
-- Assigning a `ready` work item to an eligible seat in manual mode. The page filters candidates by role, capabilities, execution capability, and free capacity; assignment creates a queued `execute` run and a pending `run.deliver` outbox effect, which the page displays but does not deliver.
+- Assigning a `ready` work item to an eligible seat in manual mode. The page filters candidates by role, capabilities, execution capability, and free capacity; assignment creates a queued `execute` run and a pending `run.deliver` outbox effect. Since M1-3 the Outbox worker delivers that work order and records the delivery receipt.
 
 Every command uses the latest bootstrap revision and a fresh UI-generated `operationId`; success reloads bootstrap and the session list, and a stale-revision or operation-conflict error triggers a reload before showing the conflict. The legacy "目标与任务" tab keeps the original goal/task operations and data. The update banner is shared across both tabs.
 
@@ -128,8 +129,20 @@ Seat binding, work-item creation, and plan acceptance validate roles and capabil
 
 ProjectActor now supports multi-event commits. After applying a command's base events, it runs `planAutoAssignments` on the post-base projection when the mode is `auto`, then appends `workItem.assigned` events and their `run.deliver` outbox effects in the same commit. The operation receipt includes `data.autoAssignments`. Eligibility is an eligible bound seat with `activeRuns < capacity.maxRuns`; ranking is fewer active runs, fewer historical execute runs, then lexicographically smaller seat ID. Ready items are ordered by creation time then work-item ID. Manual mode disables the added assignment events and leaves `workItem.assign` explicit; switching back to `auto` can dispatch existing ready items in the same command. The workbench reads role options from the catalog, shows and toggles the mode, displays capability requirements, and computes manual eligibility from roles, capabilities, execution capability, and capacity.
 
-No role-catalog editor, outbox delivery, review-run selection, coordinator plan run, `matrix_plan`, claim mode, or dependency unlock is implemented yet. Details and real-DSH evidence are in `docs/VERIFICATION-M1-2.md`.
+No role-catalog editor, review-run selection, coordinator plan run, `matrix_plan`, claim mode, or dependency unlock is implemented yet. Outbox delivery and receipts are covered in M1-3. Details and real-DSH evidence are in `docs/VERIFICATION-M1-2.md`.
+
+## Persistent Outbox delivery, receipts and reconciliation (M1-3)
+
+`CommitStore` can update existing Outbox records in the same atomic write as an event batch. Effect updates validate state transitions (`pending → inflight/failed`, `inflight → done/failed/pending`), monotonic attempts, lease time and last error. An internal `updateEffects` path updates Outbox only for stale-effect cleanup and worker bookkeeping; it does not add events or operations and does not advance `commitSeq`/`lastSeq`.
+
+ProjectActor remains the only writer. It derives Outbox changes from run events: `run.dispatching` marks the delivery effect `inflight`, increments attempts and writes a lease; `run.delivered` marks it `done`; transitions of a run to `failed`/`cancelled` mark a still-pending/inflight effect `failed`. The worker submits internal commands (`run.dispatching`, `run.delivered`, `run.fail`) through a CoreService path that is not exposed by the Owner API and forces the system actor. Runs now store `deliveryId`, `messageId` and `receiptSeq`; `run.delivered` records the DSH delivery receipt.
+
+`DshSessionAdapter.findPromptReceipt` scans bounded pages of DSH session history through `sessionController.events`, looking for a `user/message` or `agent/inbox/spliced` message whose `source.rpcId` matches the stable delivery request id. It returns the message id and event sequence when found.
+
+`OutboxWorker` starts with the plugin and stops through the plugin disposer. It polls pending effects (default 500 ms), claims one at a time through the Actor, and calls DSH `sessionController.prompt` with mode `queue` and a stable `requestId = smn-deliver:<effectId>`. DSH's prompt admission is idempotent for the same requestId and wakes the target agent. After acceptance the worker submits `run.delivered`, completing the effect and storing the receipt found in session history. For an already-inflight effect it checks history first: a found receipt is completed without re-prompting; an absent receipt re-prompts with the same requestId after refreshing attempts/lease. Effects whose run is missing, cancelled or failed, or whose work item is missing, are marked failed without delivery. Delivery exceptions are submitted as `run.fail`; session-not-found, bad-request and unbound-session failures are marked non-retryable. The work-order text carries identifiers, the expected tool protocol, title, a 1200-character-bounded brief, all acceptance criteria and role/capability requirements.
+
+Delivery stops at DSH acceptance and the delivery receipt. Run activation, structured reports, review runs, timed retry/backoff, exception inbox, and persisted timers are not implemented yet. The worker is a single instance per plugin; lease fields are persisted but multi-worker fencing is not implemented. Eventless Outbox cleanup does not change the event revision, so clients see it on the next bootstrap/refresh. Details and real-DSH evidence are in `docs/VERIFICATION-M1-3.md`.
 
 ## Verification status
 
-The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary; M0-7 adds real-DSH install, restart, disable/enable, one-click hot update, and uninstall evidence. M1-1 adds real-DSH owner-API evidence for a rejected plan, a corrected plan, idempotent retry, and the persisted `plan.accepted` event. M1-2 adds real-DSH evidence for role-catalog updates, automatic dispatch within a cancel command, manual mode, capacity refill, policy switching, and the workbench mode toggle. `pnpm test` currently runs 61 passing tests. M0 is complete and M1 is in progress on `main`; neither has been published as a new release.
+The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary; M0-7 adds real-DSH install, restart, disable/enable, one-click hot update, and uninstall evidence. M1-1 adds real-DSH owner-API evidence for a rejected plan, a corrected plan, idempotent retry, and the persisted `plan.accepted` event. M1-2 adds real-DSH evidence for role-catalog updates, automatic dispatch within a cancel command, manual mode, capacity refill, policy switching, and the workbench mode toggle. M1-3 adds real-DSH evidence for the plugin-started Outbox worker delivering three queued runs, recording real DSH message ids and receipt sequences, and cleaning two stale canceled-run effects. `pnpm test` currently runs 72 passing tests. M0 is complete and M1 is in progress on `main`; neither has been published as a new release.

@@ -7,8 +7,9 @@
 - 完成 M0-7 插件生命周期验证：GitHub 固定 commit 安装、真实 DSH 加载与最小集成、进程重启、插件管理器禁用/启用、经 `pluginManager.updateBundle` 与 HMR 的测试版本热更新、卸载清理；工作台数据按设计保留。同时更新插件管理器展示描述，使其覆盖当前工作台。记录见 `docs/VERIFICATION-M0-7.md`。
 - 完成 M1-1 计划提交与 schema 校验：新增 owner 命令 `plan.submit` 和 `plan.accepted` 事件，Host 生成计划/工作项 ID，按 key 解析计划内依赖；校验目标、角色、数量、验收标准、风险、未知字段、保留键与 DAG，坏计划返回 `invalid_plan` 和逐项 `details.issues`，不写事件、不消耗 `operationId`，HTTP 返回 400。真实 DSH 隔离 profile 的 Owner API 冒烟验证了坏计划、修正计划、幂等重放与落盘；`pnpm test` 共 49 项通过。记录见 `docs/VERIFICATION-M1-1.md`。
 - 完成 M1-2 角色能力与确定性自动分派：项目角色-能力目录与分派模式（`auto` 默认 / `manual`），owner 命令 `project.update`、`policy.update`、`seat.roles`；工作项 `requiredCapabilities`；席位/工作项/评审的角色、能力与容量校验。就绪工作项在同一命令批次内自动分派，回执返回 `autoAssignments`，按活跃负载、历史执行次数与席位 ID 确定性选席；角色/席位更新保护在用席位、未完成工作项和容量。工作台角色选项来自角色目录，支持模式切换、能力展示与可分派席位计算。`pnpm test` 共 61 项通过；真实 DSH 隔离 profile 验证了旧数据重放、自动分派、手动模式与 UI 切换；记录见 `docs/VERIFICATION-M1-2.md`。
+- 完成 M1-3 持久 Outbox 投递、回执与对账：CommitStore 原子更新效果状态，Actor 从运行事件派生 inflight/done/failed 与租约，运行记录 `deliveryId`/`messageId`/`receiptSeq`；新增 DSH 历史回执查找与 `OutboxWorker`（插件启动/卸载生命周期、稳定 requestId 的 prompt 投递、历史对账避免重复、失败回落 `run.fail`、失效效果清理）。工作单文本包含工作项标识、摘要、验收标准与角色/能力要求。`pnpm test` 共 72 项通过；真实 DSH 隔离 profile 启动后自动清理 2 条取消运行旧效果，投递 3 条排队运行并写入真实 `messageId`/`receiptSeq`，工作台显示已投递；记录见 `docs/VERIFICATION-M1-3.md`。
 - 新增“工作台”标签页：默认项目、目标、工作项状态轨、会话席位、运行与待投递、手动分派；原有“目标与任务”标签页与数据保留。
-- 工作台当前只入队 `run.deliver`，尚未自动投递到会话；自动闭环仍在 M1。
+- 工作台支持自动/手动分派；M1-3 起 Outbox Worker 会把 `run.deliver` 工作单投递到绑定的 DSH 会话并记录回执。结构化汇报、评审、门禁与异常处理仍在后续任务。
 - 页面采用 `ui-motion` 的分段标签滑动动效与 `unslop` 的 4px 网格、语义状态点、空/加载/错误态。详情见 `docs/UI-MOTION.md` 与 `docs/VERIFICATION-M0-5.md`。
 - `package.json` 版本仍为 0.1.1，本段尚未创建新的 GitHub Release。
 

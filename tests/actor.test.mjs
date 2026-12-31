@@ -616,3 +616,90 @@ test('assignment policy controls manual and automatic dispatch and policy update
   assert.equal(actor.current().outbox.length, 2)
   assert.equal(actor.snapshot().workItems[second.data.workItemId].state, 'assigned')
 })
+
+test('run delivery events claim, complete and clean up outbox effects with receipts', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', {
+    name: 'Project',
+    rootPath: '/tmp/project',
+    policy: { assignment: { mode: 'manual' } },
+  })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal', brief: '', risk: 'low',
+  })
+  await execute(actor, 'seat.bind', {
+    seatId: 'seat_exec',
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 2 },
+  })
+  const item = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Deliverable',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const assignment = await execute(actor, 'workItem.assign', {
+    id: item.data.workItemId,
+    seatId: 'seat_exec',
+  })
+  const runId = assignment.data.runId
+  const effectId = 'effect_deliver_' + runId
+  assert.equal(actor.current().outbox.find(effect => effect.id === effectId).state, 'pending')
+
+  await execute(actor, 'run.dispatching', { runId, leaseMs: 5000 })
+  let effect = actor.current().outbox.find(entry => entry.id === effectId)
+  assert.equal(effect.state, 'inflight')
+  assert.equal(effect.attempts, 1)
+  assert.equal(effect.leaseUntil, new Date(Date.parse(NOW) + 5000).toISOString())
+  assert.equal(actor.snapshot().runs[runId].state, 'dispatching')
+
+  const delivered = await execute(actor, 'run.delivered', {
+    runId,
+    deliveryId: 'delivery_' + effectId,
+    messageId: 'message_1',
+    receiptSeq: 7,
+  })
+  effect = actor.current().outbox.find(entry => entry.id === effectId)
+  assert.equal(effect.state, 'done')
+  assert.equal(effect.leaseUntil, null)
+  assert.equal(delivered.data.deliveryId, 'delivery_' + effectId)
+  const run = actor.snapshot().runs[runId]
+  assert.equal(run.state, 'delivered')
+  assert.equal(run.deliveryId, 'delivery_' + effectId)
+  assert.equal(run.messageId, 'message_1')
+  assert.equal(run.receiptSeq, 7)
+
+  const second = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Cancel me',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const secondAssignment = await execute(actor, 'workItem.assign', {
+    id: second.data.workItemId,
+    seatId: 'seat_exec',
+  })
+  const secondRunId = secondAssignment.data.runId
+  const secondEffectId = 'effect_deliver_' + secondRunId
+  await execute(actor, 'workItem.cancel', {
+    id: second.data.workItemId,
+    reason: 'cancel before delivery',
+  })
+  const secondEffect = actor.current().outbox.find(entry => entry.id === secondEffectId)
+  assert.equal(secondEffect.state, 'failed')
+  assert.equal(secondEffect.leaseUntil, null)
+  assert.match(secondEffect.lastError, /cancel before delivery/)
+  assert.equal(actor.snapshot().runs[secondRunId].state, 'cancelled')
+})

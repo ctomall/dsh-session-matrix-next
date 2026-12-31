@@ -1,0 +1,310 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { CoreService } from '../host/core-service.js'
+import { OutboxWorker } from '../host/application/outbox-worker.js'
+import { buildWorkOrderText } from '../host/application/work-order.js'
+import { FakeSessionAdapter, FakeStorageDomain } from '../tests-support/fake-adapters.mjs'
+
+async function setup({ manual = false } = {}) {
+  const storageDomain = new FakeStorageDomain()
+  const sessions = new FakeSessionAdapter()
+  const engine = new CoreService({
+    storageDomain,
+    sessions,
+    projectId: 'project_outbox',
+    projectName: 'Outbox project',
+    rootPath: '/tmp/outbox-project',
+  })
+  await engine.open()
+  let view = await engine.bootstrap()
+  const session = await sessions.createSession({ cwd: '/tmp/outbox-project', agentPreset: 'standard' })
+  const objective = await engine.submitCommand({
+    type: 'objective.create',
+    operationId: 'op_outbox_objective',
+    expectedRevision: view.revision,
+    payload: { title: 'Outbox goal', brief: '', risk: 'low' },
+  })
+  const seat = await engine.submitCommand({
+    type: 'seat.bind',
+    operationId: 'op_outbox_seat',
+    expectedRevision: objective.revision,
+    payload: {
+      seatId: 'seat_exec',
+      sessionId: session.sessionId,
+      label: 'Executor',
+      roles: ['backend'],
+      capacity: { maxRuns: 1 },
+    },
+  })
+  const mode = manual
+    ? await engine.submitCommand({
+        type: 'policy.update',
+        operationId: 'op_outbox_manual',
+        expectedRevision: seat.revision,
+        payload: { assignment: { mode: 'manual' } },
+      })
+    : seat
+  const item = await engine.submitCommand({
+    type: 'workItem.create',
+    operationId: 'op_outbox_item',
+    expectedRevision: mode.revision,
+    payload: {
+      objectiveId: objective.data.objectiveId,
+      title: 'Deliverable item',
+      brief: 'Work from the session matrix outbox.',
+      acceptanceCriteria: ['acceptance evidence', 'clear report'],
+      requiredRole: 'backend',
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'medium',
+      requiresApproval: false,
+    },
+  })
+  let assignment
+  if (manual) {
+    assignment = await engine.submitCommand({
+      type: 'workItem.assign',
+      operationId: 'op_outbox_assign',
+      expectedRevision: item.revision,
+      payload: { id: item.data.workItemId, seatId: 'seat_exec' },
+    })
+  } else {
+    assignment = { data: item.data.autoAssignments[0] }
+  }
+  view = await engine.bootstrap()
+  const runId = assignment.data.runId
+  const effect = view.outbox.find(entry => entry.payload?.runId === runId)
+  assert.ok(effect)
+  return { storageDomain, sessions, engine, session, objective, seat, item, view, runId, effect }
+}
+
+test('OutboxWorker delivers a queued run, records a receipt and does not duplicate', async () => {
+  const context = await setup()
+  const worker = new OutboxWorker({
+    core: context.engine,
+    sessions: context.sessions,
+    intervalMs: 20,
+    promptTimeoutMs: 500,
+  })
+  assert.equal(context.effect.state, 'pending')
+  assert.equal(context.effect.attempts, 0)
+
+  const processed = await worker.tick()
+  assert.equal(processed, 1)
+  assert.equal(worker.lastError, null)
+  const prompts = context.sessions.calls.filter(call => call.method === 'promptText')
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].sessionId, context.session.sessionId)
+  assert.equal(prompts[0].mode, 'queue')
+  assert.equal(prompts[0].requestId, 'smn-deliver:' + context.effect.id)
+  assert.match(prompts[0].text, /\[Session Matrix 工作单\]/)
+  assert.match(prompts[0].text, /workItemId: /)
+  assert.match(prompts[0].text, /acceptanceCriteria:/)
+  assert.match(prompts[0].text, /acceptance evidence/)
+  assert.match(prompts[0].text, /expectedTool: matrix_work/)
+
+  let view = await context.engine.bootstrap()
+  let effect = view.outbox.find(entry => entry.id === context.effect.id)
+  assert.equal(effect.state, 'done')
+  assert.equal(effect.attempts, 1)
+  assert.equal(effect.leaseUntil, null)
+  let run = view.snapshot.runs[context.runId]
+  assert.equal(run.state, 'delivered')
+  assert.equal(run.deliveryId, context.effect.id)
+  assert.equal(run.messageId, 'message_1')
+  assert.equal(run.receiptSeq, 1)
+  assert.equal(view.snapshot.workItems[context.item.data.workItemId].state, 'assigned')
+
+  assert.equal(await worker.tick(), 0)
+  assert.equal(context.sessions.calls.filter(call => call.method === 'promptText').length, 1)
+  view = await context.engine.bootstrap()
+  effect = view.outbox.find(entry => entry.id === context.effect.id)
+  run = view.snapshot.runs[context.runId]
+  assert.equal(effect.state, 'done')
+  assert.equal(run.state, 'delivered')
+})
+
+test('OutboxWorker reconciles an in-flight delivery from session history without prompting again', async () => {
+  const context = await setup()
+  await context.engine.submitInternal({
+    type: 'run.dispatching',
+    operationId: 'simulate_claim_before_crash',
+    payload: { runId: context.runId, leaseMs: 5000 },
+  })
+  const requestId = 'smn-deliver:' + context.effect.id
+  await context.sessions.promptText({
+    sessionId: context.session.sessionId,
+    text: 'already accepted before local receipt',
+    mode: 'queue',
+    requestId,
+  })
+  const promptsBefore = context.sessions.calls.filter(call => call.method === 'promptText').length
+  assert.equal(promptsBefore, 1)
+
+  const worker = new OutboxWorker({
+    core: context.engine,
+    sessions: context.sessions,
+    promptTimeoutMs: 500,
+  })
+  assert.equal(await worker.tick(), 1)
+  assert.equal(context.sessions.calls.filter(call => call.method === 'promptText').length, promptsBefore)
+  const view = await context.engine.bootstrap()
+  const effect = view.outbox.find(entry => entry.id === context.effect.id)
+  const run = view.snapshot.runs[context.runId]
+  assert.equal(effect.state, 'done')
+  assert.equal(run.state, 'delivered')
+  assert.equal(run.messageId, 'message_1')
+  assert.equal(run.receiptSeq, 1)
+})
+
+test('OutboxWorker redelivers an in-flight effect with the same request id when history has no receipt', async () => {
+  const context = await setup()
+  await context.engine.submitInternal({
+    type: 'run.dispatching',
+    operationId: 'simulate_claim_before_prompt',
+    payload: { runId: context.runId, leaseMs: 5000 },
+  })
+  const worker = new OutboxWorker({
+    core: context.engine,
+    sessions: context.sessions,
+    promptTimeoutMs: 500,
+  })
+  assert.equal(await worker.tick(), 1)
+  const prompts = context.sessions.calls.filter(call => call.method === 'promptText')
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].requestId, 'smn-deliver:' + context.effect.id)
+  const view = await context.engine.bootstrap()
+  const effect = view.outbox.find(entry => entry.id === context.effect.id)
+  assert.equal(effect.state, 'done')
+  assert.equal(effect.attempts, 2)
+  assert.equal(view.snapshot.runs[context.runId].state, 'delivered')
+})
+
+test('OutboxWorker records a delivery failure and manual mode leaves the retry unassigned', async () => {
+  const context = await setup({ manual: true })
+  context.sessions.promptText = async () => {
+    const error = new Error('session busy')
+    error.code = 'session/agent-busy'
+    throw error
+  }
+  const worker = new OutboxWorker({
+    core: context.engine,
+    sessions: context.sessions,
+    promptTimeoutMs: 500,
+  })
+  assert.equal(await worker.tick(), 1)
+  assert.equal(worker.lastError, null)
+  const view = await context.engine.bootstrap()
+  const effect = view.outbox.find(entry => entry.id === context.effect.id)
+  const run = view.snapshot.runs[context.runId]
+  assert.equal(effect.state, 'failed')
+  assert.match(effect.lastError, /session busy/)
+  assert.equal(run.state, 'failed')
+  assert.equal(run.error.code, 'session/agent-busy')
+  const item = view.snapshot.workItems[context.item.data.workItemId]
+  assert.equal(item.state, 'ready')
+  assert.deepEqual(item.waitingOn, { kind: 'assignment', reason: 'retry' })
+  assert.equal(item.retryCount, 1)
+})
+
+test('OutboxWorker retries a retryable failure in auto mode and delivers the new run', async () => {
+  const context = await setup()
+  const originalPrompt = context.sessions.promptText.bind(context.sessions)
+  let promptAttempts = 0
+  context.sessions.promptText = async request => {
+    promptAttempts += 1
+    if (promptAttempts === 1) {
+      const error = new Error('temporary delivery failure')
+      error.code = 'session/agent-busy'
+      throw error
+    }
+    return await originalPrompt(request)
+  }
+  const worker = new OutboxWorker({
+    core: context.engine,
+    sessions: context.sessions,
+    promptTimeoutMs: 500,
+  })
+  assert.equal(await worker.tick(), 2)
+  assert.equal(promptAttempts, 2)
+  const view = await context.engine.bootstrap()
+  const runs = Object.values(view.snapshot.runs).sort((left, right) => left.attemptNo - right.attemptNo)
+  assert.equal(runs.length, 2)
+  assert.equal(runs[0].state, 'failed')
+  assert.equal(runs[0].error.code, 'session/agent-busy')
+  assert.equal(runs[1].state, 'delivered')
+  assert.equal(runs[1].attemptNo, 2)
+  const oldEffect = view.outbox.find(effect => effect.id === context.effect.id)
+  const newEffect = view.outbox.find(effect => effect.payload?.runId === runs[1].id)
+  assert.equal(oldEffect.state, 'failed')
+  assert.match(oldEffect.lastError, /temporary delivery failure/)
+  assert.equal(newEffect.state, 'done')
+  assert.equal(newEffect.attempts, 1)
+  const item = view.snapshot.workItems[context.item.data.workItemId]
+  assert.equal(item.state, 'assigned')
+  assert.equal(item.assigneeSeatId, 'seat_exec')
+  assert.equal(item.retryCount, 1)
+})
+
+test('OutboxWorker can be started and stopped and delivers automatically', async () => {
+  const context = await setup()
+  const worker = new OutboxWorker({
+    core: context.engine,
+    sessions: context.sessions,
+    intervalMs: 10,
+    promptTimeoutMs: 500,
+  })
+  worker.start()
+  try {
+    const deadline = Date.now() + 2000
+    let state = 'pending'
+    while (Date.now() < deadline) {
+      const view = await context.engine.bootstrap()
+      state = view.outbox.find(entry => entry.id === context.effect.id).state
+      if (state === 'done') break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(state, 'done')
+  } finally {
+    await worker.stop()
+  }
+})
+
+test('work order text includes identifiers, criteria and a bounded brief', () => {
+  const text = buildWorkOrderText({
+    project: { id: 'project_1' },
+    workItem: {
+      id: 'item_1',
+      objectiveId: 'objective_1',
+      title: 'Build the thing',
+      brief: 'x'.repeat(5000),
+      acceptanceCriteria: ['first check', 'second check'],
+      requiredRole: 'backend',
+      requiredCapabilities: ['build'],
+    },
+    run: { id: 'run_1', kind: 'execute' },
+    deliveryId: 'effect_deliver_run_1',
+  })
+  assert.match(text, /projectId: project_1/)
+  assert.match(text, /workItemId: item_1/)
+  assert.match(text, /runId: run_1/)
+  assert.match(text, /deliveryId: effect_deliver_run_1/)
+  assert.match(text, /expectedTool: matrix_work/)
+  assert.match(text, /acceptanceCriteria:\n- first check\n- second check/)
+  assert.match(text, /requiredCapabilities: build/)
+  assert.match(text, /…/)
+  assert.equal(text.includes('x'.repeat(1201)), false)
+  const review = buildWorkOrderText({
+    project: { id: 'project_1' },
+    workItem: {
+      id: 'item_1',
+      objectiveId: 'objective_1',
+      title: 'Review the thing',
+      brief: '',
+      acceptanceCriteria: ['first check'],
+    },
+    run: { id: 'run_review', kind: 'review' },
+    deliveryId: 'effect_deliver_run_review',
+  })
+  assert.match(review, /expectedTool: matrix_review/)
+})

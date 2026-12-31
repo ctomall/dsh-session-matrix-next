@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-const CONTROLLER_METHODS = ['create', 'prompt', 'resumeQueue', 'state', 'wait', 'cancel', 'list']
+const CONTROLLER_METHODS = ['create', 'prompt', 'resumeQueue', 'state', 'wait', 'cancel', 'list', 'events']
 const CREATE_FIELDS = ['workspaceId', 'cwd', 'sessionId', 'agentPreset']
 const WAIT_FIELDS = ['timeoutMs', 'afterSeq', 'maxMessages']
 
@@ -28,6 +28,28 @@ function normalizeSignal(signal) {
     throw new TypeError('signal 必须是 AbortSignal。')
   }
   return signal
+}
+
+function promptReceiptFromEvent(event, requestId) {
+  if (event === null || typeof event !== 'object') return null
+  let messages
+  if (event.type === 'user/message') messages = [event.data]
+  else if (event.type === 'agent/inbox/spliced') messages = event.data?.inserted
+  else return null
+  if (!Array.isArray(messages)) return null
+  for (const message of messages) {
+    const source = message?.source
+    if (source === undefined || source === null) continue
+    if (source.kind !== 'user' && source.kind !== 'retry') continue
+    if (source.rpcId !== requestId) continue
+    return {
+      found: true,
+      messageId: typeof message.id === 'string' && message.id.length > 0 ? message.id : null,
+      seq: Number.isSafeInteger(event.seq) ? event.seq : null,
+      eventType: event.type,
+    }
+  }
+  return null
 }
 
 /**
@@ -80,6 +102,39 @@ export class DshSessionAdapter {
   async resumeQueue(sessionId) {
     requireNonEmptyString(sessionId, 'sessionId')
     return this.sessionController.resumeQueue({ sessionId })
+  }
+
+  /**
+   * Reconcile a delivery by finding the DSH user/inbox message carrying the
+   * stable prompt request id. Scan a bounded set of recent history pages.
+   */
+  async findPromptReceipt({ sessionId, requestId, maxMessages = 200, maxPages = 5, signal } = {}) {
+    requireNonEmptyString(sessionId, 'sessionId')
+    requireNonEmptyString(requestId, 'requestId')
+    if (!Number.isSafeInteger(maxMessages) || maxMessages <= 0) throw new TypeError('maxMessages 必须是正整数。')
+    if (!Number.isSafeInteger(maxPages) || maxPages <= 0) throw new TypeError('maxPages 必须是正整数。')
+    const normalizedSignal = normalizeSignal(signal)
+    let beforeSeq
+    for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+      const request = {
+        address: { kind: 'session', sessionId },
+        maxMessages,
+      }
+      if (beforeSeq !== undefined) request.beforeSeq = beforeSeq
+      const page = await this.sessionController.events(request, normalizedSignal)
+      const records = Array.isArray(page?.records) ? page.records : []
+      let earliest = null
+      for (const record of records) {
+        if (record?.type !== 'event' || record.event === undefined) continue
+        const receipt = promptReceiptFromEvent(record.event, requestId)
+        if (receipt !== null) return receipt
+        const seq = record.event.seq
+        if (Number.isSafeInteger(seq) && (earliest === null || seq < earliest)) earliest = seq
+      }
+      if (page?.hasMore !== true || earliest === null || earliest <= 0 || beforeSeq === earliest) break
+      beforeSeq = earliest
+    }
+    return null
   }
 
   async listSessions({ signal } = {}) {

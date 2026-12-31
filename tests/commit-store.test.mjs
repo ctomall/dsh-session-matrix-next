@@ -318,3 +318,100 @@ test('invalid batches are rejected before any storage write', async () => {
   assert.equal(storage.writes, writesBefore)
   assert.deepEqual(storage.peek(), before)
 })
+
+test('outbox effects can be updated in the same atomic batch as run events', async () => {
+  const storage = new MemoryStorage()
+  const store = makeStore(storage)
+  await store.open()
+  const seeded = await store.commit({
+    events: [...baseEvents(), itemCreated(5), assignItem(6)],
+    effects: [{
+      id: 'effect_deliver_run_1',
+      kind: 'run.deliver',
+      target: { seatId: 'seat_exec', sessionId: 'session_exec' },
+      payload: { runId: 'run_1', workItemId: 'item_1', kind: 'execute' },
+      idempotencyKey: 'deliver:run_1',
+    }],
+  })
+  assert.equal(seeded.aggregate.outbox[0].state, 'pending')
+
+  const claimed = await store.commit({
+    events: [event(7, 'run.dispatching', { runId: 'run_1' })],
+    effectUpdates: [{
+      id: 'effect_deliver_run_1',
+      state: 'inflight',
+      attempts: 1,
+      leaseUntil: '2026-02-01T00:00:30.000Z',
+      lastError: null,
+    }],
+  })
+  assert.equal(claimed.aggregate.commitSeq, 2)
+  assert.equal(claimed.aggregate.lastSeq, 7)
+  assert.equal(claimed.aggregate.outbox[0].state, 'inflight')
+  assert.equal(claimed.aggregate.outbox[0].attempts, 1)
+  assert.equal(claimed.aggregate.outbox[0].leaseUntil, '2026-02-01T00:00:30.000Z')
+  assert.equal(claimed.effectUpdates.length, 1)
+
+  const delivered = await store.commit({
+    events: [event(8, 'run.delivered', { runId: 'run_1' })],
+    effectUpdates: [{ id: 'effect_deliver_run_1', state: 'done' }],
+  })
+  assert.equal(delivered.aggregate.commitSeq, 3)
+  assert.equal(delivered.aggregate.outbox[0].state, 'done')
+  assert.equal(delivered.aggregate.outbox[0].leaseUntil, null)
+
+  await assert.rejects(
+    () => store.commit({
+      events: [event(9, 'run.activated', { runId: 'run_1' })],
+      effectUpdates: [{ id: 'effect_deliver_run_1', state: 'pending' }],
+    }),
+    error => throwsCode(error, 'invalid_transition'),
+  )
+  assert.equal(storage.peek().outbox[0].state, 'done')
+})
+
+test('eventless outbox updates persist without advancing event revision', async () => {
+  const storage = new MemoryStorage()
+  const store = makeStore(storage)
+  await store.open()
+  await store.commit({
+    events: [...baseEvents(), itemCreated(5), assignItem(6)],
+    effects: [{
+      id: 'effect_deliver_run_1',
+      kind: 'run.deliver',
+      target: { seatId: 'seat_exec', sessionId: 'session_exec' },
+      payload: { runId: 'run_1', workItemId: 'item_1', kind: 'execute' },
+      idempotencyKey: 'deliver:run_1',
+    }],
+  })
+
+  const updated = await store.updateEffects([{
+    id: 'effect_deliver_run_1',
+    state: 'failed',
+    lastError: 'run cancelled',
+  }])
+  assert.equal(updated.aggregate.commitSeq, 1)
+  assert.equal(updated.aggregate.lastSeq, 6)
+  assert.equal(updated.aggregate.events.length, 6)
+  assert.equal(updated.aggregate.outbox[0].state, 'failed')
+  assert.equal(updated.aggregate.outbox[0].lastError, 'run cancelled')
+
+  const reopened = await makeStore(storage).open()
+  assert.equal(reopened.commitSeq, 1)
+  assert.equal(reopened.lastSeq, 6)
+  assert.equal(reopened.outbox[0].state, 'failed')
+  assert.equal(storage.writes, 2)
+
+  await assert.rejects(
+    () => store.updateEffects([{ id: 'effect_deliver_run_1', attempts: 0 }]),
+    error => throwsCode(error, 'invalid_transition'),
+  )
+  await assert.rejects(
+    () => store.updateEffects([{ id: 'effect_missing', state: 'failed' }]),
+    error => throwsCode(error, 'not_found'),
+  )
+  await assert.rejects(
+    () => store.updateEffects([]),
+    error => throwsCode(error, 'empty_outbox_update'),
+  )
+})
