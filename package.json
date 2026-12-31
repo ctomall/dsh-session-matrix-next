@@ -1,0 +1,59 @@
+{
+  "name": "dsh-session-matrix-next",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Session Matrix Next: set goals and tasks, install from GitHub, and receive in-DSH one-click updates.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ctomall/dsh-session-matrix-next.git"
+  },
+  "homepage": "https://github.com/ctomall/dsh-session-matrix-next#readme",
+  "bugs": {
+    "url": "https://github.com/ctomall/dsh-session-matrix-next/issues"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "host",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-alpha.1"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check host/state.js && node --check host/update.js && node --check host/http.js",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

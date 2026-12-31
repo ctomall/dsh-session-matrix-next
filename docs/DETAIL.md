@@ -1,0 +1,27 @@
+# Session Matrix Next
+
+Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The first release intentionally focuses on two things:
+
+1. **Goal and task setup.** Create goals, add tasks beneath them, and cycle each task through `待开始` → `进行中` → `已完成`.
+2. **GitHub updates inside DSH.** Check the GitHub release manifest and, when a newer commit is published, start a one-click update through DSH's `pluginManager`.
+
+## What this release does not include yet
+
+- Coordinating independent member sessions
+- Automatic dispatch, work orders, review runs, and gates
+- Task trees, dependencies, and parallel execution
+- Persona and role management
+
+Those are planned after the install/update path and the goal/task data model are proven.
+
+## Data
+
+Goals and tasks are stored in the plugin's own DSH storage domain as one JSON aggregate. The plugin does not write to project directories or alter DSH session logs.
+
+## Update source
+
+`latest.json` is published as a GitHub Release asset by `.github/workflows/release.yml`. The plugin reads:
+
+`https://github.com/ctomall/dsh-session-matrix-next/releases/latest/download/latest.json`
+
+The manifest contains the package name, version, and exact commit. The DSH Host calls `pluginManager.updateBundle` with a Git spec pinned to that full commit. DSH controls removal, replacement, and rollback; the plugin does not reimplement the installer.

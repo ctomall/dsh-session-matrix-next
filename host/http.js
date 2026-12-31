@@ -1,0 +1,141 @@
+import { PluginError } from './state.js'
+
+export const API_BASE = '/session-matrix-next/api'
+const MAX_JSON_BYTES = 256 * 1024
+
+function sendJson(response, status, body) {
+  if (response.writableEnded) return
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  })
+  response.end(JSON.stringify(body))
+}
+
+function statusFor(error) {
+  if (error instanceof PluginError) {
+    if (['invalid_request', 'goal_limit', 'task_limit'].includes(error.code)) return 400
+    if (['goal_not_found', 'task_not_found'].includes(error.code)) return 404
+    if (['update_in_progress', 'upgrade_not_available', 'upgrade_unavailable'].includes(error.code)) return 409
+    if (error.code.startsWith('update_manifest_')) return 502
+    return 400
+  }
+  return 500
+}
+
+function errorBody(error) {
+  const code = error instanceof PluginError ? error.code : 'internal_error'
+  return { ok: false, error: { code, message: error?.message ?? String(error) } }
+}
+
+function readJson(request) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let bytes = 0
+    request.on('data', chunk => {
+      bytes += chunk.length
+      if (bytes > MAX_JSON_BYTES) {
+        reject(new PluginError('invalid_request', '请求体过大。'))
+        request.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    request.on('end', () => {
+      if (!chunks.length) { resolve({}); return }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))) }
+      catch { reject(new PluginError('invalid_request', '请求体不是有效 JSON。')) }
+    })
+    request.on('error', reject)
+  })
+}
+
+export class MatrixNextHttp {
+  constructor({ webServer, store, upgrader, logger, version }) {
+    this.webServer = webServer
+    this.store = store
+    this.upgrader = upgrader
+    this.logger = logger
+    this.version = version
+    this.disposeRoute = null
+  }
+
+  install() {
+    this.disposeRoute = this.webServer.register({
+      kind: 'prefix',
+      path: API_BASE,
+      handler: (request, response, peer) => {
+        void this.handle(request, response, peer).catch(error => {
+          this.logger?.warn?.('session-matrix-next: API request failed', error)
+          sendJson(response, statusFor(error), errorBody(error))
+        })
+      },
+    })
+  }
+
+  dispose() {
+    try { this.disposeRoute?.() } catch {}
+    this.disposeRoute = null
+  }
+
+  isOwner(peer) {
+    return peer?.principal?.kind === 'owner'
+  }
+
+  async handle(request, response, peer) {
+    if (!this.isOwner(peer)) {
+      sendJson(response, peer ? 403 : 401, {
+        ok: false,
+        error: { code: peer ? 'owner_required' : 'unauthenticated', message: 'Session Matrix Next API 仅 owner 可访问。' },
+      })
+      return
+    }
+
+    const url = new URL(request.url ?? '/', 'http://dsh.invalid')
+    let path = url.pathname
+    if (path === API_BASE) path = '/'
+    else if (path.startsWith(API_BASE + '/')) path = path.slice(API_BASE.length)
+    else {
+      sendJson(response, 404, { ok: false, error: { code: 'not_found', message: '未知接口。' } })
+      return
+    }
+
+    try {
+      if (request.method === 'GET' && path === '/bootstrap') {
+        sendJson(response, 200, {
+          ok: true,
+          data: { state: this.store.snapshot(), version: this.version },
+        })
+        return
+      }
+      if (request.method === 'POST' && path === '/goals') {
+        const { state, goal } = await this.store.addGoal(await readJson(request))
+        sendJson(response, 200, { ok: true, data: { state, goal } })
+        return
+      }
+      if (request.method === 'POST' && path === '/tasks') {
+        const { state, task } = await this.store.addTask(await readJson(request))
+        sendJson(response, 200, { ok: true, data: { state, task } })
+        return
+      }
+      if (request.method === 'POST' && path === '/tasks/status') {
+        const { state, task } = await this.store.setTaskStatus(await readJson(request))
+        sendJson(response, 200, { ok: true, data: { state, task } })
+        return
+      }
+      if (request.method === 'GET' && path === '/update') {
+        const force = url.searchParams.get('force') === '1'
+        sendJson(response, 200, { ok: true, data: await this.upgrader.status({ force }) })
+        return
+      }
+      if (request.method === 'POST' && path === '/update/apply') {
+        sendJson(response, 200, { ok: true, data: await this.upgrader.startUpdate() })
+        return
+      }
+      sendJson(response, 404, { ok: false, error: { code: 'not_found', message: '未知接口。' } })
+    } catch (error) {
+      sendJson(response, statusFor(error), errorBody(error))
+    }
+  }
+}
