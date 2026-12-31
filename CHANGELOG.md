@@ -3,8 +3,9 @@
 ## Unreleased (main)
 
 - 完成 M0-1 至 M0-5 基座：纯领域 reducer、项目级单键提交批次、单写者 Actor 与命令幂等、DSH 存储/会话/工具/上下文用量适配层，以及真实 DSH 存储域上的 owner-only Owner API。
+- 完成 M0-6 崩溃注入与恢复验证：真实子进程 `SIGKILL` 在提交前、临时文件写后、rename 后三个边界注入，验证 Actor 命令回执、outbox 与定时器批次全有或全无，重试幂等；共 43 项测试通过。记录见 `docs/VERIFICATION-M0-6.md`。
 - 新增“工作台”标签页：默认项目、目标、工作项状态轨、会话席位、运行与待投递、手动分派；原有“目标与任务”标签页与数据保留。
-- 工作台当前只入队 `run.deliver`，尚未自动投递到会话；自动闭环、崩溃注入、生命周期与热更新验证仍在 M1/M0-6/M0-7。
+- 工作台当前只入队 `run.deliver`，尚未自动投递到会话；自动闭环与插件生命周期/热更新验证仍在 M1/M0-7。
 - 页面采用 `ui-motion` 的分段标签滑动动效与 `unslop` 的 4px 网格、语义状态点、空/加载/错误态。详情见 `docs/UI-MOTION.md` 与 `docs/VERIFICATION-M0-5.md`。
 - `package.json` 版本仍为 0.1.1，本段尚未创建新的 GitHub Release。
 

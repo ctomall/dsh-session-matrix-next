@@ -83,4 +83,16 @@ The page follows the `ui-motion` and `unslop` skills: a transform-only 220ms seg
 
 The core domain was exercised in a real DSH `0.4.0-alpha.1` Host in an isolated profile, not only against the fake adapters. The browser flow bound an existing top-level session as a seat, created an objective and a work item, assigned the item, and saw a queued run with a pending `run.deliver` effect. The core storage file contained the default project aggregate with revision 5, and the item/run/seat remained after a browser reload. A goal and a task were also created in the legacy tab and the task was cycled through its statuses. The shell was checked at 375, 768, and 1280 widths with no horizontal overflow and no console errors. Raw browser verification records and the local-install update-banner caveat are in `docs/VERIFICATION-M0-5.md`.
 
-The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; crash injection against the actual backend and lifecycle checks (install, uninstall, hot reload) remain in M0-6/M0-7.
+## Crash injection and recovery (M0-6)
+
+`tests-support/atomic-file-storage.mjs` is a test-only storage with the same atomic replacement shape as the DSH JSON backend: create a sibling temp file exclusively, write it, fsync the file, rename it over the target, and fsync the directory on POSIX. It can terminate its own process with `SIGKILL` at `before-write`, `after-temp`, or `after-rename`. `tests-support/crash-child.mjs` composes that storage with `CommitStore` and `ProjectActor`; `tests/crash-recovery.test.mjs` runs each boundary in a fresh child and then opens the file from another child.
+
+The actor drill seeds four commands (revision 4), then invokes `workItem.assign` with the same operation ID and expected revision while injecting a kill. At `before-write` and `after-temp`, the target remains byte-identical to the seed and contains no revision-5 operation or outbox; a leftover temp file is ignored. Retrying executes the assignment once and ends at revision 5. At `after-rename`, the target already contains the complete event, outbox effect, operation receipt, and projection; retrying with the same operation ID returns `replayed: true` and does not write again. All paths end with five contiguous event sequences and exactly one `deliver:run_crash` effect.
+
+A second direct-commit drill puts an event, an outbox effect, and a `run.sla` timer in one batch. The batch is absent at the two pre-rename boundaries and fully present after rename; a fresh `CommitStore` recovery sees the same state. The timer drill uses a direct store batch because M0 commands do not emit timers yet.
+
+The drill does not execute external side effects: delivery, session prompts, and delivery receipts belong to M1. The harness mirrors the observed atomic-write shape of DSH's JSON backend (`@deepseek-ai/dsh-storage-json/lib/index.js`: temp sibling, file fsync, rename, directory fsync). M0-5 already exercised the real DSH core storage domain and page flow; M0-7 covers lifecycle and real-process integration. Details are in `docs/VERIFICATION-M0-6.md`.
+
+## Verification status
+
+The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary. Lifecycle checks (install, uninstall, hot reload) remain in M0-7.

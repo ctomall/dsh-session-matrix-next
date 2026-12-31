@@ -4,7 +4,7 @@
 
 > 这是独立的新包、新存储域和新主面板入口；不会覆盖已安装的旧会话矩阵插件。
 
-> **开发进展（main）：** 最新的 GitHub Release 仍为 v0.1.1。`main` 已加入 M0 核心引擎与“工作台”标签页（默认项目、目标、工作项、会话席位、运行/待投递与手动分派），但尚未作为新版本发布；分派目前只生成排队的 `run.deliver`，尚未自动投递到会话。下面的安装命令安装的是已发布 v0.1.1。
+> **开发进展（main）：** 最新的 GitHub Release 仍为 v0.1.1。`main` 已完成 M0-1 至 M0-6（核心引擎、“工作台”标签页与进程级崩溃注入验证），但尚未作为新版本发布；分派目前只生成排队的 `run.deliver`，尚未自动投递到会话。下面的安装命令安装的是已发布 v0.1.1。
 
 ## 功能
 
@@ -63,7 +63,7 @@ dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COM
 
 首版的安装与真实一键升级验证记录见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。面板效果：
 
-M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICATION-M0-5.md](docs/VERIFICATION-M0-5.md)，界面动效与 unslop 记录见 [docs/UI-MOTION.md](docs/UI-MOTION.md)。
+M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICATION-M0-5.md](docs/VERIFICATION-M0-5.md)，界面动效与 unslop 记录见 [docs/UI-MOTION.md](docs/UI-MOTION.md)，M0-6 的进程级崩溃注入记录见 [docs/VERIFICATION-M0-6.md](docs/VERIFICATION-M0-6.md)。
 
 ![目标与任务面板](docs/plugin-panel.png)
 
