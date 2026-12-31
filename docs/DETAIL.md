@@ -1,22 +1,24 @@
 # Session Matrix Next
 
-Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The first release intentionally focuses on two things:
+Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now adds the M0 core engine and an owner-only project workbench; automatic delivery and autonomous execution are still in progress.
 
-1. **Goal and task setup.** Create goals, add tasks beneath them, and cycle each task through `待开始` → `进行中` → `已完成`.
-2. **GitHub updates inside DSH.** Check the GitHub release manifest and, when a newer commit is published, start a one-click update through DSH's `pluginManager`.
+## What the workbench does not include yet
 
-## What this release does not include yet
+The M0-5 workbench can record objectives, work items, seats, and assignments, but assignment only creates a queued run plus a pending `run.deliver` outbox effect. It does not send a prompt to any session yet.
 
-- Coordinating independent member sessions
-- Automatic dispatch, work orders, review runs, and gates
-- Task trees, dependencies, and parallel execution
-- Persona and role management
+Still in progress:
 
-Those are planned after the install/update path and the goal/task data model are proven.
+- Automatic creation and dispatch of member sessions
+- Outbox delivery, receipts, structured reports, review runs, and gates
+- Task trees, dependencies, automatic unlocking, and parallel execution
+- The full mobile 390px workflow, gate inbox, and diagnostic views
 
 ## Data
 
-Goals and tasks are stored in the plugin's own DSH storage domain as one JSON aggregate. The plugin does not write to project directories or alter DSH session logs.
+The plugin uses its own DSH storage domains and does not write to project directories or alter DSH session logs.
+
+- **Legacy goals and tasks** remain in domain `dsh_session_matrix_next`, table `state`, key `current`. This is the data shown in the "目标与任务" tab and is backward compatible with the first release.
+- **Core project state (M0)** lives in domain `dsh_session_matrix_next_core`, table `projects`, key `project/project_default`. The value is one schema-versioned project aggregate containing the event log, projection snapshot, outbox, timers, and durable command receipts. Project IDs default to `project_default`; the default project is created once on first open.
 
 ## Update source
 
@@ -30,7 +32,7 @@ Installation must also use a Git spec pinned to a full commit. DSH identifies an
 
 ## Core domain (M0-1)
 
-`host/domain/` is a pure, deterministic event reducer for a project's work items, runs, reports, review verdicts, and human gates. It has no DSH dependency and is validated by `tests/domain.test.mjs`. The reducer enforces the work-item and run state machines, dependency readiness, role matching, reviewer independence, retry and review-cycle limits, one non-terminal execute run per work item, one `waitingOn` for every non-terminal item, and irreversible terminal states. The existing goals/tasks panel remains the stored user-facing feature; the new domain is the foundation for the M0 actor, commit batches, and owner API that will replace it.
+`host/domain/` is a pure, deterministic event reducer for a project's work items, runs, reports, review verdicts, and human gates. It has no DSH dependency and is validated by `tests/domain.test.mjs`. The reducer enforces the work-item and run state machines, dependency readiness, role matching, reviewer independence, retry and review-cycle limits, one non-terminal execute run per work item, one `waitingOn` for every non-terminal item, and irreversible terminal states. The legacy goals/tasks panel remains available as a separate tab while the M0 actor, commit store, adapters, and owner workbench built on this domain are developed.
 
 ## Commit batches and recovery (M0-2)
 
@@ -48,10 +50,37 @@ Each command produces its domain event(s), generated entity IDs where the comman
 
 The adapter layer isolates the application from DSH-specific request, signal, and storage shapes. The methods below were checked against the running DSH `0.4.0-alpha.1` service declarations with `cordis_inspect`.
 
-- `DshTableStorage` in `host/adapters/storage.js` adapts a DSH storage-domain KV table (`get`/`put`) to the storage port expected by `CommitStore`. It clones values at the boundary. `openDshTableStorage` opens a named DSH domain and table and returns the storage port plus a close function; `layout` may be `single` or `per-record`. The core engine's domain name and table composition are decided when it is wired in M0-5 so the legacy goals/tasks domain is not opened twice.
-- `DshSessionAdapter` in `host/adapters/sessions.js` wraps `sessionController.create`, `prompt`, `resumeQueue`, `state`, `wait`, and `cancel`. It builds DSH request objects, generates a text prompt request id when the caller omits one, and supplies/passes an `AbortSignal` where the DSH method accepts one. Event observation and tool-call tools are deferred to M1.
+- `DshTableStorage` in `host/adapters/storage.js` adapts a DSH storage-domain KV table (`get`/`put`) to the storage port expected by `CommitStore`. It clones values at the boundary. `openDshTableStorage` opens a named DSH domain and table and returns the storage port plus a close function; `layout` may be `single` or `per-record`. `CoreService` (M0-5) uses this adapter to open `dsh_session_matrix_next_core`/`projects`; the legacy goals/tasks domain is not opened twice.
+- `DshSessionAdapter` in `host/adapters/sessions.js` wraps `sessionController.create`, `prompt`, `resumeQueue`, `state`, `wait`, `cancel`, and `list`. It builds DSH request objects, generates a text prompt request id when the caller omits one, and supplies/passes an `AbortSignal` where the DSH method accepts one. `listSessions()` is used by the M0-5 seat binding UI. Event observation and tool-call tools are deferred to M1.
 - `DshToolsAdapter` in `host/adapters/tools.js` wraps `register`, `restrict`, and `guard` from a scoped tools service such as `agent.ctx.tools`; it returns DSH's own disposers. Scoping stays with the caller.
 - `DshTokenMeterAdapter` in `host/adapters/token-meter.js` wraps `tokenMeter.contextPressure(session)` and returns the service result without inventing missing fields.
 - `tests-support/fake-adapters.mjs` provides controllable in-memory session, tools, token-meter, and KV-table fakes for engine tests.
 
-Real DSH Host integration, crash injection against the actual backend, and lifecycle tests are scheduled in M0-6/M0-7. The adapter unit tests use fake DSH services and a fake KV table; they do not claim the production plugin has already switched to the new engine.
+## Owner API and workbench (M0-5)
+
+`host/core-service.js` composes the new engine for one project. On plugin start it opens `dsh_session_matrix_next_core` through the DSH storage-domain adapter, recovers the project aggregate, creates the default project with the idempotent `bootstrap-project` operation if absent, and exposes one `ProjectActor`. `bootstrap()` returns the project, revision, event sequence, snapshot, outbox, and timers. `listSessions()` delegates to the session adapter. `submitCommand()` accepts only the owner allowlist, requires a non-negative integer `expectedRevision`, and forces the actor to `{ kind: 'owner', id: 'owner' }`; it never trusts a client-supplied actor.
+
+The owner-only HTTP routes are:
+
+- `GET /session-matrix-next/api/core/bootstrap`
+- `GET /session-matrix-next/api/core/sessions`
+- `POST /session-matrix-next/api/core/commands`
+
+A command body is `{ type, operationId, expectedRevision, payload }`. The allowlist covers objective creation, seat binding, and work-item create/ready/assign/gateResolve/unblock/cancel/supersede. Conflicts such as `stale_revision` and `operation_conflict` map to HTTP 409, owner violations to 403, missing or unknown commands to 400/404, and an unavailable engine to 503. The legacy routes and the legacy goals/tasks panel remain available.
+
+`client.js` now renders two tabs. The default "工作台" tab loads `/core/bootstrap` and `/core/sessions`, shows the default project, a work-item state rail grouped by lifecycle state, objective cards with their work items, bound seats, and runs/pending deliveries. It supports:
+
+- Creating an objective.
+- Adding a work item with a title, one acceptance criterion, and an optional required role.
+- Binding a top-level, unbound DSH session as a seat with one or more roles (the UI submits one `member` role by default until edited).
+- Assigning a `ready` work item to an eligible seat. Assignment creates a queued `execute` run and a pending `run.deliver` outbox effect, which the M0-5 page displays but does not deliver.
+
+Every command uses the latest bootstrap revision and a fresh UI-generated `operationId`; success reloads bootstrap and the session list, and a stale-revision or operation-conflict error triggers a reload before showing the conflict. The legacy "目标与任务" tab keeps the original goal/task operations and data. The update banner is shared across both tabs.
+
+The page follows the `ui-motion` and `unslop` skills: a transform-only 220ms segmented-tab indicator, 4px spacing, one brand accent, semantic state dots, primary-action hierarchy, and explicit empty, loading, and error states. Details and measured acceptance results are in `docs/UI-MOTION.md`.
+
+### M0-5 verification
+
+The core domain was exercised in a real DSH `0.4.0-alpha.1` Host in an isolated profile, not only against the fake adapters. The browser flow bound an existing top-level session as a seat, created an objective and a work item, assigned the item, and saw a queued run with a pending `run.deliver` effect. The core storage file contained the default project aggregate with revision 5, and the item/run/seat remained after a browser reload. A goal and a task were also created in the legacy tab and the task was cycled through its statuses. The shell was checked at 375, 768, and 1280 widths with no horizontal overflow and no console errors. Raw browser verification records and the local-install update-banner caveat are in `docs/VERIFICATION-M0-5.md`.
+
+The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; crash injection against the actual backend and lifecycle checks (install, uninstall, hot reload) remain in M0-6/M0-7.

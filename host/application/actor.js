@@ -112,6 +112,10 @@ export class ProjectActor {
     await this.store.open()
   }
 
+  async ensureLoaded() {
+    await this.store.ensureLoaded()
+  }
+
   revision() {
     return this.store.current().commitSeq
   }

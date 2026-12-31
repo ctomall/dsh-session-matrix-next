@@ -110,7 +110,7 @@ test('ProjectActor commits and recovers through the DSH table storage adapter', 
 })
 
 test('DshSessionAdapter maps DSH sessionController requests and signals', async () => {
-  const calls = { create: [], prompt: [], resumeQueue: [], state: [], wait: [], cancel: [] }
+  const calls = { create: [], prompt: [], resumeQueue: [], state: [], wait: [], cancel: [], list: [] }
   const controller = {
     async create(request) {
       calls.create.push(request)
@@ -135,6 +135,10 @@ test('DshSessionAdapter maps DSH sessionController requests and signals', async 
     async cancel(request) {
       calls.cancel.push(request)
       return { accepted: true }
+    },
+    async list(request, signal) {
+      calls.list.push({ request, signal })
+      return { items: [] }
     },
   }
   const adapter = new DshSessionAdapter(controller)
@@ -196,6 +200,11 @@ test('DshSessionAdapter maps DSH sessionController requests and signals', async 
   assert.deepEqual(calls.resumeQueue[0], { sessionId: 'session_1' })
   assert.deepEqual(calls.cancel[0], { sessionId: 'session_1' })
 
+  const listed = await adapter.listSessions()
+  assert.deepEqual(listed, { items: [] })
+  assert.deepEqual(calls.list[0].request, {})
+  assert.ok(calls.list[0].signal instanceof AbortSignal)
+
   await assert.rejects(
     () => adapter.promptText({ sessionId: 'session_1', text: 'x', mode: 'bad' }),
     /mode/,
@@ -220,6 +229,7 @@ test('FakeSessionAdapter provides a controllable session port for tests', async 
   assert.equal((await fake.wait({ sessionId: created.sessionId })).reason, 'input-required')
   await fake.cancel(created.sessionId)
   assert.equal((await fake.state(created.sessionId)).running, false)
+  assert.equal((await fake.listSessions()).items.length, 1)
   assert.equal(fake.calls.some(call => call.method === 'promptText'), true)
 })
 

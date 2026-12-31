@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-const CONTROLLER_METHODS = ['create', 'prompt', 'resumeQueue', 'state', 'wait', 'cancel']
+const CONTROLLER_METHODS = ['create', 'prompt', 'resumeQueue', 'state', 'wait', 'cancel', 'list']
 const CREATE_FIELDS = ['workspaceId', 'cwd', 'sessionId', 'agentPreset']
 const WAIT_FIELDS = ['timeoutMs', 'afterSeq', 'maxMessages']
 
@@ -80,6 +80,10 @@ export class DshSessionAdapter {
   async resumeQueue(sessionId) {
     requireNonEmptyString(sessionId, 'sessionId')
     return this.sessionController.resumeQueue({ sessionId })
+  }
+
+  async listSessions({ signal } = {}) {
+    return this.sessionController.list({}, normalizeSignal(signal))
   }
 
   async state(sessionId, { signal } = {}) {

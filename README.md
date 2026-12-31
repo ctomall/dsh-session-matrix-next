@@ -4,6 +4,8 @@
 
 > 这是独立的新包、新存储域和新主面板入口；不会覆盖已安装的旧会话矩阵插件。
 
+> **开发进展（main）：** 最新的 GitHub Release 仍为 v0.1.1。`main` 已加入 M0 核心引擎与“工作台”标签页（默认项目、目标、工作项、会话席位、运行/待投递与手动分派），但尚未作为新版本发布；分派目前只生成排队的 `run.deliver`，尚未自动投递到会话。下面的安装命令安装的是已发布 v0.1.1。
+
 ## 功能
 
 - 设置目标：标题、可选说明、创建时间与修改时间。
@@ -34,7 +36,7 @@ dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COM
 要求：
 
 - DSH `0.4.0-alpha.1`
-- 目标/任务页面由 Host 与 Web Client 两半组成
+- 面板由 Host 与 Web Client 两半组成
 - 在线升级通过 DSH 的 pluginManager 完成，建议开启 HMR；没有 HMR 时，升级结果会明确提示需要重启 DSH
 
 ## 更新
@@ -61,6 +63,8 @@ dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COM
 
 首版的安装与真实一键升级验证记录见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。面板效果：
 
+M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICATION-M0-5.md](docs/VERIFICATION-M0-5.md)，界面动效与 unslop 记录见 [docs/UI-MOTION.md](docs/UI-MOTION.md)。
+
 ![目标与任务面板](docs/plugin-panel.png)
 
 发现新版本并等待一键升级：
@@ -75,7 +79,7 @@ dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COM
 
 ## 安全与权限
 
-- 页面 API 仅 owner 可访问；其他身份无法读取或修改目标/任务。
+- 面板 API（目标/任务与工作台）仅 owner 可访问；其他身份无法读取或修改。
 - 不读取或写入其他插件的存储域；不修改 DSH 会话日志。
 - 更新只使用本仓库 Release 中的版本号、完整 commit；不会执行任意下载脚本。
 - 不自动升级：必须点击页面上的“一键升级”。

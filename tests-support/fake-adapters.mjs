@@ -14,6 +14,34 @@ export class FakeKvTable {
   }
 }
 
+export class FakeStorageDomain {
+  constructor() {
+    this.opened = []
+    this.closed = 0
+    this.units = new Map()
+  }
+
+  async open(spec) {
+    this.opened.push(spec)
+    const tables = new Map()
+    for (const tableName of Object.keys(spec.tables ?? {})) {
+      tables.set(tableName, new FakeKvTable())
+    }
+    this.units.set(spec.name, tables)
+    return {
+      name: spec.name,
+      table(name) {
+        const table = tables.get(name)
+        if (table === undefined) throw new Error('table 不存在：' + name)
+        return table
+      },
+      close: async () => {
+        this.closed += 1
+      },
+    }
+  }
+}
+
 export class FakeSessionAdapter {
   constructor() {
     this.sessions = new Map()
@@ -28,6 +56,7 @@ export class FakeSessionAdapter {
     if (this.sessions.has(sessionId)) throw new Error('session 已存在：' + sessionId)
     this.sessions.set(sessionId, {
       id: sessionId,
+      cwd: request.cwd,
       state: { cursor: 0, active: true, running: false, queue: null, pendingInput: [] },
       prompts: [],
     })
@@ -51,6 +80,20 @@ export class FakeSessionAdapter {
     this.calls.push({ method: 'resumeQueue', sessionId })
     this.requireSession(sessionId)
     return { accepted: true }
+  }
+
+  async listSessions() {
+    this.calls.push({ method: 'listSessions' })
+    return {
+      items: [...this.sessions.values()].map(session => ({
+        sessionId: session.id,
+        updatedAt: 0,
+        running: session.state.running,
+        blank: false,
+        agentAvailable: true,
+        ...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+      })),
+    }
   }
 
   async state(sessionId) {

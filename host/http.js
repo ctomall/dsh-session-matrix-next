@@ -3,6 +3,37 @@ import { PluginError } from './state.js'
 export const API_BASE = '/session-matrix-next/api'
 const MAX_JSON_BYTES = 256 * 1024
 
+const CORE_CONFLICT_CODES = new Set([
+  'stale_revision',
+  'operation_conflict',
+  'invalid_transition',
+  'dependencies_unmet',
+  'active_run_exists',
+  'duplicate',
+  'duplicate_project',
+  'seat_conflict',
+  'sequence_gap',
+  'duplicate_operation',
+  'project_not_created',
+  'duplicate_event_id',
+  'duplicate_effect',
+  'duplicate_timer',
+])
+
+const CORE_BAD_REQUEST_CODES = new Set([
+  'unknown_command',
+  'invalid_command',
+  'invalid_payload',
+  'wrong_project',
+  'role_mismatch',
+  'reviewer_not_independent',
+  'invalid_event',
+  'empty_commit',
+])
+
+const CORE_NOT_FOUND_CODES = new Set(['not_found'])
+const CORE_SERVER_CODES = new Set(['invariant_violation', 'operation_missing', 'invalid_aggregate'])
+
 function sendJson(response, status, body) {
   if (response.writableEnded) return
   response.writeHead(status, {
@@ -21,12 +52,21 @@ function statusFor(error) {
     if (error.code.startsWith('update_manifest_')) return 502
     return 400
   }
+  const code = typeof error?.code === 'string' ? error.code : ''
+  if (code === 'not_owner_command') return 403
+  if (code === 'core_unavailable') return 503
+  if (CORE_NOT_FOUND_CODES.has(code)) return 404
+  if (CORE_CONFLICT_CODES.has(code)) return 409
+  if (CORE_BAD_REQUEST_CODES.has(code)) return 400
+  if (CORE_SERVER_CODES.has(code)) return 500
   return 500
 }
 
 function errorBody(error) {
-  const code = error instanceof PluginError ? error.code : 'internal_error'
-  return { ok: false, error: { code, message: error?.message ?? String(error) } }
+  const code = typeof error?.code === 'string' ? error.code : 'internal_error'
+  const detail = { code, message: error?.message ?? String(error) }
+  if (error?.details !== undefined) detail.details = error.details
+  return { ok: false, error: detail }
 }
 
 function readJson(request) {
@@ -52,12 +92,13 @@ function readJson(request) {
 }
 
 export class MatrixNextHttp {
-  constructor({ webServer, store, upgrader, logger, version }) {
+  constructor({ webServer, store, upgrader, logger, version, engine = null }) {
     this.webServer = webServer
     this.store = store
     this.upgrader = upgrader
     this.logger = logger
     this.version = version
+    this.engine = engine
     this.disposeRoute = null
   }
 
@@ -123,6 +164,29 @@ export class MatrixNextHttp {
         const { state, task } = await this.store.setTaskStatus(await readJson(request))
         sendJson(response, 200, { ok: true, data: { state, task } })
         return
+      }
+      if (path.startsWith('/core/')) {
+        if (this.engine === null) {
+          sendJson(response, 503, {
+            ok: false,
+            error: { code: 'core_unavailable', message: '核心引擎当前不可用。' },
+          })
+          return
+        }
+        if (request.method === 'GET' && path === '/core/bootstrap') {
+          const data = await this.engine.bootstrap()
+          sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
+          return
+        }
+        if (request.method === 'GET' && path === '/core/sessions') {
+          sendJson(response, 200, { ok: true, data: await this.engine.listSessions() })
+          return
+        }
+        if (request.method === 'POST' && path === '/core/commands') {
+          const command = await readJson(request)
+          sendJson(response, 200, { ok: true, data: await this.engine.submitCommand(command) })
+          return
+        }
       }
       if (request.method === 'GET' && path === '/update') {
         const force = url.searchParams.get('force') === '1'

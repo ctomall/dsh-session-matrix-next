@@ -1,0 +1,157 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
+import { MatrixNextHttp, API_BASE } from '../host/http.js'
+
+class MockResponse {
+  constructor() {
+    this.status = 0
+    this.headers = {}
+    this.body = ''
+    this.writableEnded = false
+  }
+
+  writeHead(status, headers) {
+    this.status = status
+    this.headers = headers
+  }
+
+  end(chunk = '') {
+    this.body += String(chunk)
+    this.writableEnded = true
+  }
+
+  json() {
+    return JSON.parse(this.body)
+  }
+}
+
+function getRequest(path) {
+  return { method: 'GET', url: API_BASE + path }
+}
+
+function postRequest(path, body) {
+  const request = Readable.from([Buffer.from(JSON.stringify(body))])
+  request.method = 'POST'
+  request.url = API_BASE + path
+  return request
+}
+
+function createHttp(engine, overrides = {}) {
+  return new MatrixNextHttp({
+    webServer: null,
+    store: { snapshot: () => ({ goals: [], tasks: [] }) },
+    upgrader: null,
+    logger: {},
+    version: '0.1.1',
+    engine,
+    ...overrides,
+  })
+}
+
+const owner = { principal: { kind: 'owner' } }
+
+test('core routes expose owner-only bootstrap, sessions and commands', async () => {
+  const commands = []
+  const engine = {
+    async bootstrap() {
+      return {
+        project: { id: 'project_1', name: '项目' },
+        revision: 3,
+        lastSeq: 8,
+        snapshot: { project: { id: 'project_1', name: '项目' } },
+        outbox: [],
+        timers: [],
+      }
+    },
+    async listSessions() {
+      return { items: [{ sessionId: 'session_1', running: false }] }
+    },
+    async submitCommand(command) {
+      commands.push(command)
+      return { ok: true, operationId: command.operationId, revision: 4, data: {} }
+    },
+  }
+  const http = createHttp(engine)
+
+  const bootstrapResponse = new MockResponse()
+  await http.handle(getRequest('/core/bootstrap'), bootstrapResponse, owner)
+  assert.equal(bootstrapResponse.status, 200)
+  assert.equal(bootstrapResponse.json().data.version, '0.1.1')
+  assert.equal(bootstrapResponse.json().data.revision, 3)
+
+  const sessionsResponse = new MockResponse()
+  await http.handle(getRequest('/core/sessions'), sessionsResponse, owner)
+  assert.equal(sessionsResponse.status, 200)
+  assert.equal(sessionsResponse.json().data.items[0].sessionId, 'session_1')
+
+  const command = {
+    type: 'objective.create',
+    operationId: 'op_1',
+    expectedRevision: 3,
+    payload: { title: 'Goal' },
+  }
+  const commandResponse = new MockResponse()
+  await http.handle(postRequest('/core/commands', command), commandResponse, owner)
+  assert.equal(commandResponse.status, 200)
+  assert.deepEqual(commands, [command])
+  assert.equal(commandResponse.json().data.operationId, 'op_1')
+})
+
+test('core routes keep owner checks and preserve legacy bootstrap', async () => {
+  const http = createHttp({
+    async bootstrap() {
+      return { project: null, revision: 0, lastSeq: 0, snapshot: {}, outbox: [], timers: [] }
+    },
+    async listSessions() {
+      return { items: [] }
+    },
+    async submitCommand() {
+      return { ok: true, data: {} }
+    },
+  })
+
+  const anonymous = new MockResponse()
+  await http.handle(getRequest('/core/bootstrap'), anonymous, null)
+  assert.equal(anonymous.status, 401)
+  assert.equal(anonymous.json().error.code, 'unauthenticated')
+
+  const viewer = new MockResponse()
+  await http.handle(getRequest('/core/sessions'), viewer, { principal: { kind: 'share-viewer' } })
+  assert.equal(viewer.status, 403)
+  assert.equal(viewer.json().error.code, 'owner_required')
+
+  const legacy = new MockResponse()
+  await http.handle(getRequest('/bootstrap'), legacy, owner)
+  assert.equal(legacy.status, 200)
+  assert.deepEqual(legacy.json().data.state, { goals: [], tasks: [] })
+  assert.equal(legacy.json().data.version, '0.1.1')
+})
+
+test('core error responses map command conflicts and unavailable engines', async () => {
+  const http = createHttp({
+    async bootstrap() {
+      return {}
+    },
+    async listSessions() {
+      return { items: [] }
+    },
+    async submitCommand() {
+      const error = new Error('项目 revision 已变化。')
+      error.code = 'stale_revision'
+      error.details = { expectedRevision: 1, currentRevision: 2 }
+      throw error
+    },
+  })
+  const stale = new MockResponse()
+  await http.handle(postRequest('/core/commands', { type: 'objective.create', operationId: 'op_2', expectedRevision: 1, payload: {} }), stale, owner)
+  assert.equal(stale.status, 409)
+  assert.equal(stale.json().error.code, 'stale_revision')
+  assert.deepEqual(stale.json().error.details, { expectedRevision: 1, currentRevision: 2 })
+
+  const withoutEngine = createHttp(undefined)
+  const unavailable = new MockResponse()
+  await withoutEngine.handle(getRequest('/core/bootstrap'), unavailable, owner)
+  assert.equal(unavailable.status, 503)
+  assert.equal(unavailable.json().error.code, 'core_unavailable')
+})

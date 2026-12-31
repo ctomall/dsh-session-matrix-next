@@ -8,6 +8,75 @@ window.__ModuleLoader__.load({
     const STATUS_LABEL = { todo: '待开始', doing: '进行中', done: '已完成' }
     const STATUS_NEXT = { todo: 'doing', doing: 'done', done: 'todo' }
 
+    const WORK_GROUPS = [
+      { id: 'pending', label: '待处理', states: ['open', 'ready'], tone: 'neutral' },
+      { id: 'assigned', label: '已分派', states: ['assigned'], tone: 'brand' },
+      { id: 'running', label: '执行中', states: ['running'], tone: 'brand' },
+      { id: 'review', label: '评审', states: ['review'], tone: 'warn' },
+      { id: 'attention', label: '待人工', states: ['blocked', 'waiting_human'], tone: 'warn' },
+      { id: 'done', label: '完成', states: ['done'], tone: 'success' },
+      { id: 'closed', label: '结束', states: ['cancelled', 'superseded'], tone: 'neutral' },
+    ]
+
+    const WORK_STATE = {
+      open: { label: '等待依赖', tone: 'neutral' },
+      ready: { label: '待分派', tone: 'neutral' },
+      assigned: { label: '已分派', tone: 'brand' },
+      running: { label: '执行中', tone: 'brand' },
+      review: { label: '评审中', tone: 'warn' },
+      blocked: { label: '阻塞', tone: 'error' },
+      waiting_human: { label: '待人工', tone: 'warn' },
+      done: { label: '已完成', tone: 'success' },
+      cancelled: { label: '已取消', tone: 'neutral' },
+      superseded: { label: '已取代', tone: 'neutral' },
+    }
+
+    const RUN_STATE = {
+      queued: { label: '排队', tone: 'neutral' },
+      dispatching: { label: '投递中', tone: 'brand' },
+      delivered: { label: '已投递', tone: 'brand' },
+      active: { label: '运行中', tone: 'brand' },
+      reported: { label: '已汇报', tone: 'warn' },
+      settled: { label: '已结算', tone: 'success' },
+      failed: { label: '失败', tone: 'error' },
+      cancelled: { label: '已取消', tone: 'neutral' },
+    }
+
+    const RUN_KIND = { execute: '执行', review: '评审', plan: '计划' }
+
+    function newOperationId(type) {
+      const uuid = window.crypto?.randomUUID?.() ?? (Date.now().toString(36) + Math.random().toString(36).slice(2))
+      return 'ui_' + type.replaceAll('.', '_') + '_' + String(uuid).replaceAll('-', '').slice(0, 20)
+    }
+
+    function shortSessionId(value) {
+      if (!value) return '未知会话'
+      return '…' + String(value).slice(-8)
+    }
+
+    function sessionOptionLabel(session) {
+      const title = session?.projections?.values?.title
+      return (title ? title + ' · ' : '') + shortSessionId(session?.sessionId) + (session?.running ? ' · 运行中' : '')
+    }
+
+    function sortByCreatedAt(items) {
+      return [...items].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || String(a.id ?? '').localeCompare(String(b.id ?? '')))
+    }
+
+    function friendlyFailure(error, fallback) {
+      const message = typeof error?.message === 'string' ? error.message.trim() : ''
+      if (!message || error instanceof TypeError) return fallback
+      return message
+    }
+
+    function uniqueRoles(seats) {
+      const roles = new Set()
+      for (const seat of seats) {
+        for (const role of seat.roles ?? []) roles.add(role)
+      }
+      return [...roles].sort()
+    }
+
     function apiUrl(path) {
       const page = new URL('./', window.location.href)
       const base = new URL('session-matrix-next/api', page).href.replace(/\/$/, '')
@@ -40,74 +109,155 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-      .smn-root { box-sizing: border-box; width: 100%; max-width: 1040px; margin: 0 auto; padding: 24px 28px 48px; color: var(--dsw-alias-label-primary); font-family: inherit; background: var(--dsw-alias-bg-base); }
+      .smn-root { --smn-ease: cubic-bezier(0.22, 1, 0.36, 1); box-sizing: border-box; width: 100%; max-width: 1160px; margin: 0 auto; padding: 24px 32px 48px; color: var(--dsw-alias-label-primary); font-family: inherit; background: var(--dsw-alias-bg-base); }
+      .smn-root *, .smn-root *::before, .smn-root *::after { box-sizing: border-box; }
       .smn-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
       .smn-head-copy { min-width: 0; flex: 1 1 420px; }
-      .smn-eyebrow { margin-bottom: 4px; font-size: 10px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
-      .smn-title { margin: 0; font-size: 22px; font-weight: 680; line-height: 1.25; letter-spacing: .01em; }
-      .smn-sub { max-width: 720px; margin: 5px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
+      .smn-eyebrow { margin: 0 0 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+      .smn-title { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: 0; }
+      .smn-sub { max-width: 720px; margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
       .smn-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .smn-version { display: inline-flex; align-items: center; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; color: var(--dsw-alias-label-secondary); font-size: 11px; white-space: nowrap; }
-      .smn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 7px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.2; cursor: pointer; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+      .smn-version { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .smn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color 150ms var(--smn-ease), border-color 150ms var(--smn-ease), color 150ms var(--smn-ease), transform 150ms var(--smn-ease); }
       .smn-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+      .smn-btn:active:not(:disabled) { transform: scale(.98); }
       .smn-btn:disabled { opacity: .45; cursor: not-allowed; }
-      .smn-btn.primary { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, var(--dsw-alias-bg-layer-1)); font-weight: 650; }
+      .smn-btn.primary { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, var(--dsw-alias-bg-layer-1)); font-weight: 600; }
       .smn-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, var(--dsw-alias-bg-layer-2)); }
       .smn-btn.quiet { border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
       .smn-btn.quiet:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent); color: var(--dsw-alias-label-primary); }
-      .smn-btn:focus-visible, .smn-input:focus-visible, .smn-status:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-      .smn-update { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 11px 13px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 58%, var(--dsw-alias-border-l1)); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 7%, transparent); color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.5; }
+      .smn-btn:focus-visible, .smn-input:focus-visible, .smn-select:focus-visible, .smn-status:focus-visible, .smn-tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-tabs { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 360px); margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-tab-indicator { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); transition: transform 220ms var(--smn-ease); will-change: transform; }
+      .smn-tab { position: relative; z-index: 1; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; cursor: pointer; transition: color 150ms var(--smn-ease); }
+      .smn-tab[aria-selected="true"] { color: var(--dsw-alias-label-primary); }
+      .smn-update { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }
       .smn-update-copy { flex: 1 1 300px; min-width: 0; }
-      .smn-update-title { font-weight: 650; }
-      .smn-update-note { margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
+      .smn-update-title { font-weight: 600; }
+      .smn-update-note { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
       .smn-update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .smn-update .smn-btn.primary { border-color: var(--dsw-alias-state-warn-primary); background: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-bg-base); }
+      .smn-update.attention { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 58%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 7%, var(--dsw-alias-bg-layer-1)); }
+      .smn-update.attention .smn-btn.primary { border-color: var(--dsw-alias-state-warn-primary); background: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-bg-base); }
       .smn-update.error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 58%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent); }
-      .smn-update-note { overflow-wrap: anywhere; }
-      .smn-notice, .smn-error { margin-top: 12px; padding: 9px 11px; border-radius: 9px; font-size: 12px; line-height: 1.45; }
+      .smn-notice, .smn-error { margin-top: 12px; padding: 8px 12px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
       .smn-notice { border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-border-l1)); color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 6%, transparent); }
       .smn-error { border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-border-l1)); color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 6%, transparent); }
-      .smn-card { margin-top: 14px; padding: 15px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 13px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-card, .smn-goal { margin-top: 16px; padding: 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
       .smn-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-      .smn-card-title { margin: 0; font-size: 14px; line-height: 1.4; font-weight: 650; }
-      .smn-muted { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
-      .smn-goal-form { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; margin-top: 11px; }
+      .smn-card-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .smn-muted { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-goal-form { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
       .smn-goal-form .smn-input { flex: 1 1 210px; min-width: 0; }
       .smn-goal-form .smn-input.note { flex: 1 1 260px; }
-      .smn-input { box-sizing: border-box; width: 100%; min-height: 34px; padding: 8px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.35; }
+      .smn-input, .smn-select { width: 100%; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.35; }
       .smn-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .85; }
-      .smn-goal { margin-top: 12px; padding: 14px 16px 13px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 13px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-input:disabled, .smn-select:disabled { opacity: .55; cursor: not-allowed; }
       .smn-goal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
       .smn-goal-copy { min-width: 0; }
-      .smn-goal-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 650; overflow-wrap: anywhere; }
+      .smn-goal-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
       .smn-goal-note { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-      .smn-goal-progress { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11.5px; white-space: nowrap; }
-      .smn-progress { height: 4px; margin-top: 10px; overflow: hidden; border-radius: 99px; background: var(--dsw-alias-bg-layer-2); }
-      .smn-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--dsw-alias-state-success-primary); transition: width .2s ease; }
-      .smn-task-list { margin: 11px 0 0; padding: 0; list-style: none; }
-      .smn-task { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-goal-progress { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .smn-progress { height: 4px; margin-top: 12px; overflow: hidden; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); }
+      .smn-progress > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--dsw-alias-state-success-primary); transform-origin: left center; transition: transform 200ms var(--smn-ease); }
+      .smn-task-list, .smn-wb-items, .smn-wb-list { margin: 12px 0 0; padding: 0; list-style: none; }
+      .smn-task { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-task-title { min-width: 0; flex: 1 1 auto; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-task-title.done { color: var(--dsw-alias-label-secondary); text-decoration: line-through; }
-      .smn-status { flex: none; min-width: 64px; padding: 3px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 10.5px; line-height: 1.2; cursor: pointer; }
+      .smn-status { flex: none; min-width: 64px; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 1.2; cursor: pointer; transition: background-color 150ms var(--smn-ease); }
       .smn-status:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
       .smn-status:disabled { opacity: .5; cursor: not-allowed; }
       .smn-status.doing { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); }
       .smn-status.done { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 7%, transparent); }
-      .smn-task-form { display: flex; gap: 8px; margin-top: 10px; }
-      .smn-task-form .smn-input { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 7px 8px; font-size: 12px; }
-      .smn-task-form .smn-btn { min-height: 32px; flex: none; font-size: 12px; }
-      .smn-empty { margin: 16px 0 0; padding: 18px 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
-      .smn-foot { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.55; }
-      .smn-loading { margin-top: 18px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+      .smn-task-form { display: flex; gap: 8px; margin-top: 12px; }
+      .smn-task-form .smn-input { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 8px 12px; font-size: 12px; }
+      .smn-task-form .smn-btn { min-height: 36px; flex: none; font-size: 12px; }
+      .smn-empty { margin: 16px 0 0; padding: 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
+      .smn-foot { margin-top: 24px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-loading { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+      .smn-wb { margin-top: 16px; }
+      .smn-wb-overview { padding: 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-wb-overview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      .smn-wb-kicker { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; }
+      .smn-wb-project-name { margin: 4px 0 0; font-size: 20px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+      .smn-wb-project-meta { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-wb-flow { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-wb-flow-cap { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+      .smn-wb-flow-title { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; }
+      .smn-wb-flow-total { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+      .smn-wb-flow-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 16px 12px; }
+      .smn-wb-flow-step { min-width: 0; }
+      .smn-wb-flow-label { display: flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+      .smn-wb-flow-count { display: block; margin-top: 4px; font-size: 22px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+      .smn-wb-flow-step[data-empty="true"] .smn-wb-flow-count { color: var(--dsw-alias-label-secondary); opacity: .55; }
+      .smn-wb-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
+      .smn-wb-main, .smn-wb-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+      .smn-wb-panel { padding: 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-wb-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .smn-wb-panel-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .smn-wb-panel-meta { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .smn-wb-objective-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 8px; margin-top: 12px; }
+      .smn-wb-item-form { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.5fr) minmax(120px, .7fr) auto; gap: 8px; margin-top: 12px; }
+      .smn-wb-item-form .smn-input, .smn-wb-item-form .smn-select { min-height: 36px; padding: 8px 12px; font-size: 12px; }
+      .smn-wb-objective-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+      .smn-wb-objective-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+      .smn-wb-objective-brief { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-wb-objective-progress { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .smn-wb-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-wb-item-main { flex: 1 1 280px; min-width: 0; }
+      .smn-wb-item-titlewrap { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+      .smn-wb-item-title { min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-wb-item-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 4px 0 0 16px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-wb-item-acceptance { min-width: 0; max-width: 480px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .smn-wb-item-side { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; flex-wrap: wrap; }
+      .smn-wb-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-select-compact { flex: 0 1 160px; width: auto; max-width: 160px; min-height: 32px; padding: 6px 28px 6px 8px; font-size: 12px; }
+      .smn-wb-empty { margin-top: 12px; padding: 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
+      .smn-wb-empty-line { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-wb-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
+      .smn-wb-item-titlewrap .smn-wb-dot { margin-top: 5px; }
+      .smn-wb-run > .smn-wb-dot { margin-top: 5px; }
+      .smn-wb-dot.tone-neutral { background: var(--dsw-alias-label-secondary); }
+      .smn-wb-dot.tone-brand { background: var(--dsw-alias-brand-primary); }
+      .smn-wb-dot.tone-success { background: var(--dsw-alias-state-success-primary); }
+      .smn-wb-dot.tone-warn { background: var(--dsw-alias-state-warn-primary); }
+      .smn-wb-dot.tone-error { background: var(--dsw-alias-state-error-primary); }
+      .smn-wb-list-row, .smn-wb-run { padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-wb-list-title { font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-wb-list-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-wb-stack-form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+      .smn-wb-role-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+      .smn-wb-actions { display: flex; gap: 8px; margin-top: 12px; }
+      .smn-wb-run { display: flex; align-items: flex-start; gap: 8px; }
+      .smn-wb-run-main { flex: 1 1 auto; min-width: 0; }
+      .smn-wb-run-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-wb-run-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-wb-note { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      @media (max-width: 900px) {
+        .smn-wb-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-wb-flow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .smn-wb-objective-form, .smn-wb-item-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+        .smn-wb-objective-form .smn-btn, .smn-wb-item-form .smn-btn { grid-column: 1 / -1; justify-self: start; }
+      }
       @media (max-width: 640px) {
-        .smn-root { padding: 18px 14px 36px; }
-        .smn-title { font-size: 20px; }
-        .smn-card, .smn-goal { padding: 13px 12px; }
-        .smn-goal-head { flex-wrap: wrap; gap: 6px; }
-        .smn-task { flex-wrap: wrap; gap: 6px 9px; }
+        .smn-root { padding: 16px 16px 32px; }
+        .smn-title { font-size: 22px; }
+        .smn-tabs { width: 100%; }
+        .smn-card, .smn-goal, .smn-wb-overview, .smn-wb-panel { padding: 16px; border-radius: 12px; }
+        .smn-wb-flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .smn-wb-objective-form, .smn-wb-item-form, .smn-wb-role-form { grid-template-columns: minmax(0, 1fr); }
+        .smn-goal-head { flex-wrap: wrap; gap: 8px; }
+        .smn-task { flex-wrap: wrap; gap: 8px; }
         .smn-task-title { flex-basis: calc(100% - 80px); }
         .smn-task-form { flex-wrap: wrap; }
         .smn-task-form .smn-btn { width: 100%; }
+        .smn-goal-form .smn-input, .smn-goal-form .smn-input.note { flex-basis: 100%; }
+        .smn-wb-item-side { width: 100%; }
+        .smn-select-compact { flex: 1 1 160px; max-width: none; }
+        .smn-wb-item-acceptance { max-width: 100%; overflow: visible; white-space: normal; text-overflow: clip; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .smn-btn, .smn-tab, .smn-tab-indicator, .smn-progress > span, .smn-status { transition: none; }
+        .smn-btn:active:not(:disabled) { transform: none; }
       }
     `
 
@@ -131,7 +281,7 @@ window.__ModuleLoader__.load({
             h('h2', { className: 'smn-goal-title' }, goal.title),
             goal.note ? h('p', { className: 'smn-goal-note' }, goal.note) : null),
           h('span', { className: 'smn-goal-progress' }, done + ' / ' + total + ' 完成')),
-        h('div', { className: 'smn-progress', 'aria-hidden': true }, h('span', { style: { width: percent + '%' } })),
+        h('div', { className: 'smn-progress', 'aria-hidden': true }, h('span', { style: { transform: 'scaleX(' + percent / 100 + ')' } })),
         tasks.length
           ? h('ul', { className: 'smn-task-list' },
               tasks.map(task => h('li', { className: 'smn-task', key: task.id },
@@ -159,6 +309,418 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function Tabs({ active, onChange }) {
+      return h('div', { className: 'smn-tabs', role: 'tablist', 'aria-label': '插件页面' },
+        h('span', {
+          className: 'smn-tab-indicator',
+          'aria-hidden': true,
+          style: { transform: 'translateX(' + (active === 'workbench' ? 0 : 100) + '%)' },
+        }),
+        h('button', {
+          type: 'button',
+          role: 'tab',
+          id: 'smn-tab-workbench',
+          className: 'smn-tab',
+          'aria-selected': active === 'workbench',
+          'aria-controls': 'smn-panel-workbench',
+          onClick: () => onChange('workbench'),
+        }, '工作台'),
+        h('button', {
+          type: 'button',
+          role: 'tab',
+          id: 'smn-tab-goals',
+          className: 'smn-tab',
+          'aria-selected': active === 'goals',
+          'aria-controls': 'smn-panel-goals',
+          onClick: () => onChange('goals'),
+        }, '目标与任务'))
+    }
+
+    function StateRail({ workItems }) {
+      const counts = {}
+      for (const item of workItems) counts[item.state] = (counts[item.state] ?? 0) + 1
+      return h('section', { className: 'smn-wb-flow', 'aria-label': '工作项状态' },
+        h('div', { className: 'smn-wb-flow-cap' },
+          h('span', { className: 'smn-wb-flow-title' }, '工作项状态'),
+          h('span', { className: 'smn-wb-flow-total' }, workItems.length + ' 项')),
+        h('div', { className: 'smn-wb-flow-grid' },
+          WORK_GROUPS.map(group => {
+            const count = group.states.reduce((sum, state) => sum + (counts[state] ?? 0), 0)
+            return h('div', { key: group.id, className: 'smn-wb-flow-step', 'data-empty': count === 0 ? 'true' : 'false' },
+              h('span', { className: 'smn-wb-flow-label' },
+                h('span', { className: 'smn-wb-dot tone-' + group.tone, 'aria-hidden': true }),
+                group.label),
+              h('span', { className: 'smn-wb-flow-count' }, String(count)))
+          })))
+    }
+
+    function WorkItemRow({ item, seats, runsById, outbox, busy, onAssign }) {
+      const [seatId, setSeatId] = useState('')
+      const state = WORK_STATE[item.state] ?? { label: item.state, tone: 'neutral' }
+      const seat = item.seatId ? seats.find(candidate => candidate.id === item.seatId) : null
+      const eligibleSeats = seats.filter(candidate => !item.requiredRole || (candidate.roles ?? []).includes(item.requiredRole))
+      const itemRuns = (item.runIds ?? []).map(id => runsById.get(id)).filter(Boolean)
+      const run = itemRuns[itemRuns.length - 1] ?? null
+      const pendingDelivery = run !== null && outbox.some(effect => effect.payload?.runId === run.id && (effect.state === 'pending' || effect.state === 'inflight'))
+      const acceptance = (item.acceptanceCriteria ?? []).join(' · ')
+
+      async function assign() {
+        if (!seatId || busy) return
+        await onAssign(item.id, seatId)
+      }
+
+      return h('li', { className: 'smn-wb-item' },
+        h('div', { className: 'smn-wb-item-main' },
+          h('div', { className: 'smn-wb-item-titlewrap' },
+            h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
+            h('span', { className: 'smn-wb-item-title' }, item.title)),
+          h('div', { className: 'smn-wb-item-meta' },
+            h('span', null, state.label),
+            item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+            acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
+            run ? h('span', null, '运行 ' + (RUN_STATE[run.state]?.label ?? run.state) + (pendingDelivery ? ' · 待投递' : '')) : null,
+            item.seatId ? h('span', null, '席位 ' + (seat?.label ?? item.seatId)) : null)),
+        item.state === 'ready'
+          ? h('div', { className: 'smn-wb-item-side' },
+              eligibleSeats.length
+                ? h(React.Fragment, null,
+                    h('select', {
+                      className: 'smn-select smn-select-compact',
+                      value: seatId,
+                      disabled: busy,
+                      'aria-label': '为 ' + item.title + ' 选择席位',
+                      onChange: event => setSeatId(event.target.value),
+                    },
+                    h('option', { value: '' }, '选择席位'),
+                    eligibleSeats.map(candidate => h('option', { key: candidate.id, value: candidate.id }, candidate.label))),
+                    h('button', {
+                      type: 'button',
+                      className: 'smn-btn',
+                      disabled: busy || !seatId,
+                      onClick: assign,
+                    }, '分派'))
+                : h('span', { className: 'smn-wb-hint' }, item.requiredRole ? '没有匹配角色的席位' : '先绑定席位'))
+          : null)
+    }
+
+    function ObjectiveCard({ objective, workItems, seats, runsById, outbox, roles, busy, onAddWorkItem, onAssign }) {
+      const [title, setTitle] = useState('')
+      const [acceptance, setAcceptance] = useState('')
+      const [requiredRole, setRequiredRole] = useState('')
+      const done = workItems.filter(item => item.state === 'done').length
+      const total = workItems.length
+      const percent = total ? Math.round((done / total) * 100) : 0
+
+      async function submit(event) {
+        event.preventDefault()
+        const nextTitle = title.trim()
+        const nextAcceptance = acceptance.trim()
+        if (!nextTitle || !nextAcceptance || busy) return
+        const ok = await onAddWorkItem(objective.id, {
+          title: nextTitle,
+          acceptance: nextAcceptance,
+          requiredRole: requiredRole || null,
+        })
+        if (ok) {
+          setTitle('')
+          setAcceptance('')
+          setRequiredRole('')
+        }
+      }
+
+      return h('section', { className: 'smn-wb-panel', 'aria-label': '工作目标：' + objective.title },
+        h('div', { className: 'smn-wb-objective-head' },
+          h('div', { className: 'smn-wb-objective-copy' },
+            h('h3', { className: 'smn-wb-objective-title' }, objective.title),
+            objective.brief ? h('p', { className: 'smn-wb-objective-brief' }, objective.brief) : null),
+          h('span', { className: 'smn-wb-objective-progress' }, done + ' / ' + total + ' 完成')),
+        h('div', { className: 'smn-progress', 'aria-hidden': true }, h('span', { style: { transform: 'scaleX(' + percent / 100 + ')' } })),
+        total
+          ? h('ul', { className: 'smn-wb-items' },
+              workItems.map(item => h(WorkItemRow, {
+                key: item.id,
+                item,
+                seats,
+                runsById,
+                outbox,
+                busy,
+                onAssign,
+              })))
+          : h('p', { className: 'smn-wb-empty-line' }, '这个目标还没有工作项。'),
+        h('form', { className: 'smn-wb-item-form', onSubmit: submit },
+          h('input', {
+            className: 'smn-input',
+            value: title,
+            maxLength: 160,
+            disabled: busy,
+            placeholder: '工作项标题',
+            'aria-label': '工作项标题',
+            onChange: event => setTitle(event.target.value),
+          }),
+          h('input', {
+            className: 'smn-input',
+            value: acceptance,
+            maxLength: 500,
+            disabled: busy,
+            placeholder: '验收标准',
+            'aria-label': '验收标准',
+            onChange: event => setAcceptance(event.target.value),
+          }),
+          h('select', {
+            className: 'smn-select',
+            value: requiredRole,
+            disabled: busy,
+            'aria-label': '角色要求',
+            onChange: event => setRequiredRole(event.target.value),
+          },
+          h('option', { value: '' }, '不限角色'),
+          roles.map(role => h('option', { key: role, value: role }, role))),
+          h('button', {
+            className: 'smn-btn',
+            type: 'submit',
+            disabled: busy || !title.trim() || !acceptance.trim(),
+          }, '添加工作项')))
+    }
+
+    function SeatPanel({ seats, sessions, sessionsLoading, sessionsError, busy, onBindSeat }) {
+      const [sessionId, setSessionId] = useState('')
+      const [label, setLabel] = useState('')
+      const [rolesText, setRolesText] = useState('member')
+      const items = sessions?.items ?? []
+      const sessionById = new Map(items.map(session => [session.sessionId, session]))
+      const boundSessionIds = new Set(seats.map(seat => seat.sessionId))
+      const candidates = items.filter(session => !session.parentSessionId && !session.origin && !boundSessionIds.has(session.sessionId))
+      const roles = [...new Set(rolesText.split(/[,，\n]+/).map(role => role.trim()).filter(Boolean))]
+
+      async function submit(event) {
+        event.preventDefault()
+        const nextLabel = label.trim()
+        if (!sessionId || !nextLabel || roles.length === 0 || busy) return
+        const ok = await onBindSeat({ sessionId, label: nextLabel, roles })
+        if (ok) {
+          setSessionId('')
+          setLabel('')
+          setRolesText('member')
+        }
+      }
+
+      return h('section', { className: 'smn-wb-panel', 'aria-label': '会话席位' },
+        h('div', { className: 'smn-wb-panel-head' },
+          h('h3', { className: 'smn-wb-panel-title' }, '会话席位'),
+          h('span', { className: 'smn-wb-panel-meta' }, seats.length + ' 个')),
+        seats.length
+          ? h('ul', { className: 'smn-wb-list' },
+              seats.map(seat => {
+                const session = sessionById.get(seat.sessionId)
+                const title = session?.projections?.values?.title
+                return h('li', { key: seat.id, className: 'smn-wb-list-row' },
+                  h('div', { className: 'smn-wb-list-title' }, seat.label),
+                  h('div', { className: 'smn-wb-list-meta' },
+                    (title ? title + ' · ' : '') + shortSessionId(seat.sessionId) + ' · ' + seat.roles.join(', ')))
+              }))
+          : h('p', { className: 'smn-wb-empty' }, '还没有席位。绑定一个普通 DSH 会话后，才能把工作项分派给它。'),
+        sessionsError ? h('div', { className: 'smn-error', role: 'alert' }, sessionsError) : null,
+        h('form', { className: 'smn-wb-stack-form', onSubmit: submit },
+          h('select', {
+            className: 'smn-select',
+            value: sessionId,
+            disabled: busy || sessionsLoading || candidates.length === 0,
+            'aria-label': '选择要绑定的 DSH 会话',
+            onChange: event => setSessionId(event.target.value),
+          },
+          h('option', { value: '' }, sessionsLoading ? '读取会话中…' : candidates.length ? '选择 DSH 会话' : '没有可绑定的会话'),
+          candidates.map(session => h('option', { key: session.sessionId, value: session.sessionId }, sessionOptionLabel(session)))),
+          h('div', { className: 'smn-wb-role-form' },
+            h('input', {
+              className: 'smn-input',
+              value: label,
+              maxLength: 80,
+              disabled: busy,
+              placeholder: '席位名称',
+              'aria-label': '席位名称',
+              onChange: event => setLabel(event.target.value),
+            }),
+            h('input', {
+              className: 'smn-input',
+              value: rolesText,
+              maxLength: 200,
+              disabled: busy,
+              placeholder: '角色，例如 backend, review',
+              'aria-label': '席位角色',
+              onChange: event => setRolesText(event.target.value),
+            })),
+          h('button', {
+            className: 'smn-btn',
+            type: 'submit',
+            disabled: busy || !sessionId || !label.trim() || roles.length === 0,
+          }, '绑定席位')))
+    }
+
+    function RunPanel({ runs, workItemsById, seatsById, outbox }) {
+      const sorted = sortByCreatedAt(runs)
+      return h('section', { className: 'smn-wb-panel', 'aria-label': '运行与投递' },
+        h('div', { className: 'smn-wb-panel-head' },
+          h('h3', { className: 'smn-wb-panel-title' }, '运行与投递'),
+          h('span', { className: 'smn-wb-panel-meta' }, runs.length + ' 次运行')),
+        sorted.length
+          ? h('ul', { className: 'smn-wb-list' },
+              sorted.map(run => {
+                const state = RUN_STATE[run.state] ?? { label: run.state, tone: 'neutral' }
+                const item = workItemsById.get(run.workItemId)
+                const seat = seatsById.get(run.seatId)
+                const pendingDelivery = outbox.some(effect => effect.payload?.runId === run.id && (effect.state === 'pending' || effect.state === 'inflight'))
+                return h('li', { key: run.id, className: 'smn-wb-run' },
+                  h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
+                  h('div', { className: 'smn-wb-run-main' },
+                    h('div', { className: 'smn-wb-run-title' },
+                      (RUN_KIND[run.kind] ?? run.kind) + ' · ' + (item?.title ?? '未知工作项')),
+                    h('div', { className: 'smn-wb-run-meta' },
+                      state.label + (pendingDelivery ? ' · 待投递' : '') + (seat ? ' · ' + seat.label : ''))))
+              }))
+          : h('p', { className: 'smn-wb-empty-line' }, '分派工作项后，运行与待投递项会显示在这里。'))
+    }
+
+    function ObjectiveCreateForm({ busy, onCreate }) {
+      const [title, setTitle] = useState('')
+      const [brief, setBrief] = useState('')
+
+      async function submit(event) {
+        event.preventDefault()
+        const nextTitle = title.trim()
+        if (!nextTitle || busy) return
+        const ok = await onCreate(nextTitle, brief.trim())
+        if (ok) {
+          setTitle('')
+          setBrief('')
+        }
+      }
+
+      return h('form', { className: 'smn-wb-objective-form', onSubmit: submit },
+        h('input', {
+          className: 'smn-input',
+          value: title,
+          maxLength: 160,
+          disabled: busy,
+          placeholder: '目标标题',
+          'aria-label': '目标标题',
+          onChange: event => setTitle(event.target.value),
+        }),
+        h('input', {
+          className: 'smn-input',
+          value: brief,
+          maxLength: 2000,
+          disabled: busy,
+          placeholder: '一句说明（可选）',
+          'aria-label': '目标说明',
+          onChange: event => setBrief(event.target.value),
+        }),
+        h('button', {
+          className: 'smn-btn primary',
+          type: 'submit',
+          disabled: busy || !title.trim(),
+        }, '创建目标'))
+    }
+
+    function Workbench({
+      core,
+      sessions,
+      sessionsLoading,
+      sessionsError,
+      loading,
+      busy,
+      error,
+      notice,
+      onRefresh,
+      onCreateObjective,
+      onAddWorkItem,
+      onBindSeat,
+      onAssign,
+    }) {
+      const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
+      const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
+
+      if (!core) {
+        return h('div', { className: 'smn-wb' },
+          errorBlock,
+          loading ? h('div', { className: 'smn-loading' }, '正在读取工作台…') : null,
+          !loading && !error ? h('div', { className: 'smn-wb-empty' }, '还没有可用的项目数据。') : null,
+          error ? h('div', { className: 'smn-wb-actions' },
+            h('button', { className: 'smn-btn', type: 'button', disabled: busy || loading, onClick: onRefresh }, '重试')) : null,
+          noticeBlock)
+      }
+
+      const snapshot = core.snapshot ?? {}
+      const project = core.project ?? snapshot.project ?? null
+      const objectives = sortByCreatedAt(Object.values(snapshot.objectives ?? {}))
+      const workItems = sortByCreatedAt(Object.values(snapshot.workItems ?? {}))
+      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const runs = sortByCreatedAt(Object.values(snapshot.runs ?? {}))
+      const outbox = core.outbox ?? []
+      const workItemsById = new Map(workItems.map(item => [item.id, item]))
+      const seatsById = new Map(seats.map(seat => [seat.id, seat]))
+      const runsById = new Map(runs.map(run => [run.id, run]))
+      const itemsByObjective = new Map()
+      for (const item of workItems) {
+        const list = itemsByObjective.get(item.objectiveId) ?? []
+        list.push(item)
+        itemsByObjective.set(item.objectiveId, list)
+      }
+      const roles = uniqueRoles(seats)
+      const pendingDelivery = outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
+      const controlsBusy = busy || loading
+      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '')
+
+      return h('div', { className: 'smn-wb' },
+        errorBlock,
+        noticeBlock,
+        h('section', { className: 'smn-wb-overview', 'aria-label': '项目概览' },
+          h('div', { className: 'smn-wb-overview-head' },
+            h('div', { className: 'smn-wb-overview-copy' },
+              h('div', { className: 'smn-wb-kicker' }, '项目'),
+              h('h2', { className: 'smn-wb-project-name' }, project?.name ?? '默认项目'),
+              h('p', { className: 'smn-wb-project-meta' }, projectMeta)),
+            h('button', {
+              className: 'smn-btn quiet',
+              type: 'button',
+              disabled: controlsBusy,
+              onClick: onRefresh,
+            }, loading ? '刷新中…' : '刷新')),
+          h(StateRail, { workItems })),
+        h('div', { className: 'smn-wb-grid' },
+          h('div', { className: 'smn-wb-main' },
+            h('section', { className: 'smn-wb-panel', 'aria-label': '新建工作目标' },
+              h('div', { className: 'smn-wb-panel-head' },
+                h('div', {},
+                  h('h3', { className: 'smn-wb-panel-title' }, '新建工作目标'),
+                  h('p', { className: 'smn-muted' }, '先写要达成的结果，再按验收标准拆成工作项。'))),
+              h(ObjectiveCreateForm, { busy: controlsBusy, onCreate: onCreateObjective })),
+            objectives.length
+              ? objectives.map(objective => h(ObjectiveCard, {
+                  key: objective.id,
+                  objective,
+                  workItems: itemsByObjective.get(objective.id) ?? [],
+                  seats,
+                  runsById,
+                  outbox,
+                  roles,
+                  busy: controlsBusy,
+                  onAddWorkItem,
+                  onAssign,
+                }))
+              : h('div', { className: 'smn-wb-empty' }, '当前项目没有工作目标。先创建第一个目标，再为它添加工作项。')),
+          h('aside', { className: 'smn-wb-side' },
+            h(SeatPanel, {
+              seats,
+              sessions,
+              sessionsLoading,
+              sessionsError,
+              busy: controlsBusy,
+              onBindSeat,
+            }),
+            h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
+        h('p', { className: 'smn-wb-note' }, '当前工作台支持手动分派；实际投递、自动分派与独立评审会在后续版本接入。'))
+    }
+
     function MatrixNextPage() {
       const [state, setState] = useState(null)
       const [version, setVersion] = useState('')
@@ -171,6 +733,15 @@ window.__ModuleLoader__.load({
       const [update, setUpdate] = useState(null)
       const [updateBusy, setUpdateBusy] = useState(false)
       const [updateError, setUpdateError] = useState('')
+      const [tab, setTab] = useState('workbench')
+      const [core, setCore] = useState(null)
+      const [sessions, setSessions] = useState(null)
+      const [coreLoading, setCoreLoading] = useState(true)
+      const [sessionsLoading, setSessionsLoading] = useState(true)
+      const [coreBusy, setCoreBusy] = useState(false)
+      const [coreError, setCoreError] = useState('')
+      const [coreNotice, setCoreNotice] = useState('')
+      const [sessionsError, setSessionsError] = useState('')
 
       async function load() {
         setLoading(true)
@@ -180,10 +751,107 @@ window.__ModuleLoader__.load({
           setVersion(data.version ?? '')
           setError('')
         } catch (failed) {
-          setError(failed?.message ?? '读取目标/任务失败。')
+          setError(friendlyFailure(failed, '无法读取目标与任务，请检查 DSH 连接后重试。'))
         } finally {
           setLoading(false)
         }
+      }
+
+      async function loadCore() {
+        setCoreLoading(true)
+        try {
+          const data = await request('/core/bootstrap')
+          setCore(data)
+          if (data?.version) setVersion(data.version)
+          setCoreError('')
+          return true
+        } catch (failed) {
+          setCoreError(friendlyFailure(failed, '无法读取工作台，请检查 DSH 连接后重试。'))
+          return false
+        } finally {
+          setCoreLoading(false)
+        }
+      }
+
+      async function loadSessions() {
+        setSessionsLoading(true)
+        try {
+          setSessions(await request('/core/sessions'))
+          setSessionsError('')
+        } catch (failed) {
+          setSessionsError(friendlyFailure(failed, '无法读取会话列表，请检查 DSH 连接后重试。'))
+        } finally {
+          setSessionsLoading(false)
+        }
+      }
+
+      async function refreshCore() {
+        await Promise.all([loadCore(), loadSessions()])
+      }
+
+      async function submitCore(type, payload, successMessage) {
+        if (coreBusy) return false
+        if (!core) {
+          setCoreError('工作台尚未加载，请先刷新。')
+          return false
+        }
+        setCoreBusy(true)
+        setCoreNotice('')
+        setCoreError('')
+        try {
+          await request('/core/commands', {
+            method: 'POST',
+            body: JSON.stringify({
+              type,
+              operationId: newOperationId(type),
+              expectedRevision: core.revision,
+              payload,
+            }),
+          })
+          const [coreOk] = await Promise.all([loadCore(), loadSessions()])
+          setCoreNotice(successMessage)
+          if (!coreOk) setCoreError('操作已提交，但工作台刷新失败。请稍后点击刷新。')
+          return true
+        } catch (failed) {
+          const message = friendlyFailure(failed, '操作未完成，请检查 DSH 连接后重试。')
+          if (failed?.code === 'stale_revision' || failed?.code === 'operation_conflict') {
+            await Promise.all([loadCore(), loadSessions()])
+          }
+          setCoreError(message)
+          return false
+        } finally {
+          setCoreBusy(false)
+        }
+      }
+
+      async function createObjective(title, brief) {
+        return submitCore('objective.create', { title, brief, risk: 'medium' }, '工作目标已创建。')
+      }
+
+      async function addWorkItem(objectiveId, data) {
+        return submitCore('workItem.create', {
+          objectiveId,
+          title: data.title,
+          brief: '',
+          acceptanceCriteria: [data.acceptance],
+          requiredRole: data.requiredRole ?? null,
+          dependencies: [],
+          risk: 'medium',
+          requiresApproval: false,
+        }, '工作项已添加。')
+      }
+
+      async function bindSeat(data) {
+        return submitCore('seat.bind', {
+          sessionId: data.sessionId,
+          label: data.label,
+          roles: data.roles,
+          capacity: { maxRuns: 1 },
+        }, '席位已绑定。')
+      }
+
+      async function assignWorkItem(itemId, seatId) {
+        return submitCore('workItem.assign', { id: itemId, seatId }, '已分派，等待投递。')
       }
 
       async function checkUpdate(force = false) {
@@ -191,12 +859,14 @@ window.__ModuleLoader__.load({
           setUpdate(await request('/update' + (force ? '?force=1' : '')))
           setUpdateError('')
         } catch (failed) {
-          setUpdateError(failed?.message ?? '检查更新失败。')
+          setUpdateError(friendlyFailure(failed, '检查更新失败，请检查网络连接后重试。'))
         }
       }
 
       useEffect(() => {
         void load()
+        void loadCore()
+        void loadSessions()
         void checkUpdate(false)
       }, [])
 
@@ -219,7 +889,7 @@ window.__ModuleLoader__.load({
           setGoalNote('')
           setNotice('目标已创建。')
         } catch (failed) {
-          setError(failed?.message ?? '创建目标失败。')
+          setError(friendlyFailure(failed, '创建目标失败，请检查 DSH 连接后重试。'))
         } finally {
           setBusy(false)
         }
@@ -234,7 +904,7 @@ window.__ModuleLoader__.load({
           const data = await request('/tasks', { method: 'POST', body: JSON.stringify({ goalId, title }) })
           setState(data.state)
         } catch (failed) {
-          setError(failed?.message ?? '创建任务失败。')
+          setError(friendlyFailure(failed, '创建任务失败，请检查 DSH 连接后重试。'))
         } finally {
           setBusy(false)
         }
@@ -252,7 +922,7 @@ window.__ModuleLoader__.load({
           })
           setState(data.state)
         } catch (failed) {
-          setError(failed?.message ?? '更新任务状态失败。')
+          setError(friendlyFailure(failed, '更新任务状态失败，请检查 DSH 连接后重试。'))
         } finally {
           setBusy(false)
         }
@@ -262,13 +932,11 @@ window.__ModuleLoader__.load({
         if (updateBusy) return
         setUpdateBusy(true)
         setUpdateError('')
-        setNotice('')
         try {
           const data = await request('/update/apply', { method: 'POST' })
           setUpdate(data)
-          setNotice('升级已开始。DSH 插件管理器正在替换插件，页面可能会重新加载。')
         } catch (failed) {
-          setUpdateError(failed?.message ?? '启动升级失败。')
+          setUpdateError(friendlyFailure(failed, '启动升级失败，请检查 DSH 连接后重试。'))
         } finally {
           setUpdateBusy(false)
         }
@@ -292,7 +960,7 @@ window.__ModuleLoader__.load({
               h('button', { className: 'smn-btn quiet', type: 'button', disabled: updateBusy, onClick: () => void checkUpdate(true) }, '检查更新')))
         }
         if (update.inFlight) {
-          return h('div', { className: 'smn-update', role: 'status' },
+          return h('div', { className: 'smn-update attention', role: 'status' },
             h('div', { className: 'smn-update-copy' },
               h('div', { className: 'smn-update-title' }, '正在升级到 v' + update.inFlight.targetVersion + '…'),
               h('div', { className: 'smn-update-note' }, 'DSH 插件管理器正在替换插件并尝试热加载；页面可能会重新加载。')),
@@ -304,7 +972,7 @@ window.__ModuleLoader__.load({
           const applied = last.status === 'applied'
           const restart = last.status === 'restart-required'
           const failed = last.status === 'failed'
-          return h('div', { className: 'smn-update' + (failed ? ' error' : ''), role: 'status' },
+          return h('div', { className: 'smn-update' + (failed ? ' error' : restart ? ' attention' : ''), role: 'status' },
             h('div', { className: 'smn-update-copy' },
               h('div', { className: 'smn-update-title' }, failed ? '升级失败' : applied ? '已升级到 v' + last.targetVersion : restart ? '已安装 v' + last.targetVersion + '，需要重启 DSH' : '升级 ' + last.status),
               h('div', { className: 'smn-update-note' }, failed ? (last.error?.message ?? '请查看 DSH 插件管理器日志。') : applied ? '请刷新页面使用新界面。' : restart ? '插件已安装；重启 DSH 后生效。' : (last.error?.message ?? ''))),
@@ -312,7 +980,7 @@ window.__ModuleLoader__.load({
               h('button', { className: 'smn-btn quiet', type: 'button', disabled: updateBusy, onClick: () => void checkUpdate(true) }, '再次检查')))
         }
         if (update.available) {
-          return h('div', { className: 'smn-update', role: 'status' },
+          return h('div', { className: 'smn-update attention', role: 'status' },
             h('div', { className: 'smn-update-copy' },
               h('div', { className: 'smn-update-title' }, 'GitHub 上有新版本 v' + update.latest.version),
               h('div', { className: 'smn-update-note' }, '当前 v' + update.currentVersion + '，发布清单来自 GitHub Releases。')),
@@ -336,50 +1004,71 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         h('header', { className: 'smn-head' },
           h('div', { className: 'smn-head-copy' },
-            h('div', { className: 'smn-eyebrow' }, 'SESSION MATRIX NEXT'),
-            h('h1', { className: 'smn-title' }, '目标与任务'),
-            h('p', { className: 'smn-sub' }, '先写目标，再拆任务。首版聚焦目标/任务设置；自动分派、多成员协作和评审流程会在后续版本加入。')),
+            h('div', { className: 'smn-eyebrow' }, '会话矩阵 Next'),
+            h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : '目标与任务'),
+            h('p', { className: 'smn-sub' }, tab === 'workbench'
+              ? '把目标拆成带验收标准的工作项，绑定 DSH 会话席位后分派；运行与待投递状态集中显示。'
+              : '记录目标并拆成任务；点击任务状态可在待开始、进行中、已完成之间切换。')),
           h('div', { className: 'smn-head-side' },
             version ? h('span', { className: 'smn-version' }, 'v' + version) : null,
             h('button', { className: 'smn-btn quiet', type: 'button', disabled: updateBusy, onClick: () => void checkUpdate(true) }, '检查更新'))),
+        h(Tabs, { active: tab, onChange: setTab }),
         renderUpdate(),
-        error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,
-        notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
-        h('section', { className: 'smn-card' },
-          h('div', { className: 'smn-card-head' },
-            h('div', {},
-              h('h2', { className: 'smn-card-title' }, '新建目标'),
-              h('p', { className: 'smn-muted' }, '目标是要达成的结果；任务挂在目标下。点击任务状态可切换 待开始 / 进行中 / 已完成。'))),
-          h('form', { className: 'smn-goal-form', onSubmit: createGoal },
-            h('input', {
-              className: 'smn-input',
-              value: goalTitle,
-              maxLength: 160,
-              disabled: busy,
-              placeholder: '目标标题，例如 ERP-12 发布验收',
-              'aria-label': '目标标题',
-              onChange: event => setGoalTitle(event.target.value),
-            }),
-            h('input', {
-              className: 'smn-input note',
-              value: goalNote,
-              maxLength: 2000,
-              disabled: busy,
-              placeholder: '一句说明（可选）',
-              'aria-label': '目标说明',
-              onChange: event => setGoalNote(event.target.value),
-            }),
-            h('button', { className: 'smn-btn primary', type: 'submit', disabled: busy || !goalTitle.trim() }, busy ? '处理中…' : '创建目标'))),
-        loading && !state ? h('div', { className: 'smn-loading' }, '正在读取目标与任务…') : null,
-        !loading && state && goals.length === 0 ? h('div', { className: 'smn-empty' }, '还没有目标。创建第一个目标后，再在下面拆成任务。') : null,
-        goals.map(goal => h(GoalCard, {
-          key: goal.id,
-          goal,
-          tasks: tasks.filter(task => task.goalId === goal.id),
-          busy,
-          onAddTask: addTask,
-          onCycleTask: cycleTask,
-        })),
+        tab === 'workbench'
+          ? h('div', { id: 'smn-panel-workbench', role: 'tabpanel', 'aria-labelledby': 'smn-tab-workbench' },
+              h(Workbench, {
+                core,
+                sessions,
+                sessionsLoading,
+                sessionsError,
+                loading: coreLoading,
+                busy: coreBusy,
+                error: coreError,
+                notice: coreNotice,
+                onRefresh: refreshCore,
+                onCreateObjective: createObjective,
+                onAddWorkItem: addWorkItem,
+                onBindSeat: bindSeat,
+                onAssign: assignWorkItem,
+              }))
+          : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
+              error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,
+              notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
+              h('section', { className: 'smn-card' },
+                h('div', { className: 'smn-card-head' },
+                  h('div', {},
+                    h('h2', { className: 'smn-card-title' }, '新建目标'),
+                    h('p', { className: 'smn-muted' }, '目标是要达成的结果，任务挂在目标下。点击任务状态可切换 待开始 / 进行中 / 已完成。'))),
+                h('form', { className: 'smn-goal-form', onSubmit: createGoal },
+                  h('input', {
+                    className: 'smn-input',
+                    value: goalTitle,
+                    maxLength: 160,
+                    disabled: busy,
+                    placeholder: '目标标题，例如 ERP-12 发布验收',
+                    'aria-label': '目标标题',
+                    onChange: event => setGoalTitle(event.target.value),
+                  }),
+                  h('input', {
+                    className: 'smn-input note',
+                    value: goalNote,
+                    maxLength: 2000,
+                    disabled: busy,
+                    placeholder: '一句说明（可选）',
+                    'aria-label': '目标说明',
+                    onChange: event => setGoalNote(event.target.value),
+                  }),
+                  h('button', { className: 'smn-btn primary', type: 'submit', disabled: busy || !goalTitle.trim() }, busy ? '处理中…' : '创建目标'))),
+              loading && !state ? h('div', { className: 'smn-loading' }, '正在读取目标与任务…') : null,
+              !loading && state && goals.length === 0 ? h('div', { className: 'smn-empty' }, '还没有目标。创建第一个目标后，再在下面拆成任务。') : null,
+              goals.map(goal => h(GoalCard, {
+                key: goal.id,
+                goal,
+                tasks: tasks.filter(task => task.goalId === goal.id),
+                busy,
+                onAddTask: addTask,
+                onCycleTask: cycleTask,
+              }))),
         h('p', { className: 'smn-foot' }, '更新提示仅检查 GitHub Releases 的 latest.json；一键升级由 DSH 插件管理器执行，Git 安装会更新到发布清单指定的 commit。不会自动升级，必须由你点击。'))
     }
 
