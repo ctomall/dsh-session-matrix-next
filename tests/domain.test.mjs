@@ -9,6 +9,7 @@ import {
   planAutoReviews,
   planDependencyUnlocks,
   planExecutionGates,
+  budgetStatus,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -1570,5 +1571,78 @@ test('consecutive seat failures quarantine the seat and a seat recovery timer re
   assert.equal(h.state.seats.seat_exec.quarantineUntil, null)
   assert.equal(h.state.seats.seat_exec.failureStreak, 0)
   assert.equal(planAutoAssignments(h.state).some(assignment => assignment.seatId === 'seat_exec'), true)
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('budget policy and usage track project and seat limits, context high water and budget exceptions', () => {
+  const h = new Harness()
+  assert.deepEqual(h.state.policy.budgets, {
+    project: { dailyTokens: 2_000_000, dailyWakeups: 120, maxConcurrentRuns: 4 },
+    seat: { dailyTokens: 500_000, dailyWakeups: 60 },
+    contextHighWaterPercent: 80,
+  })
+  h.apply('policy.updated', {
+    budgets: {
+      project: { dailyTokens: 1000, dailyWakeups: 2, maxConcurrentRuns: 2 },
+      seat: { dailyTokens: 500, dailyWakeups: 1 },
+      contextHighWaterPercent: 80,
+    },
+  })
+  throwsCode(() => h.apply('policy.updated', { budgets: { project: { maxConcurrentRuns: 0 } } }), 'invalid_payload')
+  throwsCode(() => h.apply('policy.updated', { budgets: { contextHighWaterPercent: 101 } }), 'invalid_payload')
+  throwsCode(() => h.apply('policy.updated', { budgets: { project: { unknown: 1 } } }), 'invalid_payload')
+
+  addItem(h, 'item_budget')
+  h.apply('workItem.assigned', { id: 'item_budget', runId: 'run_budget', seatId: 'seat_exec' })
+  h.apply('run.dispatching', { runId: 'run_budget' })
+  h.apply('run.delivered', { runId: 'run_budget' })
+  assert.equal(h.state.budgetUsage.project.wakeups, 1)
+  assert.equal(h.state.budgetUsage.seats.seat_exec.wakeups, 1)
+  let status = budgetStatus(h.state)
+  assert.equal(status.exhausted, true)
+  assert.ok(status.violations.some(item => item.scope === 'seat' && item.metric === 'wakeups'))
+
+  h.apply('budget.sampled', {
+    samples: [{ seatId: 'seat_exec', tokenTotal: 600, pressureTokens: 60, contextWindow: 100 }],
+  })
+  assert.equal(h.state.budgetUsage.project.tokens, 0)
+  h.apply('budget.sampled', {
+    samples: [{ seatId: 'seat_exec', tokenTotal: 1000, pressureTokens: 75, contextWindow: 100 }],
+  })
+  assert.equal(h.state.budgetUsage.project.tokens, 400)
+  status = budgetStatus(h.state)
+  assert.ok(status.warnings.some(item => item.scope === 'seat' && item.metric === 'tokens' && item.percent === 80))
+
+  h.apply('budget.sampled', {
+    samples: [{ seatId: 'seat_exec', tokenTotal: 1200, pressureTokens: 85, contextWindow: 100 }],
+  })
+  assert.equal(h.state.budgetUsage.project.tokens, 600)
+  status = budgetStatus(h.state)
+  assert.ok(status.violations.some(item => item.metric === 'context'))
+  assert.ok(status.violations.some(item => item.scope === 'seat' && item.metric === 'tokens'))
+  throwsCode(() => h.apply('budget.sampled', { samples: [{ seatId: 'seat_exec', tokenTotal: -1 }] }), 'invalid_payload')
+  throwsCode(() => h.apply('budget.sampled', { samples: [{ seatId: 'seat_exec', unknown: 1 }] }), 'invalid_payload')
+
+  const exceptionId = 'exception_budget'
+  h.apply('exception.opened', {
+    id: exceptionId,
+    kind: 'budget',
+    workItemId: null,
+    runId: null,
+    reason: '预算达到上限',
+    options: ['acknowledge'],
+  })
+  assert.equal(h.state.exceptions[exceptionId].reason, '预算达到上限')
+  throwsCode(() => h.apply('exception.opened', {
+    id: 'exception_budget_2',
+    kind: 'budget',
+    workItemId: null,
+    runId: null,
+    reason: 'again',
+    options: ['acknowledge'],
+  }), 'invalid_transition')
+  h.apply('exception.resolved', { id: exceptionId, value: 'acknowledge', reason: 'owner noted' })
+  assert.equal(h.state.exceptions[exceptionId].state, 'resolved')
+  assert.equal(h.state.project.schedule, 'running')
   assert.deepEqual(replayProject(h.events), h.state)
 })

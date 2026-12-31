@@ -48,6 +48,11 @@ export class FakeSessionAdapter {
     this.calls = []
     this.nextSessionId = 1
     this.nextPromptId = 1
+    this.projectionsBySession = new Map()
+  }
+
+  setProjections(sessionId, projection) {
+    this.projectionsBySession.set(sessionId, projection)
   }
 
   async createSession(request = {}) {
@@ -113,6 +118,11 @@ export class FakeSessionAdapter {
         ...(session.cwd === undefined ? {} : { cwd: session.cwd }),
       })),
     }
+  }
+
+  async projections({ sessionId } = {}) {
+    this.calls.push({ method: 'projections', sessionId })
+    return this.projectionsBySession.get(sessionId) ?? null
   }
 
   async state(sessionId) {

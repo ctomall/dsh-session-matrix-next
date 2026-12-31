@@ -164,6 +164,7 @@ const COMMANDS = {
     refId: payload.refId ?? null,
   })),
   'timer.reconcile': simple('timer.reconciled', () => ({})),
+  'budget.sample': simple('budget.sampled', () => ({})),
 }
 
 export function getCommandDefinition(type) {

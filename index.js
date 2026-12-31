@@ -6,6 +6,7 @@ import { DshSessionAdapter } from './host/adapters/sessions.js'
 import { OutboxWorker } from './host/application/outbox-worker.js'
 import { TimerManager } from './host/application/timer-manager.js'
 import { SeatToolManager } from './host/application/agent-tools.js'
+import { BudgetManager } from './host/application/budget-manager.js'
 
 export const name = 'session-matrix-next'
 export const inject = ['webServer', 'storageDomain', 'sessionController']
@@ -17,6 +18,7 @@ export async function apply(ctx) {
   let http = null
   let worker = null
   let timers = null
+  let budget = null
   let tools = null
   try {
     await store.open()
@@ -45,8 +47,11 @@ export async function apply(ctx) {
     worker.start()
     timers = new TimerManager({ core, sessions, logger })
     timers.start()
+    budget = new BudgetManager({ core, sessions, logger })
+    budget.start()
     ctx.effect(() => async () => {
       await tools?.stop().catch(() => {})
+      await budget?.stop().catch(() => {})
       await timers?.stop().catch(() => {})
       await worker?.stop().catch(() => {})
       http?.dispose()
@@ -55,6 +60,7 @@ export async function apply(ctx) {
     }, 'session-matrix-next: host resources')
   } catch (error) {
     await tools?.stop().catch(() => {})
+    await budget?.stop().catch(() => {})
     await timers?.stop().catch(() => {})
     await worker?.stop().catch(() => {})
     http?.dispose()

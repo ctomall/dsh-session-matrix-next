@@ -48,6 +48,7 @@ export const RETRY_BACKOFF_BASE_MS = 30_000
 export const RETRY_BACKOFF_MAX_MS = 300_000
 export const RUN_SLA_MS = 10 * 60_000
 export const REVIEW_SLA_MS = 20 * 60_000
+export const BUDGET_WARN_RATIO = 0.8
 
 export const POLICY_LIMITS = Object.freeze({
   reviewMaxCycles: Object.freeze({ min: 1, max: 20 }),
@@ -58,6 +59,12 @@ export const POLICY_LIMITS = Object.freeze({
   retryQuarantineMs: Object.freeze({ min: 1_000, max: 3_600_000 }),
   slaExecuteMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
   slaReviewMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
+  budgetsProjectDailyTokens: Object.freeze({ min: 0, max: 1_000_000_000 }),
+  budgetsProjectDailyWakeups: Object.freeze({ min: 0, max: 1_000_000 }),
+  budgetsProjectMaxConcurrentRuns: Object.freeze({ min: 1, max: 100 }),
+  budgetsSeatDailyTokens: Object.freeze({ min: 0, max: 1_000_000_000 }),
+  budgetsSeatDailyWakeups: Object.freeze({ min: 0, max: 1_000_000 }),
+  budgetsContextHighWaterPercent: Object.freeze({ min: 0, max: 100 }),
 })
 
 export function createDefaultPolicy() {
@@ -74,6 +81,11 @@ export function createDefaultPolicy() {
     sla: {
       executeMs: RUN_SLA_MS,
       reviewMs: REVIEW_SLA_MS,
+    },
+    budgets: {
+      project: { dailyTokens: 2_000_000, dailyWakeups: 120, maxConcurrentRuns: 4 },
+      seat: { dailyTokens: 500_000, dailyWakeups: 60 },
+      contextHighWaterPercent: 80,
     },
     gates: {
       executionRisks: ['high'],
@@ -92,6 +104,7 @@ export const EXCEPTION_KINDS = [
   'run_cancelled',
   'gate_rejected',
   'dependency_cancelled',
+  'budget',
   'input',
 ]
 
@@ -105,6 +118,7 @@ export const EXCEPTION_OPTIONS_BY_KIND = Object.freeze({
   run_cancelled: Object.freeze(['retry', 'cancel']),
   gate_rejected: Object.freeze(['retry', 'cancel']),
   dependency_cancelled: Object.freeze(['requeue', 'cancel']),
+  budget: Object.freeze(['acknowledge']),
   input: Object.freeze(['retry', 'cancel']),
 })
 
@@ -211,7 +225,7 @@ const RISK_LEVEL_SET = new Set(RISK_LEVELS)
 const ASSIGNMENT_MODE_SET = new Set(ASSIGNMENT_MODES)
 const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
 const EXCEPTION_KIND_SET = new Set(EXCEPTION_KINDS)
-const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'gates'])
+const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'budgets', 'gates'])
 
 const WAITING_KINDS_BY_WORK_ITEM_STATE = {
   open: ['dependency'],
@@ -357,6 +371,14 @@ function activeSeatRunCount(state, seatId) {
   return count
 }
 
+function activeProjectRunCount(state) {
+  let count = 0
+  for (const run of Object.values(state.runs ?? {})) {
+    if (ACTIVE_RUN_STATES.has(run.state)) count += 1
+  }
+  return count
+}
+
 function compareStrings(left, right) {
   if (left === right) return 0
   return left < right ? -1 : 1
@@ -494,6 +516,54 @@ function parsePolicyPatch(value) {
     }
     patch.gates = gates
   }
+  if (Object.hasOwn(value, 'budgets')) {
+    assert(isPlainObject(value.budgets), 'invalid_payload', 'budgets 策略必须是对象。')
+    assert(Object.keys(value.budgets).length > 0, 'invalid_payload', 'budgets 策略至少需要一个字段。')
+    const budgets = {}
+    for (const field of Object.keys(value.budgets)) {
+      if (field === 'project') {
+        const raw = value.budgets.project
+        assert(isPlainObject(raw), 'invalid_payload', 'budgets.project 必须是对象。')
+        assert(Object.keys(raw).length > 0, 'invalid_payload', 'budgets.project 至少需要一个字段。')
+        const project = {}
+        const specs = {
+          dailyTokens: ['dailyTokens', POLICY_LIMITS.budgetsProjectDailyTokens],
+          dailyWakeups: ['dailyWakeups', POLICY_LIMITS.budgetsProjectDailyWakeups],
+          maxConcurrentRuns: ['maxConcurrentRuns', POLICY_LIMITS.budgetsProjectMaxConcurrentRuns],
+        }
+        for (const key of Object.keys(raw)) {
+          const specification = specs[key]
+          assert(specification !== undefined, 'invalid_payload', 'budgets.project 包含不支持的字段：' + key)
+          project[specification[0]] = policyInteger(raw[key], 'budgets.project.' + key, specification[1])
+        }
+        budgets.project = project
+      } else if (field === 'seat') {
+        const raw = value.budgets.seat
+        assert(isPlainObject(raw), 'invalid_payload', 'budgets.seat 必须是对象。')
+        assert(Object.keys(raw).length > 0, 'invalid_payload', 'budgets.seat 至少需要一个字段。')
+        const seat = {}
+        const specs = {
+          dailyTokens: ['dailyTokens', POLICY_LIMITS.budgetsSeatDailyTokens],
+          dailyWakeups: ['dailyWakeups', POLICY_LIMITS.budgetsSeatDailyWakeups],
+        }
+        for (const key of Object.keys(raw)) {
+          const specification = specs[key]
+          assert(specification !== undefined, 'invalid_payload', 'budgets.seat 包含不支持的字段：' + key)
+          seat[specification[0]] = policyInteger(raw[key], 'budgets.seat.' + key, specification[1])
+        }
+        budgets.seat = seat
+      } else if (field === 'contextHighWaterPercent') {
+        budgets.contextHighWaterPercent = policyInteger(
+          value.budgets.contextHighWaterPercent,
+          'budgets.contextHighWaterPercent',
+          POLICY_LIMITS.budgetsContextHighWaterPercent,
+        )
+      } else {
+        assert(false, 'invalid_payload', 'budgets 策略包含不支持的字段：' + field)
+      }
+    }
+    patch.budgets = budgets
+  }
   return patch
 }
 
@@ -503,6 +573,16 @@ function mergePolicyPatch(current, patch) {
   if (patch.review !== undefined) next.review = { ...next.review, ...patch.review }
   if (patch.retry !== undefined) next.retry = { ...next.retry, ...patch.retry }
   if (patch.sla !== undefined) next.sla = { ...next.sla, ...patch.sla }
+  if (patch.budgets !== undefined) {
+    const currentBudgets = next.budgets
+    next.budgets = { ...next.budgets, ...patch.budgets }
+    if (patch.budgets.project !== undefined) {
+      next.budgets.project = { ...currentBudgets.project, ...patch.budgets.project }
+    }
+    if (patch.budgets.seat !== undefined) {
+      next.budgets.seat = { ...currentBudgets.seat, ...patch.budgets.seat }
+    }
+  }
   if (patch.gates !== undefined) next.gates = { ...next.gates, ...patch.gates }
   assert(
     next.retry.backoffMaxMs >= next.retry.backoffBaseMs,
@@ -552,6 +632,8 @@ export function planAutoAssignments(state) {
   if (state.policy?.assignment?.mode !== 'auto') return []
   if (state.project?.schedule === 'paused') return []
   const catalog = roleCatalogOf(state)
+  const projectMax = state.policy?.budgets?.project?.maxConcurrentRuns ?? 4
+  let activeTotal = activeProjectRunCount(state)
   const activeBySeat = new Map()
   const totalBySeat = new Map()
   for (const seat of Object.values(state.seats)) {
@@ -579,6 +661,7 @@ export function planAutoAssignments(state) {
     ))
   const assignments = []
   for (const item of readyItems) {
+    if (activeTotal >= projectMax) break
     let selected = null
     let selectedActive = 0
     let selectedTotal = 0
@@ -603,6 +686,7 @@ export function planAutoAssignments(state) {
     assignments.push({ workItemId: item.id, seatId: selected.id })
     activeBySeat.set(selected.id, selectedActive + 1)
     totalBySeat.set(selected.id, selectedTotal + 1)
+    activeTotal += 1
   }
   return assignments
 }
@@ -615,6 +699,8 @@ export function planAutoAssignments(state) {
 export function planAutoReviews(state) {
   if (state.project?.schedule === 'paused') return []
   const catalog = roleCatalogOf(state)
+  const projectMax = state.policy?.budgets?.project?.maxConcurrentRuns ?? 4
+  let activeTotal = activeProjectRunCount(state)
   const activeBySeat = new Map()
   const totalReviewBySeat = new Map()
   for (const seat of Object.values(state.seats)) {
@@ -643,6 +729,7 @@ export function planAutoReviews(state) {
     ))
   const reviews = []
   for (const item of reviewItems) {
+    if (activeTotal >= projectMax) break
     const executorSeatIds = executeRunSeatIds(state, item)
     let selected = null
     let selectedActive = 0
@@ -670,8 +757,143 @@ export function planAutoReviews(state) {
     reviews.push({ workItemId: item.id, reviewerSeatId: selected.id })
     activeBySeat.set(selected.id, selectedActive + 1)
     totalReviewBySeat.set(selected.id, selectedTotal + 1)
+    activeTotal += 1
   }
   return reviews
+}
+
+function budgetDayOf(at) {
+  return typeof at === 'string' && at.length >= 10 ? at.slice(0, 10) : null
+}
+
+function ensureBudgetUsage(state) {
+  if (!isPlainObject(state.budgetUsage)) {
+    state.budgetUsage = { day: null, project: { tokens: 0, wakeups: 0 }, seats: {} }
+  }
+  if (!isPlainObject(state.budgetUsage.project)) state.budgetUsage.project = { tokens: 0, wakeups: 0 }
+  if (!isPlainObject(state.budgetUsage.seats)) state.budgetUsage.seats = {}
+  return state.budgetUsage
+}
+
+function ensureBudgetDay(state, at) {
+  const usage = ensureBudgetUsage(state)
+  const day = budgetDayOf(at)
+  if (day === null || usage.day === day) return usage
+  usage.day = day
+  usage.project = { tokens: 0, wakeups: 0 }
+  for (const seatUsage of Object.values(usage.seats)) {
+    seatUsage.tokens = 0
+    seatUsage.wakeups = 0
+    seatUsage.tokenTotal = null
+  }
+  return usage
+}
+
+function ensureBudgetSeat(state, seatId) {
+  const usage = ensureBudgetUsage(state)
+  let seatUsage = usage.seats[seatId]
+  if (!isPlainObject(seatUsage)) {
+    seatUsage = {
+      tokens: 0,
+      wakeups: 0,
+      tokenTotal: null,
+      pressureTokens: null,
+      contextWindow: null,
+    }
+    usage.seats[seatId] = seatUsage
+  }
+  return seatUsage
+}
+
+function budgetScopeLabel(state, scope, seatId) {
+  if (scope === 'project') return '项目'
+  const seat = state.seats?.[seatId]
+  return '席位「' + (seat?.label ?? seatId ?? '未知') + '」'
+}
+
+/**
+ * Derive the current budget picture from persisted policy, usage and seat
+ * projections. Only a violation pauses automatic progress; warnings stay
+ * visible to the owner without stopping the project.
+ */
+export function budgetStatus(state) {
+  const budgets = state.policy?.budgets ?? createDefaultPolicy().budgets
+  const usage = isPlainObject(state.budgetUsage)
+    ? {
+        day: state.budgetUsage.day ?? null,
+        project: isPlainObject(state.budgetUsage.project)
+          ? state.budgetUsage.project
+          : { tokens: 0, wakeups: 0 },
+        seats: isPlainObject(state.budgetUsage.seats) ? state.budgetUsage.seats : {},
+      }
+    : { day: null, project: { tokens: 0, wakeups: 0 }, seats: {} }
+  const warnings = []
+  const violations = []
+  const record = (scope, seatId, metric, used, limit) => {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return
+    const percent = Math.floor((used / limit) * 1000) / 10
+    const label = budgetScopeLabel(state, scope, seatId)
+    const kind = metric === 'tokens' ? 'Token' : '唤醒'
+    if (used >= limit) {
+      violations.push({
+        scope,
+        ...(seatId === undefined ? {} : { seatId }),
+        metric,
+        used,
+        limit,
+        percent,
+        message: label + '每日 ' + kind + ' 已达上限（' + used + ' / ' + limit + '）',
+      })
+    } else if (used / limit >= BUDGET_WARN_RATIO) {
+      warnings.push({
+        scope,
+        ...(seatId === undefined ? {} : { seatId }),
+        metric,
+        used,
+        limit,
+        percent,
+        message: label + '每日 ' + kind + ' 接近上限（' + used + ' / ' + limit + '，' + percent + '%）',
+      })
+    }
+  }
+  record('project', undefined, 'tokens', usage.project.tokens, budgets.project.dailyTokens)
+  record('project', undefined, 'wakeups', usage.project.wakeups, budgets.project.dailyWakeups)
+  for (const seat of Object.values(state.seats ?? {})) {
+    const seatUsage = usage.seats[seat.id]
+    if (seatUsage === undefined) continue
+    record('seat', seat.id, 'tokens', seatUsage.tokens, budgets.seat.dailyTokens)
+    record('seat', seat.id, 'wakeups', seatUsage.wakeups, budgets.seat.dailyWakeups)
+    if (
+      budgets.contextHighWaterPercent > 0
+      && Number.isSafeInteger(seatUsage.pressureTokens)
+      && Number.isSafeInteger(seatUsage.contextWindow)
+      && seatUsage.contextWindow > 0
+    ) {
+      const percent = Math.floor((seatUsage.pressureTokens / seatUsage.contextWindow) * 1000) / 10
+      if (percent >= budgets.contextHighWaterPercent) {
+        const label = budgetScopeLabel(state, 'seat', seat.id)
+        violations.push({
+          scope: 'seat',
+          seatId: seat.id,
+          metric: 'context',
+          used: seatUsage.pressureTokens,
+          limit: seatUsage.contextWindow,
+          percent,
+          threshold: budgets.contextHighWaterPercent,
+          message: label + '上下文达到高水位（' + percent + '% / 阈值 ' + budgets.contextHighWaterPercent + '%）',
+        })
+      }
+    }
+  }
+  return {
+    day: usage.day,
+    exhausted: violations.length > 0,
+    warnings,
+    violations,
+    usage,
+    activeRuns: activeProjectRunCount(state),
+    maxConcurrentRuns: budgets.project.maxConcurrentRuns,
+  }
 }
 
 /**
@@ -721,6 +943,7 @@ export function createEmptyState() {
     reports: {},
     verdicts: {},
     exceptions: {},
+    budgetUsage: { day: null, project: { tokens: 0, wakeups: 0 }, seats: {} },
     lastSeq: 0,
     createdAt: null,
     updatedAt: null,
@@ -1689,6 +1912,7 @@ export function applyEvent(state, event) {
         createdAt: event.at,
         updatedAt: event.at,
       }
+      draft.budgetUsage = { day: budgetDayOf(event.at), project: { tokens: 0, wakeups: 0 }, seats: {} }
       draft.createdAt = event.at
       break
     }
@@ -2102,6 +2326,9 @@ export function applyEvent(state, event) {
     case 'run.delivered': {
       const run = requireRun(draft, payload.runId)
       assert(run.state === 'dispatching', 'invalid_transition', '只有 dispatching 运行可以标记已投递。')
+      ensureBudgetDay(draft, event.at)
+      ensureBudgetSeat(draft, run.seatId).wakeups += 1
+      draft.budgetUsage.project.wakeups += 1
       run.state = 'delivered'
       run.deliveredAt = event.at
       if (payload.deliveryId !== undefined && payload.deliveryId !== null) {
@@ -2121,6 +2348,57 @@ export function applyEvent(state, event) {
         run.receiptSeq = payload.receiptSeq
       }
       run.updatedAt = event.at
+      break
+    }
+
+    case 'budget.sampled': {
+      for (const field of Object.keys(payload)) {
+        assert(field === 'samples', 'invalid_payload', 'budget.sampled 包含不支持的字段：' + field)
+      }
+      assert(Array.isArray(payload.samples), 'invalid_payload', 'budget.sampled 的 samples 必须是数组。')
+      assert(payload.samples.length <= 100, 'invalid_payload', 'budget.sampled 每次最多记录 100 个席位。')
+      ensureBudgetDay(draft, event.at)
+      for (const sample of payload.samples) {
+        assertPlainObject(sample, '预算采样')
+        for (const field of Object.keys(sample)) {
+          assert(
+            field === 'seatId' || field === 'tokenTotal' || field === 'pressureTokens' || field === 'contextWindow',
+            'invalid_payload',
+            '预算采样包含不支持的字段：' + field,
+          )
+        }
+        assertNonEmptyString(sample.seatId, '席位 ID')
+        assert(requireSeat(draft, sample.seatId) !== undefined, 'not_found', '预算采样引用了不存在的席位。')
+        const seatUsage = ensureBudgetSeat(draft, sample.seatId)
+        if (sample.tokenTotal !== undefined) {
+          assert(
+            Number.isSafeInteger(sample.tokenTotal) && sample.tokenTotal >= 0,
+            'invalid_payload',
+            '预算采样的 tokenTotal 必须是非负整数。',
+          )
+          const previous = Number.isSafeInteger(seatUsage.tokenTotal) ? seatUsage.tokenTotal : null
+          const delta = previous === null ? 0 : Math.max(0, sample.tokenTotal - previous)
+          seatUsage.tokenTotal = sample.tokenTotal
+          seatUsage.tokens += delta
+          draft.budgetUsage.project.tokens += delta
+        }
+        if (sample.pressureTokens !== undefined) {
+          assert(
+            Number.isSafeInteger(sample.pressureTokens) && sample.pressureTokens >= 0,
+            'invalid_payload',
+            '预算采样的 pressureTokens 必须是非负整数。',
+          )
+          seatUsage.pressureTokens = sample.pressureTokens
+        }
+        if (sample.contextWindow !== undefined) {
+          assert(
+            Number.isSafeInteger(sample.contextWindow) && sample.contextWindow > 0,
+            'invalid_payload',
+            '预算采样的 contextWindow 必须是正整数。',
+          )
+          seatUsage.contextWindow = sample.contextWindow
+        }
+      }
       break
     }
 
@@ -2323,6 +2601,46 @@ export function applyEvent(state, event) {
       assertNonEmptyString(payload.id, '异常 ID')
       assert(draft.exceptions[payload.id] === undefined, 'duplicate', '异常记录已存在：' + payload.id)
       assert(EXCEPTION_KIND_SET.has(payload.kind), 'invalid_payload', '异常 kind 无效：' + payload.kind)
+      if (payload.kind === 'budget') {
+        assert(
+          payload.workItemId === null || payload.workItemId === undefined,
+          'invalid_payload',
+          '预算异常不能绑定工作项。',
+        )
+        assert(
+          payload.runId === null || payload.runId === undefined,
+          'invalid_payload',
+          '预算异常不能绑定运行。',
+        )
+        assertNonEmptyString(payload.reason, '预算异常原因')
+        assert(
+          Array.isArray(payload.options)
+          && payload.options.length === 1
+          && payload.options[0] === 'acknowledge',
+          'invalid_payload',
+          '预算异常的选项必须是 acknowledge。',
+        )
+        assert(
+          !Object.values(draft.exceptions).some(exception => exception.kind === 'budget' && exception.state === 'open'),
+          'invalid_transition',
+          '项目已经存在未处理的预算异常。',
+        )
+        draft.exceptions[payload.id] = {
+          id: payload.id,
+          projectId: event.projectId,
+          kind: 'budget',
+          workItemId: null,
+          runId: null,
+          reason: payload.reason,
+          options: ['acknowledge'],
+          state: 'open',
+          decision: null,
+          createdAt: event.at,
+          updatedAt: event.at,
+          resolvedAt: null,
+        }
+        break
+      }
       const item = requireWorkItem(draft, payload.workItemId)
       const spec = workItemExceptionSpec(draft, item)
       assert(spec !== null, 'invalid_transition', '工作项当前不需要进入异常收件箱。')
@@ -2392,30 +2710,34 @@ export function applyEvent(state, event) {
         break
       }
       assert(exception.options.includes(payload.value), 'invalid_payload', '异常决定不在允许的选项中：' + payload.value)
-      const item = requireWorkItem(draft, exception.workItemId)
-      if (payload.value === 'cancel') {
-        cancelNonTerminalRuns(draft, item, event.at, 'exception_cancel')
-        cancelWorkItem(item, event.at, 'exception_cancel')
-      } else if (exception.kind === 'gate') {
-        applyGateDecision(item, payload.value, event.at)
-      } else if (exception.kind === 'blocked') {
-        assert(payload.value === 'unblock', 'invalid_payload', '阻塞异常只能解除阻塞或取消。')
-        assert(item.state === 'blocked', 'invalid_transition', '工作项当前不在阻塞状态。')
-        moveToReady(item, event.at, 'unblocked')
-      } else if (exception.kind === 'dependency_cancelled') {
-        assert(payload.value === 'requeue', 'invalid_payload', '前置项异常只能强制继续或取消。')
-        assert(item.state === 'open' && item.waitingOn?.kind === 'dependency', 'invalid_transition', '工作项当前不在等待依赖。')
-        moveToReady(item, event.at, 'exception_requeue')
-      } else if (exception.kind === 'review_cycles_exhausted' || exception.kind === 'review_run_failed') {
-        assert(payload.value === 'retry_review', 'invalid_payload', '评审异常只能重新评审或取消。')
-        assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
-        clearSeatQuarantineForRun(draft, exception.runId, event.at)
-        moveToReviewRetry(item, event.at)
+      if (exception.kind === 'budget') {
+        assert(payload.value === 'acknowledge', 'invalid_payload', '预算异常只能确认。')
       } else {
-        assert(payload.value === 'retry', 'invalid_payload', '运行异常只能重试或取消。')
-        assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
-        clearSeatQuarantineForRun(draft, exception.runId, event.at)
-        moveToReady(item, event.at, 'exception_retry')
+        const item = requireWorkItem(draft, exception.workItemId)
+        if (payload.value === 'cancel') {
+          cancelNonTerminalRuns(draft, item, event.at, 'exception_cancel')
+          cancelWorkItem(item, event.at, 'exception_cancel')
+        } else if (exception.kind === 'gate') {
+          applyGateDecision(item, payload.value, event.at)
+        } else if (exception.kind === 'blocked') {
+          assert(payload.value === 'unblock', 'invalid_payload', '阻塞异常只能解除阻塞或取消。')
+          assert(item.state === 'blocked', 'invalid_transition', '工作项当前不在阻塞状态。')
+          moveToReady(item, event.at, 'unblocked')
+        } else if (exception.kind === 'dependency_cancelled') {
+          assert(payload.value === 'requeue', 'invalid_payload', '前置项异常只能强制继续或取消。')
+          assert(item.state === 'open' && item.waitingOn?.kind === 'dependency', 'invalid_transition', '工作项当前不在等待依赖。')
+          moveToReady(item, event.at, 'exception_requeue')
+        } else if (exception.kind === 'review_cycles_exhausted' || exception.kind === 'review_run_failed') {
+          assert(payload.value === 'retry_review', 'invalid_payload', '评审异常只能重新评审或取消。')
+          assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
+          clearSeatQuarantineForRun(draft, exception.runId, event.at)
+          moveToReviewRetry(item, event.at)
+        } else {
+          assert(payload.value === 'retry', 'invalid_payload', '运行异常只能重试或取消。')
+          assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
+          clearSeatQuarantineForRun(draft, exception.runId, event.at)
+          moveToReady(item, event.at, 'exception_retry')
+        }
       }
       exception.state = 'resolved'
       exception.decision = {
@@ -2538,6 +2860,39 @@ export function assertProjectInvariants(state) {
   assert(isPlainObject(state.policy?.gates), 'invariant_violation', 'gates 策略无效。')
   assertInvariantRiskList(state.policy.gates.executionRisks, 'gates.executionRisks')
   assertInvariantRiskList(state.policy.gates.completionRisks, 'gates.completionRisks')
+  assert(isPlainObject(state.policy?.budgets), 'invariant_violation', 'budgets 策略无效。')
+  assert(isPlainObject(state.policy.budgets.project), 'invariant_violation', 'budgets.project 策略无效。')
+  assertInvariantPolicyInteger(
+    state.policy.budgets.project.dailyTokens,
+    'budgets.project.dailyTokens',
+    POLICY_LIMITS.budgetsProjectDailyTokens,
+  )
+  assertInvariantPolicyInteger(
+    state.policy.budgets.project.dailyWakeups,
+    'budgets.project.dailyWakeups',
+    POLICY_LIMITS.budgetsProjectDailyWakeups,
+  )
+  assertInvariantPolicyInteger(
+    state.policy.budgets.project.maxConcurrentRuns,
+    'budgets.project.maxConcurrentRuns',
+    POLICY_LIMITS.budgetsProjectMaxConcurrentRuns,
+  )
+  assert(isPlainObject(state.policy.budgets.seat), 'invariant_violation', 'budgets.seat 策略无效。')
+  assertInvariantPolicyInteger(
+    state.policy.budgets.seat.dailyTokens,
+    'budgets.seat.dailyTokens',
+    POLICY_LIMITS.budgetsSeatDailyTokens,
+  )
+  assertInvariantPolicyInteger(
+    state.policy.budgets.seat.dailyWakeups,
+    'budgets.seat.dailyWakeups',
+    POLICY_LIMITS.budgetsSeatDailyWakeups,
+  )
+  assertInvariantPolicyInteger(
+    state.policy.budgets.contextHighWaterPercent,
+    'budgets.contextHighWaterPercent',
+    POLICY_LIMITS.budgetsContextHighWaterPercent,
+  )
   assert(isPlainObject(state.exceptions), 'invariant_violation', '项目 exceptions 必须是对象。')
   if (state.project === null) {
     assert(state.lastSeq === 0, 'invariant_violation', '空投影不应有事件序号。')
@@ -2549,6 +2904,36 @@ export function assertProjectInvariants(state) {
     'invariant_violation',
     '项目调度状态无效。',
   )
+  assert(isPlainObject(state.budgetUsage), 'invariant_violation', 'budgetUsage 无效。')
+  assert(
+    typeof state.budgetUsage.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(state.budgetUsage.day),
+    'invariant_violation',
+    'budgetUsage.day 无效。',
+  )
+  assert(
+    isPlainObject(state.budgetUsage.project)
+    && Number.isSafeInteger(state.budgetUsage.project.tokens) && state.budgetUsage.project.tokens >= 0
+    && Number.isSafeInteger(state.budgetUsage.project.wakeups) && state.budgetUsage.project.wakeups >= 0,
+    'invariant_violation',
+    'budgetUsage.project 无效。',
+  )
+  assert(isPlainObject(state.budgetUsage.seats), 'invariant_violation', 'budgetUsage.seats 无效。')
+  for (const [seatId, seatUsage] of Object.entries(state.budgetUsage.seats)) {
+    assert(state.seats[seatId] !== undefined, 'invariant_violation', 'budgetUsage 引用了不存在的席位：' + seatId)
+    assert(
+      isPlainObject(seatUsage)
+      && Number.isSafeInteger(seatUsage.tokens) && seatUsage.tokens >= 0
+      && Number.isSafeInteger(seatUsage.wakeups) && seatUsage.wakeups >= 0
+      && (seatUsage.tokenTotal === null || (Number.isSafeInteger(seatUsage.tokenTotal) && seatUsage.tokenTotal >= 0))
+      && (
+        seatUsage.pressureTokens === null
+        || (Number.isSafeInteger(seatUsage.pressureTokens) && seatUsage.pressureTokens >= 0)
+      )
+      && (seatUsage.contextWindow === null || (Number.isSafeInteger(seatUsage.contextWindow) && seatUsage.contextWindow > 0)),
+      'invariant_violation',
+      'budgetUsage 席位用量无效：' + seatId,
+    )
+  }
   assert(Array.isArray(state.project.roleCatalog), 'invariant_violation', '项目角色目录必须是数组。')
   const catalogRoleIds = new Set()
   for (const role of state.project.roleCatalog) {
@@ -2748,6 +3133,7 @@ export function assertProjectInvariants(state) {
   }
 
   const openExceptionItems = new Set()
+  let openBudgetException = false
   for (const [id, exception] of Object.entries(state.exceptions)) {
     assert(exception.id === id, 'invariant_violation', '异常键与 ID 不一致：' + id)
     assert(exception.projectId === state.project.id, 'invariant_violation', '异常记录不属于当前项目：' + id)
@@ -2764,22 +3150,35 @@ export function assertProjectInvariants(state) {
     if (exception.runId !== null) {
       assert(state.runs[exception.runId] !== undefined, 'invariant_violation', '异常引用了不存在的运行：' + id)
     }
-    const item = state.workItems[exception.workItemId]
-    assert(item !== undefined, 'invariant_violation', '异常引用了不存在的工作项：' + id)
+    const isBudget = exception.kind === 'budget'
+    if (isBudget) {
+      assert(exception.workItemId === null, 'invariant_violation', '预算异常不能绑定工作项：' + id)
+      assert(exception.runId === null, 'invariant_violation', '预算异常不能绑定运行：' + id)
+    } else {
+      assert(typeof exception.workItemId === 'string' && exception.workItemId.length > 0, 'invariant_violation', '异常缺少工作项：' + id)
+      const item = state.workItems[exception.workItemId]
+      assert(item !== undefined, 'invariant_violation', '异常引用了不存在的工作项：' + id)
+    }
     assert(typeof exception.createdAt === 'string' && typeof exception.updatedAt === 'string', 'invariant_violation', '异常时间无效：' + id)
     if (exception.state === 'open') {
       assert(exception.decision === null && (exception.resolvedAt === null || exception.resolvedAt === undefined), 'invariant_violation', '未处理异常不能有决定：' + id)
-      assert(!openExceptionItems.has(exception.workItemId), 'invariant_violation', '同一工作项存在多个未处理异常：' + exception.workItemId)
-      openExceptionItems.add(exception.workItemId)
-      const spec = workItemExceptionSpec(state, item)
-      assert(spec !== null, 'invariant_violation', '未处理异常对应的工作项不在待处理状态：' + id)
-      assert(
-        spec.kind === exception.kind
-        && spec.runId === exception.runId
-        && spec.reason === exception.reason,
-        'invariant_violation',
-        '未处理异常与工作项当前状态不一致：' + id,
-      )
+      if (isBudget) {
+        assert(!openBudgetException, 'invariant_violation', '项目存在多个未处理的预算异常。')
+        openBudgetException = true
+      } else {
+        assert(!openExceptionItems.has(exception.workItemId), 'invariant_violation', '同一工作项存在多个未处理异常：' + exception.workItemId)
+        openExceptionItems.add(exception.workItemId)
+        const item = state.workItems[exception.workItemId]
+        const spec = workItemExceptionSpec(state, item)
+        assert(spec !== null, 'invariant_violation', '未处理异常对应的工作项不在待处理状态：' + id)
+        assert(
+          spec.kind === exception.kind
+          && spec.runId === exception.runId
+          && spec.reason === exception.reason,
+          'invariant_violation',
+          '未处理异常与工作项当前状态不一致：' + id,
+        )
+      }
     } else {
       assert(exception.state === 'resolved', 'invariant_violation', '异常状态无效：' + id)
       assert(isPlainObject(exception.decision), 'invariant_violation', '已处理异常缺少决定：' + id)

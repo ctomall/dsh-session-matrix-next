@@ -2,7 +2,7 @@ import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
-import { normalizeReport, normalizeVerdict } from './domain/model.js'
+import { budgetStatus, normalizeReport, normalizeVerdict } from './domain/model.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
@@ -44,6 +44,10 @@ export const AGENT_COMMAND_TYPES = new Set([
 export const TIMER_COMMAND_TYPES = new Set([
   'timer.fire',
   'timer.reconcile',
+])
+
+export const BUDGET_COMMAND_TYPES = new Set([
+  'budget.sample',
 ])
 
 const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles'])
@@ -156,6 +160,7 @@ export class CoreService {
       snapshot: aggregate.snapshot,
       outbox: aggregate.outbox,
       timers: aggregate.timers,
+      budget: budgetStatus(aggregate.snapshot),
     }
   }
 
@@ -210,6 +215,20 @@ export class CoreService {
     return this.actor.submit({
       ...command,
       actor: { kind: 'timer', id: 'timer' },
+    })
+  }
+
+  async submitBudget(command) {
+    await this.requireOpen()
+    if (command === null || typeof command !== 'object' || Array.isArray(command)) {
+      throw new CommandError('invalid_command', '命令必须是对象。')
+    }
+    if (!BUDGET_COMMAND_TYPES.has(command.type)) {
+      throw new CommandError('invalid_command', '该命令不能通过预算监控接口调用。')
+    }
+    return this.actor.submit({
+      ...command,
+      actor: { kind: 'system', id: 'budget' },
     })
   }
 

@@ -55,6 +55,7 @@ window.__ModuleLoader__.load({
       run_cancelled: { label: '运行已取消', hint: '执行运行被取消' },
       gate_rejected: { label: '门禁被拒绝', hint: '门禁被拒绝，等待重试或取消' },
       dependency_cancelled: { label: '前置项已取消', hint: '依赖的前置项已取消或被取代' },
+      budget: { label: '预算告警', hint: '预算或上下文达到上限，自动推进已暂停' },
       input: { label: '等待输入', hint: '工作项在等待人工输入' },
     }
 
@@ -66,6 +67,7 @@ window.__ModuleLoader__.load({
       unblock: '解除阻塞',
       requeue: '强制继续',
       cancel: '取消工作项',
+      acknowledge: '知道了',
     }
 
     const RISK_OPTIONS = [
@@ -121,6 +123,47 @@ window.__ModuleLoader__.load({
         && integerIn(form.reviewSec, 1, 86400)
     }
 
+    function budgetFormFrom(policy) {
+      const budgets = policy?.budgets ?? {}
+      const project = budgets.project ?? {}
+      const seat = budgets.seat ?? {}
+      return {
+        projectDailyTokens: String(project.dailyTokens ?? 2000000),
+        projectDailyWakeups: String(project.dailyWakeups ?? 120),
+        projectMaxConcurrent: String(project.maxConcurrentRuns ?? 4),
+        seatDailyTokens: String(seat.dailyTokens ?? 500000),
+        seatDailyWakeups: String(seat.dailyWakeups ?? 60),
+        contextHighWater: String(budgets.contextHighWaterPercent ?? 80),
+      }
+    }
+
+    function budgetFormValid(form) {
+      const integerIn = (value, min, max) => {
+        const parsed = Number(value)
+        return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max
+      }
+      return integerIn(form.projectDailyTokens, 0, 1_000_000_000)
+        && integerIn(form.projectDailyWakeups, 0, 1_000_000)
+        && integerIn(form.projectMaxConcurrent, 1, 100)
+        && integerIn(form.seatDailyTokens, 0, 1_000_000_000)
+        && integerIn(form.seatDailyWakeups, 0, 1_000_000)
+        && integerIn(form.contextHighWater, 0, 100)
+    }
+
+    function formatBudgetNumber(value) {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return String(value ?? '—')
+      return number.toLocaleString('zh-CN')
+    }
+
+    function budgetPercentText(used, limit) {
+      const numericLimit = Number(limit)
+      if (!Number.isFinite(numericLimit) || numericLimit <= 0) return '不限制'
+      const percent = Number(used ?? 0) / numericLimit * 100
+      if (percent >= 100) return '已达上限'
+      return (Math.round(percent * 10) / 10) + '%'
+    }
+
     function newOperationId(type) {
       const uuid = window.crypto?.randomUUID?.() ?? (Date.now().toString(36) + Math.random().toString(36).slice(2))
       return 'ui_' + type.replaceAll('.', '_') + '_' + String(uuid).replaceAll('-', '').slice(0, 20)
@@ -162,6 +205,7 @@ window.__ModuleLoader__.load({
         if (exception.reason === 'run_cancelled') return '评审运行被取消，等待重新评审或取消工作项'
         return run?.error?.message ?? EXCEPTION_KIND.review_run_failed.hint
       }
+      if (exception.kind === 'budget') return exception.reason
       if (exception.kind === 'dependency_cancelled') {
         const item = workItemsById.get(exception.workItemId)
         const cancelled = (item?.dependencies ?? [])
@@ -405,6 +449,17 @@ window.__ModuleLoader__.load({
       .smn-policy-check input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .smn-policy-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-policy-save-hint { flex: 1 1 320px; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-budget { margin-top: 16px; }
+      .smn-budget-alert { padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l1)); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 5%, var(--dsw-alias-bg-layer-1)); }
+      .smn-budget-alert-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 1.5; }
+      .smn-budget-alert-list { margin: 6px 0 0; padding: 0; list-style: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-budget-alert-list li + li { margin-top: 2px; }
+      .smn-budget-usage { display: flex; flex-direction: column; gap: 8px; }
+      .smn-budget-section-title { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 1.4; }
+      .smn-budget-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+      .smn-budget-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-budget-row > span:last-child { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      .smn-budget-row strong { font-weight: 600; }
       @keyframes smn-policy-state-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
       @keyframes smn-inbox-item-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
       @media (max-width: 900px) {
@@ -692,10 +747,12 @@ window.__ModuleLoader__.load({
           }, '添加工作项')))
     }
 
-    function SeatPanel({ seats, sessions, sessionsLoading, sessionsError, busy, onBindSeat }) {
+    function SeatPanel({ seats, sessions, sessionsLoading, sessionsError, busy, onBindSeat, onUpdateSeat }) {
       const [sessionId, setSessionId] = useState('')
       const [label, setLabel] = useState('')
       const [rolesText, setRolesText] = useState('member')
+      const [editSeatId, setEditSeatId] = useState('')
+      const [editCapacity, setEditCapacity] = useState('1')
       const items = sessions?.items ?? []
       const sessionById = new Map(items.map(session => [session.sessionId, session]))
       const boundSessionIds = new Set(seats.map(seat => seat.sessionId))
@@ -714,6 +771,19 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function chooseSeat(value) {
+        setEditSeatId(value)
+        const seat = seats.find(candidate => candidate.id === value)
+        setEditCapacity(String(seat?.capacity?.maxRuns ?? 1))
+      }
+
+      async function submitCapacity(event) {
+        event.preventDefault()
+        const maxRuns = Number(editCapacity)
+        if (!editSeatId || !Number.isSafeInteger(maxRuns) || maxRuns < 1 || busy) return
+        await onUpdateSeat({ seatId: editSeatId, maxRuns })
+      }
+
       return h('section', { className: 'smn-wb-panel', 'aria-label': '会话席位' },
         h('div', { className: 'smn-wb-panel-head' },
           h('h3', { className: 'smn-wb-panel-title' }, '会话席位'),
@@ -730,6 +800,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'smn-wb-list-title' }, seat.label),
                   h('div', { className: 'smn-wb-list-meta' },
                     (title ? title + ' · ' : '') + shortSessionId(seat.sessionId) + ' · ' + seat.roles.join(', ')
+                    + ' · 并发 ' + (seat.capacity?.maxRuns ?? 1)
                     + (failureLabel ? ' · ' + failureLabel : '')))
               }))
           : h('p', { className: 'smn-wb-empty' }, '还没有席位。绑定一个普通 DSH 会话后，才能把工作项分派给它。'),
@@ -767,7 +838,38 @@ window.__ModuleLoader__.load({
             className: 'smn-btn',
             type: 'submit',
             disabled: busy || !sessionId || !label.trim() || roles.length === 0,
-          }, '绑定席位')))
+          }, '绑定席位')),
+        seats.length
+          ? h('form', { className: 'smn-wb-stack-form', onSubmit: submitCapacity },
+              h('span', { className: 'smn-policy-label' }, '席位并发容量（同一席位同时最多运行数）'),
+              h('div', { className: 'smn-wb-role-form' },
+                h('select', {
+                  className: 'smn-select',
+                  value: editSeatId,
+                  disabled: busy,
+                  'aria-label': '选择要调整容量的席位',
+                  onChange: event => chooseSeat(event.target.value),
+                },
+                h('option', { value: '' }, '选择席位'),
+                seats.map(seat => h('option', { key: seat.id, value: seat.id }, seat.label))),
+                h('input', {
+                  className: 'smn-input',
+                  type: 'number',
+                  min: 1,
+                  max: 100,
+                  step: 1,
+                  inputMode: 'numeric',
+                  value: editCapacity,
+                  disabled: busy,
+                  'aria-label': '席位并发容量',
+                  onChange: event => setEditCapacity(event.target.value),
+                })),
+              h('button', {
+                className: 'smn-btn',
+                type: 'submit',
+                disabled: busy || !editSeatId || !Number.isSafeInteger(Number(editCapacity)) || Number(editCapacity) < 1,
+              }, '保存席位容量'))
+          : null)
     }
 
     function RunPanel({ runs, workItemsById, seatsById, outbox }) {
@@ -851,7 +953,7 @@ window.__ModuleLoader__.load({
         : h('ul', { className: 'smn-wb-inbox-list' },
             exceptions.map((exception, index) => {
               const item = workItemsById.get(exception.workItemId)
-              const title = item?.title ?? exception.workItemId
+              const title = item?.title ?? (exception.kind === 'budget' ? '项目预算' : exception.workItemId)
               const kind = EXCEPTION_KIND[exception.kind] ?? { label: exception.kind, hint: exception.reason }
               const summary = exceptionSummary(exception, workItemsById, runsById)
               return h('li', {
@@ -1044,8 +1146,153 @@ window.__ModuleLoader__.load({
             }, '保存策略'))))
     }
 
+    function BudgetPanel({ policy, budget, seats, busy, onSaveBudget }) {
+      const [form, setForm] = useState(() => budgetFormFrom(policy))
+      const budgetsKey = JSON.stringify(policy?.budgets ?? {})
+      useEffect(() => {
+        setForm(budgetFormFrom(policy))
+      }, [budgetsKey])
+      const valid = budgetFormValid(form)
+      const projectLimits = policy?.budgets?.project ?? {}
+      const seatLimits = policy?.budgets?.seat ?? {}
+      const projectUsage = budget?.usage?.project ?? { tokens: 0, wakeups: 0 }
+      const seatUsageById = budget?.usage?.seats ?? {}
+      const alerts = [...(budget?.violations ?? []), ...(budget?.warnings ?? [])]
+      const exhausted = budget?.violations?.length > 0
+
+      function setField(name, value) {
+        setForm(current => ({ ...current, [name]: value }))
+      }
+
+      function numberField(name, label, min, max, unit, help) {
+        return h('label', { className: 'smn-policy-field' },
+          h('span', { className: 'smn-policy-label' }, label),
+          h('span', { className: 'smn-policy-input-row' },
+            h('input', {
+              className: 'smn-input smn-policy-input',
+              type: 'number',
+              min,
+              max,
+              step: 1,
+              inputMode: 'numeric',
+              value: form[name],
+              disabled: busy,
+              'aria-label': label,
+              onChange: event => setField(name, event.target.value),
+            }),
+            h('span', { className: 'smn-policy-unit' }, unit)),
+          help ? h('span', { className: 'smn-policy-hint' }, help) : null)
+      }
+
+      function usageRow(label, used, limit, percentText) {
+        return h('li', { className: 'smn-budget-row' },
+          h('span', null, label),
+          h('span', null,
+            h('strong', null, formatBudgetNumber(used) + ' / ' + (Number(limit) > 0 ? formatBudgetNumber(limit) : '不限制')),
+            percentText ? ' · ' + percentText : null))
+      }
+
+      function save(event) {
+        event.preventDefault()
+        if (!valid || busy) return
+        void onSaveBudget({
+          budgets: {
+            project: {
+              dailyTokens: Number(form.projectDailyTokens),
+              dailyWakeups: Number(form.projectDailyWakeups),
+              maxConcurrentRuns: Number(form.projectMaxConcurrent),
+            },
+            seat: {
+              dailyTokens: Number(form.seatDailyTokens),
+              dailyWakeups: Number(form.seatDailyWakeups),
+            },
+            contextHighWaterPercent: Number(form.contextHighWater),
+          },
+        })
+      }
+
+      return h('section', { className: 'smn-wb-panel smn-budget', 'aria-label': '预算与并发' },
+        h('div', { className: 'smn-wb-panel-head' },
+          h('div', { className: 'smn-policy-copy' },
+            h('h3', { className: 'smn-wb-panel-title' }, '预算与并发'),
+            h('p', { className: 'smn-muted' }, '按 UTC 日累计 Token 与唤醒；达到 80% 提醒，达到 100% 自动暂停并建立预算异常。')),
+          h('span', { className: 'smn-wb-panel-meta' }, budget?.day ? '用量日 ' + budget.day : '今日用量')),
+        h('form', { className: 'smn-policy-form', onSubmit: save },
+          h('div', { className: 'smn-policy-grid' },
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '项目预算与并发'),
+              h('p', { className: 'smn-policy-hint' }, '项目预算覆盖所有席位；并发上限超出时排队，不丢任务。'),
+              h('div', { className: 'smn-policy-fields' },
+                numberField('projectDailyTokens', '每日 Token 预算', 0, 1_000_000_000, 'Token', '0 表示不限制'),
+                numberField('projectDailyWakeups', '每日唤醒上限', 0, 1_000_000, '次', '0 表示不限制'),
+                numberField('projectMaxConcurrent', '项目并发上限', 1, 100, '个', '同时活跃的执行与评审运行数'))),
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '席位预算与上下文'),
+              h('p', { className: 'smn-policy-hint' }, '席位预算默认应用到每个席位；上下文达到高水位时暂停并提示调整。'),
+              h('div', { className: 'smn-policy-fields' },
+                numberField('seatDailyTokens', '每席位每日 Token', 0, 1_000_000_000, 'Token', '0 表示不限制'),
+                numberField('seatDailyWakeups', '每席位每日唤醒', 0, 1_000_000, '次', '0 表示不限制'),
+                numberField('contextHighWater', '上下文高水位', 0, 100, '%', '0 表示关闭')))),
+          alerts.length > 0
+            ? h('div', { className: 'smn-budget-alert', role: 'status' },
+                h('p', { className: 'smn-budget-alert-title' }, exhausted ? '预算或上下文已达到上限' : '预算接近上限'),
+                h('ul', { className: 'smn-budget-alert-list' },
+                  alerts.map((item, index) => h('li', { key: item.metric + ':' + (item.seatId ?? 'project') + ':' + index }, item.message))),
+                exhausted ? h('p', { className: 'smn-policy-hint' }, '自动推进已暂停；调整预算或清理上下文后，用上方“恢复自动推进”继续。') : null)
+            : null,
+          h('div', { className: 'smn-budget-usage' },
+            h('div', { className: 'smn-budget-section-title' }, '当前用量'),
+            h('ul', { className: 'smn-budget-list' },
+              usageRow(
+                '项目 Token',
+                projectUsage.tokens,
+                projectLimits.dailyTokens,
+                budgetPercentText(projectUsage.tokens, projectLimits.dailyTokens),
+              ),
+              usageRow(
+                '项目唤醒',
+                projectUsage.wakeups,
+                projectLimits.dailyWakeups,
+                budgetPercentText(projectUsage.wakeups, projectLimits.dailyWakeups),
+              ),
+              usageRow(
+                '项目活跃运行',
+                budget?.activeRuns ?? 0,
+                projectLimits.maxConcurrentRuns,
+                budgetPercentText(budget?.activeRuns ?? 0, projectLimits.maxConcurrentRuns),
+              )),
+            seats.length > 0
+              ? h('ul', { className: 'smn-budget-list' },
+                  seats.map(seat => {
+                    const usage = seatUsageById[seat.id] ?? {}
+                    const contextText = Number(usage.contextWindow) > 0 && Number.isFinite(usage.pressureTokens)
+                      ? Math.round(usage.pressureTokens / usage.contextWindow * 1000) / 10 + '%'
+                      : '不可读'
+                    return h('li', { key: seat.id, className: 'smn-budget-row' },
+                      h('span', null, seat.label),
+                      h('span', null,
+                        'Token ' + formatBudgetNumber(usage.tokens ?? 0) + ' / '
+                        + (Number(seatLimits.dailyTokens) > 0 ? formatBudgetNumber(seatLimits.dailyTokens) : '不限制')
+                        + ' · 唤醒 ' + formatBudgetNumber(usage.wakeups ?? 0) + ' / '
+                        + (Number(seatLimits.dailyWakeups) > 0 ? formatBudgetNumber(seatLimits.dailyWakeups) : '不限制')
+                        + ' · 上下文 ' + contextText))
+                  }))
+              : h('p', { className: 'smn-wb-empty-line' }, '绑定席位后显示席位用量与上下文水位。')),
+          h('div', { className: 'smn-policy-actions' },
+            h('p', { className: 'smn-policy-save-hint' },
+              valid
+                ? '费用与并发上限只影响之后的调度；重启或升级不会重置当日用量与暂停状态。'
+                : '请检查数值范围：Token 与唤醒 0 表示不限制，并发至少为 1，上下文高水位为 0–100。'),
+            h('button', {
+              className: 'smn-btn',
+              type: 'submit',
+              disabled: busy || !valid,
+            }, '保存预算'))))
+    }
+
     function Workbench({
       core,
+      budget,
       sessions,
       sessionsLoading,
       sessionsError,
@@ -1061,6 +1308,8 @@ window.__ModuleLoader__.load({
       onSetAssignmentMode,
       onUpdatePolicy,
       onSetSchedule,
+      onSaveBudget,
+      onUpdateSeat,
       onResolveException,
     }) {
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
@@ -1106,7 +1355,10 @@ window.__ModuleLoader__.load({
       const assignmentMode = snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto'
       const pendingDelivery = outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
       const controlsBusy = busy || loading
-      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '')
+      const budgetFlag = budget?.violations?.length > 0
+        ? ' · 预算/上下文已达上限'
+        : (budget?.warnings?.length > 0 ? ' · 预算接近上限' : '')
+      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '') + budgetFlag
 
       return h('div', { className: 'smn-wb' },
         errorBlock,
@@ -1145,6 +1397,13 @@ window.__ModuleLoader__.load({
           onUpdatePolicy,
           onSetSchedule,
         }),
+        h(BudgetPanel, {
+          policy: snapshot.policy ?? {},
+          budget: core.budget ?? null,
+          seats,
+          busy: controlsBusy,
+          onSaveBudget,
+        }),
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
             h('section', { className: 'smn-wb-panel', 'aria-label': '新建工作目标' },
@@ -1179,9 +1438,10 @@ window.__ModuleLoader__.load({
               sessionsError,
               busy: controlsBusy,
               onBindSeat,
+              onUpdateSeat,
             }),
             h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
-        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报、独立评审、依赖解锁、异常收件箱与调度策略；暂停自动调度后仍可手动分派与处理异常，策略与暂停状态在重启后保留。'))
+        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报、独立评审、依赖解锁、异常收件箱、调度策略与预算并发；预算或上下文达到上限会自动暂停并建立预算异常，暂停后仍可手动分派与处理异常。'))
     }
 
     function MatrixNextPage() {
@@ -1321,8 +1581,19 @@ window.__ModuleLoader__.load({
         return submitCore('policy.update', { assignment: { mode } }, mode === 'auto' ? '已切换为自动分派。' : '已切换为手动分派。')
       }
 
-      async function updatePolicy(patch) {
-        return submitCore('policy.update', patch, '策略已保存。')
+      async function updatePolicy(patch, notice = '策略已保存。') {
+        return submitCore('policy.update', patch, notice)
+      }
+
+      async function saveBudget(patch) {
+        return submitCore('policy.update', patch, '预算已保存。')
+      }
+
+      async function updateSeat(data) {
+        return submitCore('seat.roles', {
+          seatId: data.seatId,
+          capacity: { maxRuns: data.maxRuns },
+        }, '席位容量已保存。')
       }
 
       async function setSchedule(next) {
@@ -1508,6 +1779,7 @@ window.__ModuleLoader__.load({
           ? h('div', { id: 'smn-panel-workbench', role: 'tabpanel', 'aria-labelledby': 'smn-tab-workbench' },
               h(Workbench, {
                 core,
+                budget: core?.budget ?? null,
                 sessions,
                 sessionsLoading,
                 sessionsError,
@@ -1523,6 +1795,8 @@ window.__ModuleLoader__.load({
                 onSetAssignmentMode: setAssignmentMode,
                 onUpdatePolicy: updatePolicy,
                 onSetSchedule: setSchedule,
+                onSaveBudget: saveBudget,
+                onUpdateSeat: updateSeat,
                 onResolveException: resolveException,
               }))
           : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },

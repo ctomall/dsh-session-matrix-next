@@ -4,7 +4,7 @@
 
 > 这是独立的新包、新存储域和新主面板入口；不会覆盖已安装的旧会话矩阵插件。
 
-> **开发进展（main）：** 最新的 GitHub Release 仍为 v0.1.1。`main` 已完成 M0 基座（M0-1 至 M0-7：核心引擎、“工作台”标签页、进程级崩溃注入与真实 DSH 生命周期验证）、M1-1 计划提交与 schema 校验、M1-2 角色能力与确定性自动分派、M1-3 持久 Outbox 投递、投递回执与 DSH 历史对账、M1-4 结构化工作单与 `matrix_work` 汇报、M1-5 独立评审 Run 与 `matrix_review` 结论、M1-6 任务依赖与完成后自动解锁（前置成果上下文、立即分派后继）、M1-7 持久定时器、重启对账与异常收件箱（重试退避、执行/评审 SLA、活动会话仅催办、门禁/阻塞/重试耗尽/超时/取消依赖进入 owner 收件箱并在决定后自动推进）、M1-8 真实 DSH + 脚本化模型端到端与崩溃恢复（目标→计划→执行→评审→完成；投递前/中/后与汇报前 `SIGKILL` 后自动恢复、无重复、无丢失），以及 M2-1 调度策略（策略化风险门禁、可配置重试/退避/SLA/评审轮次、连续失败席位隔离与自动恢复、持久暂停/恢复及工作台策略面板）。至此 M1 自动闭环与 M2-1 已完成（20 / 32），下一步为 M2-2 预算、并发、Token 上限与暂停；其余 M2 策略与体验仍在后续任务。尚未作为新版本发布。下面的安装命令安装的是已发布 v0.1.1。
+> **开发进展（main）：** 最新的 GitHub Release 仍为 v0.1.1。`main` 已完成 M0 基座（M0-1 至 M0-7：核心引擎、“工作台”标签页、进程级崩溃注入与真实 DSH 生命周期验证）、M1-1 计划提交与 schema 校验、M1-2 角色能力与确定性自动分派、M1-3 持久 Outbox 投递、投递回执与 DSH 历史对账、M1-4 结构化工作单与 `matrix_work` 汇报、M1-5 独立评审 Run 与 `matrix_review` 结论、M1-6 任务依赖与完成后自动解锁（前置成果上下文、立即分派后继）、M1-7 持久定时器、重启对账与异常收件箱（重试退避、执行/评审 SLA、活动会话仅催办、门禁/阻塞/重试耗尽/超时/取消依赖进入 owner 收件箱并在决定后自动推进）、M1-8 真实 DSH + 脚本化模型端到端与崩溃恢复（目标→计划→执行→评审→完成；投递前/中/后与汇报前 `SIGKILL` 后自动恢复、无重复、无丢失）、M2-1 调度策略（策略化风险门禁、可配置重试/退避/SLA/评审轮次、连续失败席位隔离与自动恢复、持久暂停/恢复及工作台策略面板），以及 M2-2 预算与并发（项目/席位每日 Token 与唤醒、项目与席位并发、上下文高水位、DSH 投影被动采样、超限自动暂停、预算异常与“知道了”确认、`SIGKILL` 重启保持）。至此 M1 自动闭环、M2-1 与 M2-2 已完成（21 / 32），下一步为 M2-3 项目约束分级；其余 M2 与 M3 仍在后续任务。尚未作为新版本发布。下面的安装命令安装的是已发布 v0.1.1。
 
 ## 功能
 
@@ -65,11 +65,15 @@ dsh plugin --profile <profile> add "github:ctomall/dsh-session-matrix-next#${COM
 
 首版的安装与真实一键升级验证记录见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。面板效果：
 
-M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICATION-M0-5.md](docs/VERIFICATION-M0-5.md)，界面动效与 unslop 记录见 [docs/UI-MOTION.md](docs/UI-MOTION.md)，M0-6 的进程级崩溃注入记录见 [docs/VERIFICATION-M0-6.md](docs/VERIFICATION-M0-6.md)，M0-7 的安装、热更新与卸载生命周期验证见 [docs/VERIFICATION-M0-7.md](docs/VERIFICATION-M0-7.md)，M1-1 的计划校验与 Owner API 冒烟见 [docs/VERIFICATION-M1-1.md](docs/VERIFICATION-M1-1.md)，M1-2 的角色能力、自动分派与工作台模式切换见 [docs/VERIFICATION-M1-2.md](docs/VERIFICATION-M1-2.md)，M1-3 的持久 Outbox、投递回执与真实 DSH 会话对账见 [docs/VERIFICATION-M1-3.md](docs/VERIFICATION-M1-3.md)，M1-4 的结构化工作单、`matrix_work` 工具与报告必填检查见 [docs/VERIFICATION-M1-4.md](docs/VERIFICATION-M1-4.md)，M1-5 的独立评审 Run、`matrix_review` 与评审轮次见 [docs/VERIFICATION-M1-5.md](docs/VERIFICATION-M1-5.md)，M1-6 的依赖自动解锁与后继分派见 [docs/VERIFICATION-M1-6.md](docs/VERIFICATION-M1-6.md)，M1-7 的持久定时器、退避重试、重启对账与异常收件箱见 [docs/VERIFICATION-M1-7.md](docs/VERIFICATION-M1-7.md)，M1-8 的真实 DSH 脚本化模型端到端与 `SIGKILL` 崩溃恢复见 [docs/VERIFICATION-M1-8.md](docs/VERIFICATION-M1-8.md)，M2-1 的调度策略、连续隔离、持久暂停与 `SIGKILL` 重启保持见 [docs/VERIFICATION-M2-1.md](docs/VERIFICATION-M2-1.md)。
+M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICATION-M0-5.md](docs/VERIFICATION-M0-5.md)，界面动效与 unslop 记录见 [docs/UI-MOTION.md](docs/UI-MOTION.md)，M0-6 的进程级崩溃注入记录见 [docs/VERIFICATION-M0-6.md](docs/VERIFICATION-M0-6.md)，M0-7 的安装、热更新与卸载生命周期验证见 [docs/VERIFICATION-M0-7.md](docs/VERIFICATION-M0-7.md)，M1-1 的计划校验与 Owner API 冒烟见 [docs/VERIFICATION-M1-1.md](docs/VERIFICATION-M1-1.md)，M1-2 的角色能力、自动分派与工作台模式切换见 [docs/VERIFICATION-M1-2.md](docs/VERIFICATION-M1-2.md)，M1-3 的持久 Outbox、投递回执与真实 DSH 会话对账见 [docs/VERIFICATION-M1-3.md](docs/VERIFICATION-M1-3.md)，M1-4 的结构化工作单、`matrix_work` 工具与报告必填检查见 [docs/VERIFICATION-M1-4.md](docs/VERIFICATION-M1-4.md)，M1-5 的独立评审 Run、`matrix_review` 与评审轮次见 [docs/VERIFICATION-M1-5.md](docs/VERIFICATION-M1-5.md)，M1-6 的依赖自动解锁与后继分派见 [docs/VERIFICATION-M1-6.md](docs/VERIFICATION-M1-6.md)，M1-7 的持久定时器、退避重试、重启对账与异常收件箱见 [docs/VERIFICATION-M1-7.md](docs/VERIFICATION-M1-7.md)，M1-8 的真实 DSH 脚本化模型端到端与 `SIGKILL` 崩溃恢复见 [docs/VERIFICATION-M1-8.md](docs/VERIFICATION-M1-8.md)，M2-1 的调度策略、连续隔离、持久暂停与 `SIGKILL` 重启保持见 [docs/VERIFICATION-M2-1.md](docs/VERIFICATION-M2-1.md)，M2-2 的预算、并发、真实 Token 采样、超限自动暂停与 `SIGKILL` 重启保持见 [docs/VERIFICATION-M2-2.md](docs/VERIFICATION-M2-2.md)。
 
 调度策略面板（隔离 profile 真实 DSH）：
 
 ![调度策略面板](docs/workbench-m2-1-policy.png)
+
+预算与并发面板（隔离 profile 真实 DSH，Token 用量来自脚本化模型的真实投影）：
+
+![预算与并发面板](docs/workbench-m2-2-budget.png)
 
 ![目标与任务面板](docs/plugin-panel.png)
 
@@ -79,10 +83,10 @@ M0 基座（含 Owner API 与工作台）的真实 DSH 验证见 [docs/VERIFICAT
 
 ## 当前限制
 
-已发布首版 v0.1.1 **不包含**自动分派、成员会话编排、任务依赖、评审、门禁、任务树等完整方案功能；`main` 已加入 M1-1 至 M1-8（计划提交、角色能力/自动分派、Outbox 投递/回执、结构化工作单/汇报、独立评审、任务依赖/自动解锁、持久定时器/异常收件箱，以及真实 DSH 脚本化模型端到端与崩溃恢复）与 M2-1（策略化风险门禁、可配置重试/退避/SLA/评审轮次、连续失败席位隔离与恢复、持久暂停/恢复以及工作台策略面板），但尚未发布为新的 Release。这些能力会继续逐步加入。详见 [docs/DETAIL.md](docs/DETAIL.md)。
+已发布首版 v0.1.1 **不包含**自动分派、成员会话编排、任务依赖、评审、门禁、任务树等完整方案功能；`main` 已加入 M1-1 至 M1-8（计划提交、角色能力/自动分派、Outbox 投递/回执、结构化工作单/汇报、独立评审、任务依赖/自动解锁、持久定时器/异常收件箱，以及真实 DSH 脚本化模型端到端与崩溃恢复）、M2-1（策略化风险门禁、可配置重试/退避/SLA/评审轮次、连续失败席位隔离与恢复、持久暂停/恢复以及工作台策略面板）与 M2-2（项目/席位每日 Token 与唤醒预算、项目与席位并发、上下文高水位、DSH 投影采样、超限自动暂停与预算异常），但尚未发布为新的 Release。这些能力会继续逐步加入。详见 [docs/DETAIL.md](docs/DETAIL.md)。
 
 - 立即续跑被中断的 Agent Turn 依赖 DSH 实验性 bundle `@deepseek-ai/dsh-session-auto-resume`；它默认关闭，需要部署 profile 显式启用。未启用时，插件仍以持久 Timer、重试退避与异常收件箱处理未汇报运行，但不会在重启后立刻续跑原 Turn。
-- M1-8 的验证使用本地脚本化模型、隔离 profile 与临时探针插件；M2-1 的验证使用隔离 profile，并以假席位注入真实投递失败；探针不随包发布。预算/并发与 Token 上限（M2-2）、约束分级（M2-3）、会话内工作视图（M2-5）、空/加载/失败态（M2-6）与完整移动端体验（M2-4）仍在后续 M2。
+- M1-8 与 M2-2 的验证使用本地脚本化模型、隔离 profile 与临时探针插件；M2-1 的验证使用隔离 profile，并以假席位注入真实投递失败；探针不随包发布。约束分级（M2-3）、会话内工作视图（M2-5）、空/加载/失败态（M2-6）与完整移动端体验（M2-4）仍在后续 M2。
 
 完整开发路线与验收项见 [docs/ROADMAP.md](docs/ROADMAP.md)；插件面板中的开发目标与 DSH Timeline 会按同一份路线维护。
 

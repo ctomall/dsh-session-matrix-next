@@ -141,6 +141,16 @@ export class DshSessionAdapter {
     return this.sessionController.list({}, normalizeSignal(signal))
   }
 
+  /**
+   * Read a passive projection baseline for budget accounting without
+   * activating the Session. Older controller faces may not expose this call.
+   */
+  async projections({ sessionId, signal } = {}) {
+    requireNonEmptyString(sessionId, 'sessionId')
+    if (typeof this.sessionController.projections !== 'function') return null
+    return this.sessionController.projections({ sessionId }, normalizeSignal(signal))
+  }
+
   async state(sessionId, { signal } = {}) {
     requireNonEmptyString(sessionId, 'sessionId')
     return this.sessionController.state({ sessionId }, normalizeSignal(signal))

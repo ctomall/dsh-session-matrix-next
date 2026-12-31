@@ -408,3 +408,34 @@ test('token meter adapters expose pressure without inventing absent fields', () 
   const empty = new FakeTokenMeterAdapter()
   assert.deepEqual(empty.contextPressure(session), {})
 })
+
+test('DshSessionAdapter reads passive projections and tolerates a controller without them', async () => {
+  const makeController = (extra = {}) => ({
+    async create() { return { sessionId: 'session_1' } },
+    async prompt() { return { accepted: true } },
+    async resumeQueue() { return { accepted: true } },
+    async state() { return { cursor: 0, active: true, running: false, queue: null, pendingInput: [] } },
+    async wait() { return { reason: 'idle', state: {}, output: { records: [], truncated: false } } },
+    async cancel() { return { accepted: true } },
+    async list() { return { items: [] } },
+    async events() { return { cursor: 0, records: [], hasMore: false } },
+    ...extra,
+  })
+  const calls = []
+  const controller = makeController({
+    async projections(request, signal) {
+      calls.push({ request, signal })
+      return { kind: 'sequenced', values: { tokenUsage: { totals: { uncachedInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 } } } }
+    },
+  })
+  const adapter = new DshSessionAdapter(controller)
+  const abort = new AbortController()
+  const projection = await adapter.projections({ sessionId: 'session_1', signal: abort.signal })
+  assert.equal(projection.kind, 'sequenced')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].request, { sessionId: 'session_1' })
+  assert.equal(calls[0].signal, abort.signal)
+
+  const older = new DshSessionAdapter(makeController())
+  assert.equal(await older.projections({ sessionId: 'session_1' }), null)
+})

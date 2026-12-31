@@ -3,6 +3,7 @@ import { CommandError } from './errors.js'
 import { getCommandDefinition, generateId } from './commands.js'
 import {
   applyEvent,
+  budgetStatus,
   planAutoAssignments,
   planAutoReviews,
   planDependencyUnlocks,
@@ -219,9 +220,23 @@ function planTimers({ aggregate, finalState, now }) {
   return specs
 }
 
+function planBudgetControl(state) {
+  const status = budgetStatus(state)
+  const open = Object.values(state.exceptions ?? {})
+    .find(exception => exception.kind === 'budget' && exception.state === 'open') ?? null
+  const shouldPause = status.exhausted && state.project?.schedule === 'running'
+  return {
+    status,
+    open,
+    shouldPause,
+    shouldOpen: shouldPause && open === null,
+    shouldClose: !status.exhausted && open !== null,
+  }
+}
+
 function planExceptionActions({ finalState, usedExceptionIds }) {
   const openExceptions = Object.values(finalState.exceptions ?? {})
-    .filter(exception => exception.state === 'open')
+    .filter(exception => exception.state === 'open' && exception.kind !== 'budget')
     .sort((left, right) => (
       compareText(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
       || compareText(left.id, right.id)
@@ -373,13 +388,59 @@ export class ProjectActor {
     for (const event of baseEvents) afterBase = applyEvent(afterBase, event)
 
     let offset = baseEvents.length
-    const settleSpecs = Object.values(afterBase.runs)
+    const usedExceptionIds = new Set(Object.keys(afterBase.exceptions ?? {}))
+    const budgetControl = planBudgetControl(afterBase)
+    const budgetAlertReason = budgetControl.status.violations[0]?.message ?? '预算或上下文达到上限'
+    const budgetPauseSpecs = budgetControl.shouldPause
+      ? [{ type: 'project.paused', payload: { reason: '预算/上下文达到上限：' + budgetAlertReason } }]
+      : []
+    const budgetCloseSpecs = budgetControl.shouldClose
+      ? [{
+          type: 'exception.resolved',
+          payload: {
+            id: budgetControl.open.id,
+            value: 'auto_resolved',
+            reason: 'budget_cleared',
+            apply: false,
+          },
+        }]
+      : []
+    let budgetOpenSpec = null
+    if (budgetControl.shouldOpen) {
+      let exceptionId
+      do {
+        exceptionId = generateId('exception')
+      } while (usedExceptionIds.has(exceptionId))
+      usedExceptionIds.add(exceptionId)
+      budgetOpenSpec = {
+        type: 'exception.opened',
+        payload: {
+          id: exceptionId,
+          kind: 'budget',
+          workItemId: null,
+          runId: null,
+          reason: budgetAlertReason,
+          options: ['acknowledge'],
+        },
+      }
+    }
+    const budgetSpecs = [
+      ...budgetPauseSpecs,
+      ...budgetCloseSpecs,
+      ...(budgetOpenSpec === null ? [] : [budgetOpenSpec]),
+    ]
+    const budgetEvents = makeEvents(budgetSpecs, offset)
+    offset += budgetEvents.length
+    let afterBudget = afterBase
+    for (const event of budgetEvents) afterBudget = applyEvent(afterBudget, event)
+
+    const settleSpecs = Object.values(afterBudget.runs)
       .filter(run => run.state === 'reported')
       .sort((left, right) => compareText(left.id, right.id))
       .map(run => ({ type: 'run.settled', payload: { runId: run.id } }))
     const settleEvents = makeEvents(settleSpecs, offset)
     offset += settleEvents.length
-    let afterSettle = afterBase
+    let afterSettle = afterBudget
     for (const event of settleEvents) afterSettle = applyEvent(afterSettle, event)
 
     const unlocked = planDependencyUnlocks(afterSettle)
@@ -453,7 +514,6 @@ export class ProjectActor {
     let finalState = afterAssign
     for (const event of autoReviewEvents) finalState = applyEvent(finalState, event)
 
-    const usedExceptionIds = new Set(Object.keys(finalState.exceptions ?? {}))
     const exceptionPlan = planExceptionActions({ finalState, usedExceptionIds })
     const exceptionCloseSpecs = exceptionPlan.closeSpecs.map(item => ({
       type: 'exception.resolved',
@@ -479,6 +539,7 @@ export class ProjectActor {
 
     const eventSpecs = [
       ...baseSpecs,
+      ...budgetSpecs,
       ...settleSpecs,
       ...unlockSpecs,
       ...gateSpecs,
@@ -489,6 +550,7 @@ export class ProjectActor {
     ]
     const events = [
       ...baseEvents,
+      ...budgetEvents,
       ...settleEvents,
       ...unlockEvents,
       ...gateEvents,
@@ -508,6 +570,9 @@ export class ProjectActor {
       timerUpdates.push({ id: timer.id, firedAt: now })
     }
     const result = { ...(prepared.result ?? {}) }
+    if (budgetControl.shouldPause) result.autoPaused = true
+    if (budgetOpenSpec !== null) result.autoBudgetAlert = structuredClone(budgetOpenSpec.payload)
+    if (budgetControl.shouldClose) result.autoBudgetCleared = true
     if (autoAssignments.length > 0) result.autoAssignments = autoAssignments
     if (autoReviews.length > 0) result.autoReviews = autoReviews
     if (settleSpecs.length > 0) result.autoSettled = settleSpecs.map(spec => spec.payload.runId)

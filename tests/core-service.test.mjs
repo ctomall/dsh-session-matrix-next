@@ -437,3 +437,64 @@ test('owner-only policy, pause and resume commands reject agent, outbox and time
   assert.equal(current.snapshot.project.schedule, 'running')
   await engine.close()
 })
+
+test('budget sampling is internal-only and bootstrap exposes derived budget status', async () => {
+  const storageDomain = new FakeStorageDomain()
+  const sessions = new FakeSessionAdapter()
+  const engine = new CoreService({
+    storageDomain,
+    sessions,
+    projectId: 'project_m22_channel',
+    projectName: 'M2-2 channel project',
+    rootPath: '/tmp/m22-channel',
+  })
+  await engine.open()
+  const view = await engine.bootstrap()
+  assert.equal(typeof view.budget.day, 'string')
+  assert.equal(view.budget.exhausted, false)
+  assert.equal(view.budget.usage.project.tokens, 0)
+
+  await assert.rejects(
+    () => engine.submitCommand({
+      type: 'budget.sample',
+      operationId: 'owner_budget_sample',
+      expectedRevision: view.revision,
+      payload: { samples: [] },
+    }),
+    error => error instanceof Error && error.code === 'not_owner_command',
+  )
+  await assert.rejects(
+    () => engine.submitInternal({
+      type: 'budget.sample',
+      operationId: 'outbox_budget_sample',
+      payload: { samples: [] },
+    }),
+    error => error instanceof Error && error.code === 'invalid_command',
+  )
+  await assert.rejects(
+    () => engine.submitTimer({
+      type: 'budget.sample',
+      operationId: 'timer_budget_sample',
+      payload: { samples: [] },
+    }),
+    error => error instanceof Error && error.code === 'invalid_command',
+  )
+  await assert.rejects(
+    () => engine.submitAgentCommand('session_agent', {
+      type: 'budget.sample',
+      operationId: 'agent_budget_sample',
+      payload: { samples: [] },
+    }),
+    error => error instanceof Error && error.code === 'invalid_command',
+  )
+
+  const sampled = await engine.submitBudget({
+    type: 'budget.sample',
+    operationId: 'internal_budget_sample',
+    payload: { samples: [] },
+  })
+  assert.equal(sampled.replayed, false)
+  const current = await engine.bootstrap()
+  assert.equal(current.budget.day, view.budget.day)
+  await engine.close()
+})
