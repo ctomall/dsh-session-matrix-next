@@ -42,6 +42,23 @@ export const RUN_STATES = [
 export const TERMINAL_RUN_STATES = ['settled', 'failed', 'cancelled']
 export const RUN_KINDS = ['execute', 'review', 'plan']
 export const RISK_LEVELS = ['low', 'medium', 'high']
+export const ASSIGNMENT_MODES = ['auto', 'manual']
+
+export const DEFAULT_ROLE_CATALOG = Object.freeze([
+  Object.freeze({ id: 'backend', capabilities: Object.freeze(['execute', 'implementation', 'backend', 'testing']) }),
+  Object.freeze({ id: 'frontend', capabilities: Object.freeze(['execute', 'implementation', 'frontend', 'testing']) }),
+  Object.freeze({ id: 'qa', capabilities: Object.freeze(['execute', 'qa', 'testing']) }),
+  Object.freeze({ id: 'review', capabilities: Object.freeze(['review', 'testing']) }),
+  Object.freeze({ id: 'coordinator', capabilities: Object.freeze(['plan', 'coordination']) }),
+  Object.freeze({ id: 'member', capabilities: Object.freeze(['execute', 'implementation']) }),
+])
+
+export const ROLE_CATALOG_LIMITS = Object.freeze({
+  maxRoles: 32,
+  maxRoleIdLength: 80,
+  maxCapabilitiesPerRole: 20,
+  maxCapabilityLength: 80,
+})
 
 export const PLAN_LIMITS = Object.freeze({
   maxItems: 20,
@@ -53,6 +70,8 @@ export const PLAN_LIMITS = Object.freeze({
   maxDependencies: 20,
   maxDependencyLength: 80,
   maxRoleLength: 80,
+  maxRequiredCapabilities: 10,
+  maxCapabilityLength: 80,
 })
 
 const PLAN_FIELDS = new Set(['planId', 'objectiveId', 'items'])
@@ -63,10 +82,12 @@ const PLAN_ITEM_FIELDS = new Set([
   'brief',
   'acceptanceCriteria',
   'requiredRole',
+  'requiredCapabilities',
   'dependencies',
   'risk',
 ])
 const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
+const ROLE_FIELDS = new Set(['id', 'capabilities'])
 
 const WORK_ITEM_STATE_SET = new Set(WORK_ITEM_STATES)
 const TERMINAL_WORK_ITEM_STATE_SET = new Set(TERMINAL_WORK_ITEM_STATES)
@@ -74,6 +95,7 @@ const RUN_STATE_SET = new Set(RUN_STATES)
 const TERMINAL_RUN_STATE_SET = new Set(TERMINAL_RUN_STATES)
 const RUN_KIND_SET = new Set(RUN_KINDS)
 const RISK_LEVEL_SET = new Set(RISK_LEVELS)
+const ASSIGNMENT_MODE_SET = new Set(ASSIGNMENT_MODES)
 const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
 
 const WAITING_KINDS_BY_WORK_ITEM_STATE = {
@@ -123,6 +145,215 @@ function assertPlainObject(value, label) {
   assert(isPlainObject(value), 'invalid_payload', label + ' 必须是对象。')
 }
 
+function cloneDefaultRoleCatalog() {
+  return DEFAULT_ROLE_CATALOG.map(role => ({ id: role.id, capabilities: [...role.capabilities] }))
+}
+
+function normalizeRoleCatalog(value) {
+  assert(Array.isArray(value), 'invalid_payload', '角色目录必须是数组。')
+  assert(
+    value.length > 0 && value.length <= ROLE_CATALOG_LIMITS.maxRoles,
+    'invalid_payload',
+    '角色目录必须包含 1–' + ROLE_CATALOG_LIMITS.maxRoles + ' 个角色。',
+  )
+  const seenRoles = new Set()
+  return value.map((raw, index) => {
+    const path = 'roles[' + index + ']'
+    assert(isPlainObject(raw), 'invalid_payload', path + ' 必须是对象。')
+    for (const field of Object.keys(raw)) {
+      assert(ROLE_FIELDS.has(field), 'invalid_payload', path + ' 包含未知字段：' + field)
+    }
+    assert(typeof raw.id === 'string' && raw.id.trim().length > 0, 'invalid_payload', path + '.id 必须是非空字符串。')
+    assert(raw.id.length <= ROLE_CATALOG_LIMITS.maxRoleIdLength, 'invalid_payload', path + '.id 不能超过 ' + ROLE_CATALOG_LIMITS.maxRoleIdLength + ' 个字符。')
+    assert(!RESERVED_OBJECT_KEYS.has(raw.id), 'invalid_payload', path + '.id 不能使用保留名称：' + raw.id)
+    assert(!seenRoles.has(raw.id), 'invalid_payload', '角色 ID 重复：' + raw.id)
+    seenRoles.add(raw.id)
+    assert(Array.isArray(raw.capabilities), 'invalid_payload', path + '.capabilities 必须是数组。')
+    assert(
+      raw.capabilities.length > 0 && raw.capabilities.length <= ROLE_CATALOG_LIMITS.maxCapabilitiesPerRole,
+      'invalid_payload',
+      path + '.capabilities 必须包含 1–' + ROLE_CATALOG_LIMITS.maxCapabilitiesPerRole + ' 项。',
+    )
+    const seenCapabilities = new Set()
+    for (const capability of raw.capabilities) {
+      assert(typeof capability === 'string' && capability.trim().length > 0, 'invalid_payload', path + '.capabilities 的每一项必须是非空字符串。')
+      assert(capability.length <= ROLE_CATALOG_LIMITS.maxCapabilityLength, 'invalid_payload', path + '.capabilities 的每项不能超过 ' + ROLE_CATALOG_LIMITS.maxCapabilityLength + ' 个字符。')
+      assert(!seenCapabilities.has(capability), 'invalid_payload', path + '.capabilities 不能包含重复项：' + capability)
+      seenCapabilities.add(capability)
+    }
+    return { id: raw.id, capabilities: [...raw.capabilities] }
+  })
+}
+
+function roleCatalogOf(state) {
+  return state.project?.roleCatalog ?? []
+}
+
+function roleById(catalog, roleId) {
+  return catalog.find(role => role.id === roleId) ?? null
+}
+
+function roleCatalogHasRole(state, roleId) {
+  return roleById(roleCatalogOf(state), roleId) !== null
+}
+
+function roleCatalogCapabilitySet(catalog) {
+  const capabilities = new Set()
+  for (const role of catalog) {
+    for (const capability of role.capabilities) capabilities.add(capability)
+  }
+  return capabilities
+}
+
+function seatCapabilitySet(catalog, seat) {
+  const capabilities = new Set()
+  for (const roleId of seat.roles) {
+    const role = roleById(catalog, roleId)
+    if (role === null) continue
+    for (const capability of role.capabilities) capabilities.add(capability)
+  }
+  return capabilities
+}
+
+function seatSupportsWorkItem(catalog, seat, item) {
+  if (seat.state !== 'bound') return false
+  if (item.requiredRole !== null && !seat.roles.includes(item.requiredRole)) return false
+  const capabilities = seatCapabilitySet(catalog, seat)
+  if (!capabilities.has('execute')) return false
+  for (const capability of item.requiredCapabilities ?? []) {
+    if (!capabilities.has(capability)) return false
+  }
+  return true
+}
+
+function roleCatalogSupportsWorkItem(catalog, item) {
+  const requiredCapabilities = ['execute', ...(item.requiredCapabilities ?? [])]
+  return catalog.some(role => (
+    (item.requiredRole === null || role.id === item.requiredRole)
+    && requiredCapabilities.every(capability => role.capabilities.includes(capability))
+  ))
+}
+
+function activeSeatRunCount(state, seatId) {
+  let count = 0
+  for (const run of Object.values(state.runs)) {
+    if (run.seatId === seatId && ACTIVE_RUN_STATES.has(run.state)) count += 1
+  }
+  return count
+}
+
+function compareStrings(left, right) {
+  if (left === right) return 0
+  return left < right ? -1 : 1
+}
+
+function assertRoleCatalogUpdateSafe(state, nextCatalog) {
+  const nextRoles = new Set(nextCatalog.map(role => role.id))
+  for (const seat of Object.values(state.seats)) {
+    for (const roleId of seat.roles) {
+      assert(nextRoles.has(roleId), 'role_in_use', '角色仍被席位使用，不能移除：' + roleId)
+    }
+  }
+  for (const item of Object.values(state.workItems)) {
+    if (TERMINAL_WORK_ITEM_STATE_SET.has(item.state)) continue
+    assert(
+      roleCatalogSupportsWorkItem(nextCatalog, item),
+      'role_catalog_conflict',
+      '新的角色目录会使未完成工作项无法分派：' + item.id,
+    )
+    if (item.assigneeSeatId !== null) {
+      const seat = state.seats[item.assigneeSeatId]
+      if (seat !== undefined) {
+        assert(
+          seatSupportsWorkItem(nextCatalog, seat, item),
+          'role_catalog_conflict',
+          '新的角色目录会使已分派工作项与席位不匹配：' + item.id,
+        )
+      }
+    }
+    if (item.reviewerSeatId !== null) {
+      const seat = state.seats[item.reviewerSeatId]
+      if (seat !== undefined) {
+        assert(
+          seatCapabilitySet(nextCatalog, seat).has('review'),
+          'role_catalog_conflict',
+          '新的角色目录会使评审席位缺少 review 能力：' + item.id,
+        )
+      }
+    }
+  }
+}
+
+function parsePolicyPatch(value) {
+  assert(isPlainObject(value), 'invalid_payload', '策略必须是对象。')
+  for (const field of Object.keys(value)) {
+    assert(field === 'assignment', 'invalid_payload', '策略包含不支持的字段：' + field)
+  }
+  const patch = {}
+  if (Object.hasOwn(value, 'assignment')) {
+    assert(isPlainObject(value.assignment), 'invalid_payload', 'assignment 策略必须是对象。')
+    for (const field of Object.keys(value.assignment)) {
+      assert(field === 'mode', 'invalid_payload', 'assignment 策略包含不支持的字段：' + field)
+    }
+    assert(ASSIGNMENT_MODE_SET.has(value.assignment.mode), 'invalid_payload', '自动分派模式必须是 auto 或 manual。')
+    patch.assignment = { mode: value.assignment.mode }
+  }
+  return patch
+}
+
+export function planAutoAssignments(state) {
+  if (state.policy?.assignment?.mode !== 'auto') return []
+  const catalog = roleCatalogOf(state)
+  const activeBySeat = new Map()
+  const totalBySeat = new Map()
+  for (const seat of Object.values(state.seats)) {
+    activeBySeat.set(seat.id, 0)
+    totalBySeat.set(seat.id, 0)
+  }
+  for (const run of Object.values(state.runs)) {
+    if (!activeBySeat.has(run.seatId)) continue
+    if (ACTIVE_RUN_STATES.has(run.state)) {
+      activeBySeat.set(run.seatId, activeBySeat.get(run.seatId) + 1)
+    }
+    if (run.kind === 'execute') {
+      totalBySeat.set(run.seatId, totalBySeat.get(run.seatId) + 1)
+    }
+  }
+  const readyItems = Object.values(state.workItems)
+    .filter(item => item.state === 'ready' && item.waitingOn?.kind === 'assignment')
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
+  const assignments = []
+  for (const item of readyItems) {
+    let selected = null
+    let selectedActive = 0
+    let selectedTotal = 0
+    for (const seat of Object.values(state.seats)) {
+      if (!seatSupportsWorkItem(catalog, seat, item)) continue
+      const active = activeBySeat.get(seat.id) ?? 0
+      if (active >= seat.capacity.maxRuns) continue
+      const total = totalBySeat.get(seat.id) ?? 0
+      if (
+        selected === null
+        || active < selectedActive
+        || (active === selectedActive && total < selectedTotal)
+        || (active === selectedActive && total === selectedTotal && compareStrings(seat.id, selected.id) < 0)
+      ) {
+        selected = seat
+        selectedActive = active
+        selectedTotal = total
+      }
+    }
+    if (selected === null) continue
+    assignments.push({ workItemId: item.id, seatId: selected.id })
+    activeBySeat.set(selected.id, selectedActive + 1)
+    totalBySeat.set(selected.id, selectedTotal + 1)
+  }
+  return assignments
+}
+
 function assertEventEnvelope(event) {
   assertPlainObject(event, '事件')
   assertNonEmptyString(event.projectId, '事件的 projectId')
@@ -143,6 +374,7 @@ export function createEmptyState() {
     schemaVersion: SCHEMA_VERSION,
     project: null,
     policy: {
+      assignment: { mode: 'auto' },
       review: { maxCycles: 2 },
       retry: { maxAttempts: 2 },
     },
@@ -272,11 +504,8 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
     return { issues, plan: null, workItems: [] }
   }
 
-  const roles = new Set()
-  for (const seat of Object.values(state.seats)) {
-    if (seat.state !== 'bound' || !Array.isArray(seat.roles)) continue
-    for (const role of seat.roles) roles.add(role)
-  }
+  const roleCatalog = roleCatalogOf(state)
+  const catalogCapabilities = roleCatalogCapabilitySet(roleCatalog)
 
   const entries = []
   const seenKeys = new Set()
@@ -367,14 +596,60 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
     }
 
     const requiredRole = raw.requiredRole ?? null
+    let roleValid = true
     if (requiredRole !== null) {
       if (typeof requiredRole !== 'string' || requiredRole.trim().length === 0) {
         add(path + '.requiredRole', 'invalid_type', '负责角色必须是非空字符串或 null。')
+        roleValid = false
       } else if (requiredRole.length > PLAN_LIMITS.maxRoleLength) {
         add(path + '.requiredRole', 'too_long', '负责角色不能超过 ' + PLAN_LIMITS.maxRoleLength + ' 个字符。')
-      } else if (!roles.has(requiredRole)) {
-        add(path + '.requiredRole', 'role_not_found', '角色不存在：' + requiredRole + '。当前没有具备该角色的已绑定席位。')
+        roleValid = false
+      } else if (roleById(roleCatalog, requiredRole) === null) {
+        add(path + '.requiredRole', 'role_not_found', '角色不在项目角色目录中：' + requiredRole)
+        roleValid = false
       }
+    }
+
+    const requiredCapabilities = []
+    let capabilitiesValid = true
+    if (raw.requiredCapabilities !== undefined && raw.requiredCapabilities !== null) {
+      if (!Array.isArray(raw.requiredCapabilities)) {
+        add(path + '.requiredCapabilities', 'invalid_type', '能力要求必须是字符串数组。')
+        capabilitiesValid = false
+      } else if (raw.requiredCapabilities.length > PLAN_LIMITS.maxRequiredCapabilities) {
+        add(path + '.requiredCapabilities', 'too_many_required_capabilities', '能力要求最多允许 ' + PLAN_LIMITS.maxRequiredCapabilities + ' 条。')
+        capabilitiesValid = false
+      } else {
+        const seenCapabilities = new Set()
+        raw.requiredCapabilities.forEach((capability, capabilityIndex) => {
+          const capabilityPath = path + '.requiredCapabilities[' + capabilityIndex + ']'
+          if (typeof capability !== 'string' || capability.trim().length === 0) {
+            add(capabilityPath, 'invalid_type', '能力要求必须是非空字符串。')
+            capabilitiesValid = false
+            return
+          }
+          if (capability.length > PLAN_LIMITS.maxCapabilityLength) {
+            add(capabilityPath, 'too_long', '能力名称不能超过 ' + PLAN_LIMITS.maxCapabilityLength + ' 个字符。')
+            capabilitiesValid = false
+            return
+          }
+          if (seenCapabilities.has(capability)) {
+            add(capabilityPath, 'duplicate_required_capability', '能力要求不能重复：' + capability)
+            capabilitiesValid = false
+            return
+          }
+          seenCapabilities.add(capability)
+          if (!catalogCapabilities.has(capability)) {
+            add(capabilityPath, 'capability_not_found', '能力不在项目角色目录中：' + capability)
+            capabilitiesValid = false
+            return
+          }
+          requiredCapabilities.push(capability)
+        })
+      }
+    }
+    if (roleValid && capabilitiesValid && !roleCatalogSupportsWorkItem(roleCatalog, { requiredRole, requiredCapabilities })) {
+      add(path, 'unsatisfiable_requirements', '没有角色同时满足该工作项的角色和能力要求。')
     }
 
     const risk = raw.risk ?? 'medium'
@@ -412,7 +687,16 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
 
     if (key !== null && workItemId !== null) {
       if (!byKey.has(key)) byKey.set(key, workItemId)
-      entries.push({ index, path, key, workItemId, raw, dependencyRefs, resolvedDependencies: [] })
+      entries.push({
+        index,
+        path,
+        key,
+        workItemId,
+        raw,
+        requiredCapabilities: [...requiredCapabilities],
+        dependencyRefs,
+        resolvedDependencies: [],
+      })
     }
   }
 
@@ -479,6 +763,7 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       brief: raw.brief ?? '',
       acceptanceCriteria: [...raw.acceptanceCriteria],
       requiredRole: raw.requiredRole ?? null,
+      requiredCapabilities: [...entry.requiredCapabilities],
       dependencies,
       risk: raw.risk ?? 'medium',
       requiresApproval: false,
@@ -622,15 +907,41 @@ export function applyEvent(state, event) {
       assertNonEmptyString(payload.name, '项目名称')
       const rootPath = payload.rootPath ?? ''
       assertString(rootPath, '项目目录')
+      const roleCatalog = payload.roles === undefined ? cloneDefaultRoleCatalog() : normalizeRoleCatalog(payload.roles)
+      if (payload.policy !== undefined) {
+        const policyPatch = parsePolicyPatch(payload.policy)
+        if (policyPatch.assignment !== undefined) draft.policy.assignment = policyPatch.assignment
+      }
       draft.project = {
         id: payload.id,
         name: payload.name,
         rootPath,
+        roleCatalog,
         schedule: 'running',
         createdAt: event.at,
         updatedAt: event.at,
       }
       draft.createdAt = event.at
+      break
+    }
+
+    case 'project.updated': {
+      assert(draft.project !== null, 'project_not_created', '项目尚未创建。')
+      for (const field of Object.keys(payload)) {
+        assert(field === 'roles', 'invalid_payload', 'project.updated 包含不支持的字段：' + field)
+      }
+      assert(Object.hasOwn(payload, 'roles'), 'invalid_payload', 'project.updated 需要 roles。')
+      const roleCatalog = normalizeRoleCatalog(payload.roles)
+      assertRoleCatalogUpdateSafe(draft, roleCatalog)
+      draft.project.roleCatalog = roleCatalog
+      draft.project.updatedAt = event.at
+      break
+    }
+
+    case 'policy.updated': {
+      const policyPatch = parsePolicyPatch(payload)
+      assert(policyPatch.assignment !== undefined, 'invalid_payload', 'policy.updated 需要 assignment 策略。')
+      draft.policy.assignment = policyPatch.assignment
       break
     }
 
@@ -683,6 +994,9 @@ export function applyEvent(state, event) {
       assertNonEmptyString(label, '席位标签')
       assertStringArray(payload.roles, '席位角色', { allowEmpty: false })
       assertUniqueStrings(payload.roles, '席位角色')
+      for (const roleId of payload.roles) {
+        assert(roleCatalogHasRole(draft, roleId), 'role_not_found', '角色不在项目角色目录中：' + roleId)
+      }
       assertPlainObject(payload.capacity ?? { maxRuns: 1 }, '席位容量')
       const maxRuns = payload.capacity?.maxRuns ?? 1
       assert(Number.isSafeInteger(maxRuns) && maxRuns > 0, 'invalid_payload', '席位容量 maxRuns 必须是正整数。')
@@ -701,6 +1015,54 @@ export function applyEvent(state, event) {
       break
     }
 
+    case 'seat.rolesUpdated': {
+      const seat = requireSeat(draft, payload.seatId)
+      assert(seat.state === 'bound', 'invalid_transition', '只有已绑定席位可以更新角色或容量。')
+      for (const field of Object.keys(payload)) {
+        assert(
+          field === 'seatId' || field === 'roles' || field === 'capacity',
+          'invalid_payload',
+          'seat.rolesUpdated 包含不支持的字段：' + field,
+        )
+      }
+      assert(
+        Object.hasOwn(payload, 'roles') || Object.hasOwn(payload, 'capacity'),
+        'invalid_payload',
+        'seat.rolesUpdated 需要至少更新 roles 或 capacity。',
+      )
+      const nextRoles = [...seat.roles]
+      if (Object.hasOwn(payload, 'roles')) {
+        assertStringArray(payload.roles, '席位角色', { allowEmpty: false })
+        assertUniqueStrings(payload.roles, '席位角色')
+        for (const roleId of payload.roles) {
+          assert(roleCatalogHasRole(draft, roleId), 'role_not_found', '角色不在项目角色目录中：' + roleId)
+        }
+        nextRoles.splice(0, nextRoles.length, ...payload.roles)
+      }
+      const nextMaxRuns = Object.hasOwn(payload, 'capacity') ? payload.capacity?.maxRuns ?? 1 : seat.capacity.maxRuns
+      if (Object.hasOwn(payload, 'capacity')) {
+        assertPlainObject(payload.capacity, '席位容量')
+        assert(Number.isSafeInteger(nextMaxRuns) && nextMaxRuns > 0, 'invalid_payload', '席位容量 maxRuns 必须是正整数。')
+      }
+      const activeRuns = activeSeatRunCount(draft, seat.id)
+      assert(nextMaxRuns >= activeRuns, 'capacity_below_load', '席位容量不能小于当前活动运行数。')
+      const nextSeat = { ...seat, roles: nextRoles, capacity: { maxRuns: nextMaxRuns } }
+      const catalog = roleCatalogOf(draft)
+      for (const item of Object.values(draft.workItems)) {
+        if (TERMINAL_WORK_ITEM_STATE_SET.has(item.state)) continue
+        if (item.assigneeSeatId === seat.id) {
+          assert(seatSupportsWorkItem(catalog, nextSeat, item), 'role_in_use', '席位当前有依赖这些角色的未完成工作项：' + item.id)
+        }
+        if (item.reviewerSeatId === seat.id) {
+          assert(seatCapabilitySet(catalog, nextSeat).has('review'), 'role_in_use', '席位当前有未完成评审，不能移除 review 能力：' + item.id)
+        }
+      }
+      seat.roles = nextRoles
+      seat.capacity = { maxRuns: nextMaxRuns }
+      seat.updatedAt = event.at
+      break
+    }
+
     case 'workItem.created': {
       assertNonEmptyString(payload.id, '工作项 ID')
       assert(draft.workItems[payload.id] === undefined, 'duplicate', '工作项已存在：' + payload.id)
@@ -713,6 +1075,24 @@ export function applyEvent(state, event) {
       assertUniqueStrings(payload.acceptanceCriteria, '验收标准')
       const requiredRole = payload.requiredRole ?? null
       if (requiredRole !== null) assertNonEmptyString(requiredRole, '负责角色')
+      const requiredCapabilities = payload.requiredCapabilities ?? []
+      assertStringArray(requiredCapabilities, '能力要求')
+      assertUniqueStrings(requiredCapabilities, '能力要求')
+      assert(requiredCapabilities.length <= PLAN_LIMITS.maxRequiredCapabilities, 'invalid_payload', '能力要求最多允许 ' + PLAN_LIMITS.maxRequiredCapabilities + ' 条。')
+      const catalog = roleCatalogOf(draft)
+      const catalogCapabilities = roleCatalogCapabilitySet(catalog)
+      for (const capability of requiredCapabilities) {
+        assert(capability.length <= PLAN_LIMITS.maxCapabilityLength, 'invalid_payload', '能力名称不能超过 ' + PLAN_LIMITS.maxCapabilityLength + ' 个字符。')
+        assert(catalogCapabilities.has(capability), 'capability_not_found', '能力不在项目角色目录中：' + capability)
+      }
+      if (requiredRole !== null) {
+        assert(roleById(catalog, requiredRole) !== null, 'role_not_found', '角色不在项目角色目录中：' + requiredRole)
+      }
+      assert(
+        roleCatalogSupportsWorkItem(catalog, { requiredRole, requiredCapabilities }),
+        'unsatisfiable_requirements',
+        '没有角色同时满足该工作项的角色和能力要求。',
+      )
       const dependencies = payload.dependencies ?? []
       assertUniqueStrings(dependencies, '依赖')
       for (const dependencyId of dependencies) {
@@ -750,6 +1130,7 @@ export function applyEvent(state, event) {
         brief,
         acceptanceCriteria: [...payload.acceptanceCriteria],
         requiredRole,
+        requiredCapabilities: [...requiredCapabilities],
         dependencies: [...dependencies],
         risk,
         requiresApproval,
@@ -792,6 +1173,16 @@ export function applyEvent(state, event) {
       if (item.requiredRole !== null) {
         assert(seat.roles.includes(item.requiredRole), 'role_mismatch', '席位不具备工作项要求的角色。')
       }
+      assert(
+        seatSupportsWorkItem(roleCatalogOf(draft), seat, item),
+        'capability_mismatch',
+        '席位不具备工作项要求的能力。',
+      )
+      assert(
+        activeSeatRunCount(draft, seat.id) < seat.capacity.maxRuns,
+        'capacity_exceeded',
+        '席位容量已满：' + seat.id,
+      )
       assert(activeRunsOfKind(draft, item, 'execute').length === 0, 'active_run_exists', '工作项已有未结束的执行运行。')
       const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'execute').length + 1
       draft.runs[payload.runId] = {
@@ -1024,6 +1415,12 @@ export function applyEvent(state, event) {
       assert(activeRunsOfKind(draft, item, 'execute').length === 0, 'active_run_exists', '执行汇报尚未结算，暂不能创建评审运行。')
       const executorSeatIds = executeRunSeatIds(draft, item)
       assert(!executorSeatIds.has(reviewer.id), 'reviewer_not_independent', '评审席位不能是执行过该工作项的席位。')
+      assert(seatCapabilitySet(roleCatalogOf(draft), reviewer).has('review'), 'capability_mismatch', '评审席位缺少 review 能力。')
+      assert(
+        activeSeatRunCount(draft, reviewer.id) < reviewer.capacity.maxRuns,
+        'capacity_exceeded',
+        '评审席位容量已满：' + reviewer.id,
+      )
       const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'review').length + 1
       draft.runs[payload.reviewRunId] = {
         id: payload.reviewRunId,
@@ -1099,11 +1496,43 @@ export function assertProjectInvariants(state) {
   assertPlainObject(state, '项目投影')
   assert(state.schemaVersion === SCHEMA_VERSION, 'invariant_violation', '项目投影版本不匹配。')
   assert(Number.isSafeInteger(state.lastSeq) && state.lastSeq >= 0, 'invariant_violation', 'lastSeq 无效。')
+  assert(
+    isPlainObject(state.policy?.assignment) && ASSIGNMENT_MODE_SET.has(state.policy.assignment.mode),
+    'invariant_violation',
+    '自动分派策略无效。',
+  )
   if (state.project === null) {
     assert(state.lastSeq === 0, 'invariant_violation', '空投影不应有事件序号。')
     return
   }
   assertNonEmptyString(state.project.id, '项目 ID')
+  assert(Array.isArray(state.project.roleCatalog), 'invariant_violation', '项目角色目录必须是数组。')
+  const catalogRoleIds = new Set()
+  for (const role of state.project.roleCatalog) {
+    assert(isPlainObject(role), 'invariant_violation', '角色目录项必须是对象。')
+    assert(typeof role.id === 'string' && role.id.trim().length > 0, 'invariant_violation', '角色目录项缺少 id。')
+    assert(!catalogRoleIds.has(role.id), 'invariant_violation', '角色目录存在重复角色：' + role.id)
+    catalogRoleIds.add(role.id)
+    assert(Array.isArray(role.capabilities) && role.capabilities.length > 0, 'invariant_violation', '角色能力目录无效：' + role.id)
+    assert(new Set(role.capabilities).size === role.capabilities.length, 'invariant_violation', '角色能力重复：' + role.id)
+    for (const capability of role.capabilities) {
+      assert(typeof capability === 'string' && capability.length > 0, 'invariant_violation', '角色能力名称无效：' + role.id)
+    }
+  }
+
+  for (const [id, seat] of Object.entries(state.seats)) {
+    assert(seat.id === id, 'invariant_violation', '席位键与 ID 不一致：' + id)
+    assert(Array.isArray(seat.roles) && seat.roles.length > 0, 'invariant_violation', '席位 roles 无效：' + id)
+    assert(new Set(seat.roles).size === seat.roles.length, 'invariant_violation', '席位角色重复：' + id)
+    for (const roleId of seat.roles) {
+      assert(catalogRoleIds.has(roleId), 'invariant_violation', '席位引用了不存在的角色：' + id + ':' + roleId)
+    }
+    assert(
+      isPlainObject(seat.capacity) && Number.isSafeInteger(seat.capacity.maxRuns) && seat.capacity.maxRuns > 0,
+      'invariant_violation',
+      '席位容量无效：' + id,
+    )
+  }
 
   for (const [id, plan] of Object.entries(state.plans)) {
     assert(plan.id === id, 'invariant_violation', '计划键与 ID 不一致：' + id)
@@ -1142,6 +1571,33 @@ export function assertProjectInvariants(state) {
     assert(Array.isArray(item.dependencies), 'invariant_violation', '工作项 dependencies 必须是数组。')
     for (const dependencyId of item.dependencies) {
       assert(state.workItems[dependencyId] !== undefined, 'invariant_violation', '工作项依赖不存在：' + dependencyId)
+    }
+    assert(Array.isArray(item.requiredCapabilities), 'invariant_violation', '工作项 requiredCapabilities 必须是数组：' + id)
+    assert(new Set(item.requiredCapabilities).size === item.requiredCapabilities.length, 'invariant_violation', '工作项能力要求重复：' + id)
+    if (!TERMINAL_WORK_ITEM_STATE_SET.has(item.state)) {
+      assert(
+        roleCatalogSupportsWorkItem(state.project.roleCatalog, item),
+        'invariant_violation',
+        '未完成工作项的角色和能力要求无法由角色目录满足：' + id,
+      )
+      if (item.assigneeSeatId !== null) {
+        const seat = state.seats[item.assigneeSeatId]
+        assert(seat !== undefined, 'invariant_violation', '工作项分派席位不存在：' + id)
+        assert(
+          seatSupportsWorkItem(state.project.roleCatalog, seat, item),
+          'invariant_violation',
+          '工作项分派席位不再满足要求：' + id,
+        )
+      }
+      if (item.reviewerSeatId !== null) {
+        const seat = state.seats[item.reviewerSeatId]
+        assert(seat !== undefined, 'invariant_violation', '工作项评审席位不存在：' + id)
+        assert(
+          seatCapabilitySet(state.project.roleCatalog, seat).has('review'),
+          'invariant_violation',
+          '工作项评审席位缺少 review 能力：' + id,
+        )
+      }
     }
     assert(Array.isArray(item.runIds), 'invariant_violation', '工作项 runIds 必须是数组。')
     assert(new Set(item.runIds).size === item.runIds.length, 'invariant_violation', '工作项 runIds 重复：' + id)

@@ -5,6 +5,7 @@ import {
   applyEvent,
   replayProject,
   assertProjectInvariants,
+  planAutoAssignments,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -73,6 +74,7 @@ function addItem(h, id, overrides = {}) {
     brief: '',
     acceptanceCriteria: ['acceptance'],
     requiredRole: null,
+    requiredCapabilities: [],
     dependencies: [],
     risk: 'medium',
     requiresApproval: false,
@@ -492,6 +494,7 @@ function planItem(key, overrides = {}) {
     brief: '',
     acceptanceCriteria: ['done'],
     requiredRole: null,
+    requiredCapabilities: [],
     dependencies: [],
     risk: 'medium',
     ...overrides,
@@ -534,7 +537,7 @@ test('accepted plans create mapped work items, dependencies, readiness and repla
       planItem('api', { dependencies: ['item_done'], requiredRole: 'backend' }),
       planItem('ui', { dependencies: ['api'] }),
       planItem('audit', { dependencies: ['item_open'] }),
-      planItem('docs', { requiredRole: 'review', risk: 'high' }),
+      planItem('docs', { requiredRole: 'qa', risk: 'high' }),
     ],
   })
 
@@ -764,4 +767,388 @@ test('plan dependency validation rejects unknown, self, duplicate and cyclic ref
       dependencies: Array.from({ length: PLAN_LIMITS.maxDependencies + 1 }, (_, index) => 'dep_' + index),
     })],
   }), 'too_many_dependencies', 'items[0].dependencies')
+})
+
+test('plan schema validates required capabilities and unsatisfiable role combinations', () => {
+  const h = new Harness()
+  h.apply('project.updated', {
+    roles: [...h.state.project.roleCatalog, { id: 'designer', capabilities: ['execute', 'design'] }],
+  })
+
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_bad_capability',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { requiredCapabilities: ['missing'] })],
+  }), 'capability_not_found', 'items[0].requiredCapabilities[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_duplicate_capability',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { requiredCapabilities: ['testing', 'testing'] })],
+  }), 'duplicate_required_capability', 'items[0].requiredCapabilities[1]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_many_capabilities',
+    objectiveId: 'objective_1',
+    items: [planItem('a', {
+      requiredCapabilities: Array.from({ length: PLAN_LIMITS.maxRequiredCapabilities + 1 }, (_, index) => 'cap_' + index),
+    })],
+  }), 'too_many_required_capabilities', 'items[0].requiredCapabilities')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_long_capability',
+    objectiveId: 'objective_1',
+    items: [planItem('a', {
+      requiredCapabilities: ['x'.repeat(PLAN_LIMITS.maxCapabilityLength + 1)],
+    })],
+  }), 'too_long', 'items[0].requiredCapabilities[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_unsatisfiable_combo',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { requiredRole: 'backend', requiredCapabilities: ['design'] })],
+  }), 'unsatisfiable_requirements', 'items[0]')
+  expectPlanIssue(invalidPlanIssues(h, {
+    planId: 'plan_review_executor',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { requiredRole: 'review' })],
+  }), 'unsatisfiable_requirements', 'items[0]')
+
+  h.apply('plan.accepted', {
+    planId: 'plan_design',
+    objectiveId: 'objective_1',
+    items: [
+      planItem('design', { requiredCapabilities: ['design'] }),
+      planItem('build', { requiredRole: 'backend', requiredCapabilities: ['backend'] }),
+    ],
+  })
+  assert.deepEqual(h.state.workItems.wi_design.requiredCapabilities, ['design'])
+  assert.deepEqual(h.state.workItems.wi_build.requiredCapabilities, ['backend'])
+  assert.deepEqual(h.state.workItems.wi_build.requiredRole, 'backend')
+})
+
+test('project creation can start with a custom role catalog and manual assignment policy', () => {
+  const at = '2026-01-01T00:00:00.000Z'
+  const state = applyEvent(createEmptyState(), {
+    id: 'evt_custom_project',
+    projectId: PROJECT_ID,
+    seq: 1,
+    type: 'project.created',
+    payload: {
+      id: PROJECT_ID,
+      name: 'Custom project',
+      rootPath: '/tmp/custom',
+      roles: [{ id: 'solo', capabilities: ['execute', 'make'] }],
+      policy: { assignment: { mode: 'manual' } },
+    },
+    actor: { kind: 'owner', id: 'owner' },
+    at,
+  })
+  assert.deepEqual(state.project.roleCatalog, [{ id: 'solo', capabilities: ['execute', 'make'] }])
+  assert.equal(state.policy.assignment.mode, 'manual')
+  assert.equal(state.policy.review.maxCycles, 2)
+  assert.equal(state.policy.retry.maxAttempts, 2)
+})
+
+test('project role catalog validates seats and prevents unsafe role or capability removal', () => {
+  const h = new Harness()
+  assert.deepEqual(
+    h.state.project.roleCatalog.map(role => role.id),
+    ['backend', 'frontend', 'qa', 'review', 'coordinator', 'member'],
+  )
+  throwsCode(
+    () => h.apply('seat.bound', {
+      seatId: 'seat_builder',
+      sessionId: 'session_builder',
+      roles: ['builder'],
+      capacity: { maxRuns: 1 },
+    }),
+    'role_not_found',
+  )
+
+  h.apply('project.updated', {
+    roles: [...h.state.project.roleCatalog, { id: 'builder', capabilities: ['execute', 'build'] }],
+  })
+  h.apply('seat.bound', {
+    seatId: 'seat_builder',
+    sessionId: 'session_builder',
+    roles: ['builder'],
+    capacity: { maxRuns: 1 },
+  })
+  addItem(h, 'item_builder', { requiredRole: 'builder', requiredCapabilities: ['build'] })
+
+  throwsCode(
+    () => applyEvent(h.state, h.event('project.updated', {
+      roles: structuredClone(h.state.project.roleCatalog).filter(role => role.id !== 'builder'),
+    })),
+    'role_in_use',
+  )
+  throwsCode(
+    () => applyEvent(h.state, h.event('project.updated', {
+      roles: h.state.project.roleCatalog.map(role => (
+        role.id === 'builder'
+          ? { ...role, capabilities: role.capabilities.filter(capability => capability !== 'build') }
+          : role
+      )),
+    })),
+    'role_catalog_conflict',
+  )
+  throwsCode(
+    () => applyEvent(h.state, h.event('project.updated', {
+      roles: h.state.project.roleCatalog.map(role => ({
+        ...role,
+        capabilities: role.capabilities.filter(capability => capability !== 'execute'),
+      })),
+    })),
+    'role_catalog_conflict',
+  )
+  throwsCode(
+    () => applyEvent(h.state, h.event('project.updated', {
+      roles: [
+        { id: 'dup', capabilities: ['execute'] },
+        { id: 'dup', capabilities: ['execute'] },
+      ],
+    })),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => applyEvent(h.state, h.event('project.updated', {
+      roles: [{ id: 'empty', capabilities: [] }],
+    })),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => applyEvent(h.state, h.event('project.updated', {
+      roles: [{ id: 'extra', capabilities: ['execute'], label: 'Extra' }],
+    })),
+    'invalid_payload',
+  )
+  assert.equal(h.state.project.roleCatalog.some(role => role.id === 'builder'), true)
+})
+
+test('work item role and capability requirements validate against the catalog and seat', () => {
+  const h = new Harness()
+  h.apply('project.updated', {
+    roles: [...h.state.project.roleCatalog, { id: 'designer', capabilities: ['execute', 'design'] }],
+  })
+  h.apply('seat.bound', {
+    seatId: 'seat_designer',
+    sessionId: 'session_designer',
+    roles: ['designer'],
+    capacity: { maxRuns: 1 },
+  })
+  const base = {
+    objectiveId: 'objective_1',
+    title: 'Bad item',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: null,
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  }
+  throwsCode(
+    () => h.apply('workItem.created', { ...base, id: 'item_bad_cap', requiredCapabilities: ['missing'] }),
+    'capability_not_found',
+  )
+  throwsCode(
+    () => h.apply('workItem.created', { ...base, id: 'item_bad_role', requiredRole: 'pilot' }),
+    'role_not_found',
+  )
+  throwsCode(
+    () => h.apply('workItem.created', {
+      ...base,
+      id: 'item_bad_combo',
+      requiredRole: 'backend',
+      requiredCapabilities: ['design'],
+    }),
+    'unsatisfiable_requirements',
+  )
+  throwsCode(
+    () => h.apply('workItem.created', { ...base, id: 'item_review_role', requiredRole: 'review' }),
+    'unsatisfiable_requirements',
+  )
+
+  addItem(h, 'item_design', { requiredCapabilities: ['design'] })
+  throwsCode(
+    () => h.apply('workItem.assigned', {
+      id: 'item_design',
+      runId: 'run_bad_capability',
+      seatId: 'seat_exec',
+    }),
+    'capability_mismatch',
+  )
+  h.apply('workItem.assigned', {
+    id: 'item_design',
+    runId: 'run_design',
+    seatId: 'seat_designer',
+  })
+
+  addItem(h, 'item_plain')
+  throwsCode(
+    () => h.apply('workItem.assigned', {
+      id: 'item_plain',
+      runId: 'run_review_seat',
+      seatId: 'seat_reviewer',
+    }),
+    'capability_mismatch',
+  )
+
+  addItem(h, 'item_first', { requiredRole: 'backend' })
+  h.apply('workItem.assigned', { id: 'item_first', runId: 'run_first', seatId: 'seat_exec' })
+  addItem(h, 'item_second', { requiredRole: 'backend' })
+  throwsCode(
+    () => h.apply('workItem.assigned', {
+      id: 'item_second',
+      runId: 'run_second',
+      seatId: 'seat_exec',
+    }),
+    'capacity_exceeded',
+  )
+  h.apply('run.cancelled', { runId: 'run_first' })
+  h.apply('workItem.assigned', { id: 'item_second', runId: 'run_second', seatId: 'seat_exec' })
+  assert.equal(h.state.workItems.item_second.state, 'assigned')
+})
+
+test('review requests require review capability and available seat capacity', () => {
+  const h = new Harness()
+  addItem(h, 'item_a')
+  executeToReportDone(h, 'item_a', 'run_a')
+  addItem(h, 'item_b')
+  executeToReportDone(h, 'item_b', 'run_b')
+  h.apply('seat.bound', {
+    seatId: 'seat_other_exec',
+    sessionId: 'session_other_exec',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+
+  throwsCode(
+    () => applyEvent(h.state, h.event('review.requested', {
+      workItemId: 'item_a',
+      reviewRunId: 'review_bad_capability',
+      reviewerSeatId: 'seat_other_exec',
+    })),
+    'capability_mismatch',
+  )
+  h.apply('review.requested', {
+    workItemId: 'item_a',
+    reviewRunId: 'review_a',
+    reviewerSeatId: 'seat_reviewer',
+  })
+  throwsCode(
+    () => applyEvent(h.state, h.event('review.requested', {
+      workItemId: 'item_b',
+      reviewRunId: 'review_b',
+      reviewerSeatId: 'seat_reviewer',
+    })),
+    'capacity_exceeded',
+  )
+})
+
+test('automatic assignment selects seats by capability, capacity and stable id', () => {
+  const h = new Harness()
+  h.apply('project.updated', {
+    roles: [
+      ...h.state.project.roleCatalog,
+      { id: 'builder', capabilities: ['execute', 'build'] },
+      { id: 'designer', capabilities: ['execute', 'design'] },
+    ],
+  })
+  h.apply('seat.bound', {
+    seatId: 'seat_b', sessionId: 'session_b', roles: ['builder'], capacity: { maxRuns: 1 },
+  })
+  h.apply('seat.bound', {
+    seatId: 'seat_a', sessionId: 'session_a', roles: ['builder'], capacity: { maxRuns: 1 },
+  })
+  h.apply('seat.bound', {
+    seatId: 'seat_designer', sessionId: 'session_designer', roles: ['designer'], capacity: { maxRuns: 1 },
+  })
+  addItem(h, 'item_design', { requiredCapabilities: ['design'] })
+  addItem(h, 'item_build_1', { requiredRole: 'builder' })
+  addItem(h, 'item_build_2', { requiredRole: 'builder' })
+  addItem(h, 'item_build_3', { requiredRole: 'builder' })
+
+  assert.deepEqual(planAutoAssignments(h.state), [
+    { workItemId: 'item_design', seatId: 'seat_designer' },
+    { workItemId: 'item_build_1', seatId: 'seat_a' },
+    { workItemId: 'item_build_2', seatId: 'seat_b' },
+  ])
+  h.apply('policy.updated', { assignment: { mode: 'manual' } })
+  assert.deepEqual(planAutoAssignments(h.state), [])
+})
+
+test('automatic assignment prefers lower active load and fewer historical execute runs', () => {
+  const h = new Harness()
+  h.apply('project.updated', {
+    roles: [...h.state.project.roleCatalog, { id: 'builder', capabilities: ['execute', 'build'] }],
+  })
+  h.apply('seat.bound', {
+    seatId: 'seat_a', sessionId: 'session_a', roles: ['builder'], capacity: { maxRuns: 2 },
+  })
+  h.apply('seat.bound', {
+    seatId: 'seat_b', sessionId: 'session_b', roles: ['builder'], capacity: { maxRuns: 2 },
+  })
+  addItem(h, 'item_active', { requiredRole: 'builder' })
+  h.apply('workItem.assigned', { id: 'item_active', runId: 'run_active', seatId: 'seat_a' })
+  h.apply('run.dispatching', { runId: 'run_active' })
+  h.apply('run.delivered', { runId: 'run_active' })
+  h.apply('run.activated', { runId: 'run_active' })
+  addItem(h, 'item_next', { requiredRole: 'builder' })
+  assert.deepEqual(planAutoAssignments(h.state), [
+    { workItemId: 'item_next', seatId: 'seat_b' },
+  ])
+
+  const g = new Harness()
+  g.apply('project.updated', {
+    roles: [...g.state.project.roleCatalog, { id: 'builder', capabilities: ['execute', 'build'] }],
+  })
+  g.apply('seat.bound', {
+    seatId: 'seat_a', sessionId: 'session_a', roles: ['builder'], capacity: { maxRuns: 1 },
+  })
+  g.apply('seat.bound', {
+    seatId: 'seat_b', sessionId: 'session_b', roles: ['builder'], capacity: { maxRuns: 1 },
+  })
+  addItem(g, 'item_history', { requiredRole: 'builder' })
+  g.apply('workItem.assigned', { id: 'item_history', runId: 'run_history', seatId: 'seat_a' })
+  g.apply('run.dispatching', { runId: 'run_history' })
+  g.apply('run.cancelled', { runId: 'run_history' })
+  addItem(g, 'item_after', { requiredRole: 'builder' })
+  assert.deepEqual(planAutoAssignments(g.state), [
+    { workItemId: 'item_after', seatId: 'seat_b' },
+  ])
+})
+
+test('seat role, capacity and policy updates validate catalog, active work and load', () => {
+  const h = new Harness()
+  throwsCode(
+    () => h.apply('seat.rolesUpdated', { seatId: 'seat_exec', roles: ['builder'] }),
+    'role_not_found',
+  )
+  h.apply('seat.rolesUpdated', { seatId: 'seat_exec', capacity: { maxRuns: 2 } })
+  assert.equal(h.state.seats.seat_exec.capacity.maxRuns, 2)
+  h.apply('seat.rolesUpdated', { seatId: 'seat_reviewer', roles: ['review', 'qa'] })
+  assert.deepEqual(h.state.seats.seat_reviewer.roles, ['review', 'qa'])
+
+  addItem(h, 'item_1', { requiredRole: 'backend' })
+  addItem(h, 'item_2', { requiredRole: 'backend' })
+  h.apply('workItem.assigned', { id: 'item_1', runId: 'run_1', seatId: 'seat_exec' })
+  h.apply('workItem.assigned', { id: 'item_2', runId: 'run_2', seatId: 'seat_exec' })
+  throwsCode(
+    () => h.apply('seat.rolesUpdated', { seatId: 'seat_exec', capacity: { maxRuns: 1 } }),
+    'capacity_below_load',
+  )
+  throwsCode(
+    () => h.apply('seat.rolesUpdated', { seatId: 'seat_exec', roles: ['review'] }),
+    'role_in_use',
+  )
+  throwsCode(
+    () => h.apply('seat.rolesUpdated', { seatId: 'seat_exec', roles: ['member'] }),
+    'role_in_use',
+  )
+  throwsCode(
+    () => h.apply('policy.updated', { assignment: { mode: 'sometimes' } }),
+    'invalid_payload',
+  )
+  h.apply('policy.updated', { assignment: { mode: 'manual' } })
+  assert.equal(h.state.policy.assignment.mode, 'manual')
+  h.apply('policy.updated', { assignment: { mode: 'auto' } })
+  assert.equal(h.state.policy.assignment.mode, 'auto')
 })

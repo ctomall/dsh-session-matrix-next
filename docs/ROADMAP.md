@@ -4,7 +4,7 @@
 
 **目标说明：** 按架构设计文档第 9 章实施路线推进，分四阶段：M0 基座 → M1 自动闭环 → M2 策略与体验 → M3 规模与生产化。v0.1.0/v0.1.1 已交付 GitHub 固定 commit 安装、目标/任务最小功能与 DSH 内一键更新。2026-12-31 已确认 v1 先按单 Host、单 owner 设计；自动创建普通会话默认关闭、项目级显式开启；协调者使用标准预设与当前默认模型；门禁保守；多 Host/多 owner 留待后续扩展，不纳入当前 M0–M3 验收。前端动效与界面打磨明确使用 `ui-motion` 与 `unslop` 两个技能（M2-7）。验收：领域不变量与幂等、提交崩溃恢复、真实 DSH 目标→完成自动闭环、门禁/约束/评审、390px 移动端、2000 工作项/1e5 事件与跨版本升级。
 
-**进度：** 已完成 12 / 32 项，待开始 20 项。**下一步：** M1-2 角色能力与确定性自动分派。
+**进度：** 已完成 13 / 32 项，待开始 19 项。**下一步：** M1-3 持久 Outbox 投递、回执与对账。
 
 ## 已交付首版
 
@@ -35,8 +35,8 @@
 
 目标：正常路径无人推进。周期为假设值，约 3–4 周。
 
-- [x] **M1-1 目标/计划提交与 schema 校验** — 新增 owner 命令 `plan.submit` 与单个 `plan.accepted` 领域事件；Host 生成计划与工作项 ID，按 key 解析计划内依赖，校验目标/角色/数量/验收标准/风险/未知字段/DAG 与保留键，坏计划返回 `invalid_plan` 与逐项 `details.issues`，不写事件、不消耗 `operationId`；HTTP 映射为 400。初始就绪仅由已存在且完成的工作项依赖决定。真实 DSH 隔离 profile 的 Owner API 冒烟验证了坏计划 400、修正计划 200、同操作重放 `replayed: true` 与落盘；`pnpm test` 共 49 项通过。协调者计划 Run、`matrix_plan` 工具、自动分派与自动解锁仍在后续 M1 任务；记录见 `docs/VERIFICATION-M1-1.md`。
-- [ ] **M1-2 角色能力与确定性自动分派** — 显式角色/能力模型，按确定性规则把就绪工作项分派给席位。
+- [x] **M1-1 目标/计划提交与 schema 校验** — 新增 owner 命令 `plan.submit` 与单个 `plan.accepted` 领域事件；Host 生成计划与工作项 ID，按 key 解析计划内依赖，校验目标/角色/数量/验收标准/风险/未知字段/DAG 与保留键，坏计划返回 `invalid_plan` 与逐项 `details.issues`，不写事件、不消耗 `operationId`；HTTP 映射为 400。初始就绪仅由已存在且完成的工作项依赖决定。真实 DSH 隔离 profile 的 Owner API 冒烟验证了坏计划 400、修正计划 200、同操作重放 `replayed: true` 与落盘；`pnpm test` 当时共 49 项通过。协调者计划 Run、`matrix_plan` 工具与自动解锁仍在后续 M1 任务（自动分派已由 M1-2 完成）；记录见 `docs/VERIFICATION-M1-1.md`。
+- [x] **M1-2 角色能力与确定性自动分派** — 项目新增显式角色-能力目录（默认 `backend`、`frontend`、`qa`、`review`、`coordinator`、`member`）与持久 `policy.assignment.mode`（默认 `auto`，可切 `manual`）；新增 owner 命令 `project.update`（角色目录）、`policy.update`（分派模式）与 `seat.roles`（席位角色/容量）。`seat.bind` 与工作项校验角色/能力存在与组合可满足性；工作项新增 `requiredCapabilities`；执行分派要求 `execute` 能力、角色/能力匹配且容量未满，评审请求要求 `review` 能力与容量。ProjectActor 在每个命令基础事件后自动选择就绪工作项，把 `workItem.assigned` 与 `run.deliver` Outbox 追加到同一提交批次，回执返回 `autoAssignments`；排序为活跃运行数、历史执行次数、席位 ID 的确定性顺序。角色/席位更新会拒绝破坏在用席位、未完成工作项、已分派席位、评审能力或当前容量。工作台从角色目录读取角色选项、显示并切换分派模式、展示能力要求，并按能力/容量计算可手动分派的席位。`pnpm test` 共 61 项通过；真实 DSH 隔离 profile 冒烟验证了旧数据重放、角色目录更新、取消后自动分派、手动模式保持 ready、扩容后自动补齐与 UI 模式切换；记录见 `docs/VERIFICATION-M1-2.md`。实际 Outbox 投递/回执、评审自动选择与依赖自动解锁仍在后续任务。
 - [ ] **M1-3 持久 Outbox 投递、回执与对账** — 投递工作单、记录回执、按 DSH 事件与历史对账，避免重复或丢失。
 - [ ] **M1-4 结构化工作单/汇报与报告必填** — 定义工作单和结构化汇报 schema，成员提交时必须填写报告。
 - [ ] **M1-5 独立评审 Run 与评审结论** — 由评审角色执行评审、记录结论与轮次，遵循 `maxCycles`。

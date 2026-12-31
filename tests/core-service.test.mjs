@@ -54,10 +54,18 @@ test('CoreService bootstraps a project and exposes the owner command/query flow'
   })
   assert.match(seat.data.seatId, /^seat_/)
 
+  const policy = await engine.submitCommand({
+    type: 'policy.update',
+    operationId: 'op_policy_manual',
+    expectedRevision: seat.revision,
+    payload: { assignment: { mode: 'manual' } },
+  })
+  assert.equal(policy.data.assignmentMode, 'manual')
+
   const workItem = await engine.submitCommand({
     type: 'workItem.create',
     operationId: 'op_item',
-    expectedRevision: seat.revision,
+    expectedRevision: policy.revision,
     payload: {
       objectiveId: objective.data.objectiveId,
       title: 'Item',
@@ -195,12 +203,19 @@ test('CoreService accepts valid plans and rejects invalid plans without advancin
   assert.equal(accepted.replayed, false)
   assert.match(accepted.data.planId, /^plan_/)
   assert.deepEqual(accepted.data.items.map(item => item.key), ['api', 'ui'])
+  assert.equal(accepted.data.autoAssignments.length, 1)
+  assert.equal(accepted.data.autoAssignments[0].workItemId, accepted.data.items[0].workItemId)
+  assert.equal(accepted.data.autoAssignments[0].seatId, seat.data.seatId)
+  assert.match(accepted.data.autoAssignments[0].runId, /^run_/)
   view = await engine.bootstrap()
   assert.equal(view.revision, accepted.revision)
   assert.equal(view.snapshot.plans[accepted.data.planId].state, 'accepted')
   assert.deepEqual(view.snapshot.plans[accepted.data.planId].items, accepted.data.items)
-  assert.equal(view.snapshot.workItems[accepted.data.items[0].workItemId].state, 'ready')
+  assert.equal(view.snapshot.workItems[accepted.data.items[0].workItemId].state, 'assigned')
+  assert.equal(view.snapshot.workItems[accepted.data.items[0].workItemId].assigneeSeatId, seat.data.seatId)
   assert.equal(view.snapshot.workItems[accepted.data.items[1].workItemId].state, 'open')
+  assert.equal(view.outbox.length, 1)
+  assert.equal(view.snapshot.runs[accepted.data.autoAssignments[0].runId].state, 'queued')
   assert.deepEqual(
     view.snapshot.workItems[accepted.data.items[1].workItemId].dependencies,
     [accepted.data.items[0].workItemId],
@@ -213,5 +228,96 @@ test('CoreService accepts valid plans and rejects invalid plans without advancin
   assert.equal(afterReplay.revision, accepted.revision)
   assert.equal(Object.keys(afterReplay.snapshot.plans).length, 1)
   assert.equal(Object.keys(afterReplay.snapshot.workItems).length, 2)
+  await engine.close()
+})
+
+test('CoreService exposes role catalog and seat updates and automatically dispatches eligible work', async () => {
+  const storageDomain = new FakeStorageDomain()
+  const sessions = new FakeSessionAdapter()
+  const engine = new CoreService({
+    storageDomain,
+    sessions,
+    projectId: 'project_roles',
+    projectName: 'Role project',
+    rootPath: '/tmp/role-project',
+  })
+  await engine.open()
+
+  let view = await engine.bootstrap()
+  const session = await sessions.createSession({ cwd: '/tmp/role-project', agentPreset: 'standard' })
+  const objective = await engine.submitCommand({
+    type: 'objective.create',
+    operationId: 'op_role_objective',
+    expectedRevision: view.revision,
+    payload: { title: 'Role goal', brief: '', risk: 'low' },
+  })
+  const roles = structuredClone(view.project.roleCatalog)
+  roles.push({ id: 'builder', capabilities: ['execute', 'build'] })
+  const catalog = await engine.submitCommand({
+    type: 'project.update',
+    operationId: 'op_role_catalog',
+    expectedRevision: objective.revision,
+    payload: { roles },
+  })
+  assert.equal(catalog.replayed, false)
+  view = await engine.bootstrap()
+  assert.equal(view.project.roleCatalog.some(role => role.id === 'builder'), true)
+  assert.equal(view.project.roleCatalog.find(role => role.id === 'builder').capabilities.includes('build'), true)
+
+  const seat = await engine.submitCommand({
+    type: 'seat.bind',
+    operationId: 'op_role_seat',
+    expectedRevision: view.revision,
+    payload: {
+      seatId: 'seat_builder',
+      sessionId: session.sessionId,
+      label: 'Builder',
+      roles: ['builder'],
+      capacity: { maxRuns: 1 },
+    },
+  })
+  assert.equal(seat.data.seatId, 'seat_builder')
+  const baseItem = {
+    objectiveId: objective.data.objectiveId,
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'builder',
+    requiredCapabilities: ['build'],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  }
+  const first = await engine.submitCommand({
+    type: 'workItem.create',
+    operationId: 'op_role_item_1',
+    expectedRevision: seat.revision,
+    payload: { ...baseItem, title: 'First' },
+  })
+  assert.equal(first.data.autoAssignments.length, 1)
+  assert.equal(first.data.autoAssignments[0].seatId, 'seat_builder')
+  assert.equal(first.data.autoAssignments[0].workItemId, first.data.workItemId)
+
+  const second = await engine.submitCommand({
+    type: 'workItem.create',
+    operationId: 'op_role_item_2',
+    expectedRevision: first.revision,
+    payload: { ...baseItem, title: 'Second' },
+  })
+  assert.equal(second.data.autoAssignments, undefined)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.workItems[second.data.workItemId].state, 'ready')
+
+  const capacity = await engine.submitCommand({
+    type: 'seat.roles',
+    operationId: 'op_role_capacity',
+    expectedRevision: second.revision,
+    payload: { seatId: 'seat_builder', capacity: { maxRuns: 2 } },
+  })
+  assert.equal(capacity.data.autoAssignments.length, 1)
+  assert.equal(capacity.data.autoAssignments[0].workItemId, second.data.workItemId)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.seats.seat_builder.capacity.maxRuns, 2)
+  assert.equal(view.snapshot.workItems[second.data.workItemId].state, 'assigned')
+  assert.equal(view.outbox.length, 2)
   await engine.close()
 })

@@ -27,6 +27,10 @@ const COMMANDS = {
       }
     },
   },
+  'project.update': simple('project.updated', () => ({})),
+  'policy.update': simple('policy.updated', payload => ({
+    assignmentMode: payload.assignment?.mode ?? null,
+  })),
   'objective.create': {
     eventType: 'objective.created',
     prepare(payload) {
@@ -69,6 +73,11 @@ const COMMANDS = {
       return { payload: { ...payload, seatId }, result: { seatId } }
     },
   },
+  'seat.roles': simple('seat.rolesUpdated', payload => ({
+    seatId: payload.seatId ?? null,
+    roles: payload.roles ?? null,
+    capacity: payload.capacity ?? null,
+  })),
   'workItem.create': {
     eventType: 'workItem.created',
     prepare(payload) {

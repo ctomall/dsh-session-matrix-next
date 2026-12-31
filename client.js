@@ -43,6 +43,7 @@ window.__ModuleLoader__.load({
     }
 
     const RUN_KIND = { execute: '执行', review: '评审', plan: '计划' }
+    const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
 
     function newOperationId(type) {
       const uuid = window.crypto?.randomUUID?.() ?? (Date.now().toString(36) + Math.random().toString(36).slice(2))
@@ -75,6 +76,30 @@ window.__ModuleLoader__.load({
         for (const role of seat.roles ?? []) roles.add(role)
       }
       return [...roles].sort()
+    }
+
+    function roleOptions(project, seats, { executionOnly = false } = {}) {
+      const catalog = Array.isArray(project?.roleCatalog) ? project.roleCatalog : []
+      if (catalog.length === 0) return uniqueRoles(seats)
+      const roles = catalog.filter(role => !executionOnly || (Array.isArray(role.capabilities) && role.capabilities.includes('execute')))
+      return [...new Set(roles.map(role => role?.id).filter(role => typeof role === 'string' && role.length > 0))].sort()
+    }
+
+    function roleCapabilityMap(project) {
+      const map = new Map()
+      const catalog = Array.isArray(project?.roleCatalog) ? project.roleCatalog : []
+      for (const role of catalog) {
+        map.set(role.id, new Set(Array.isArray(role.capabilities) ? role.capabilities : []))
+      }
+      return map
+    }
+
+    function seatCapabilities(seat, capabilityMap) {
+      const capabilities = new Set()
+      for (const role of seat.roles ?? []) {
+        for (const capability of capabilityMap.get(role) ?? []) capabilities.add(capability)
+      }
+      return capabilities
     }
 
     function apiUrl(path) {
@@ -177,6 +202,7 @@ window.__ModuleLoader__.load({
       .smn-wb { margin-top: 16px; }
       .smn-wb-overview { padding: 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
       .smn-wb-overview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      .smn-wb-overview-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-wb-kicker { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; }
       .smn-wb-project-name { margin: 4px 0 0; font-size: 20px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
       .smn-wb-project-meta { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
@@ -354,11 +380,19 @@ window.__ModuleLoader__.load({
           })))
     }
 
-    function WorkItemRow({ item, seats, runsById, outbox, busy, onAssign }) {
+    function WorkItemRow({ item, seats, runsById, outbox, busy, capabilityMap, activeRunsBySeat, onAssign }) {
       const [seatId, setSeatId] = useState('')
       const state = WORK_STATE[item.state] ?? { label: item.state, tone: 'neutral' }
       const seat = item.seatId ? seats.find(candidate => candidate.id === item.seatId) : null
-      const eligibleSeats = seats.filter(candidate => !item.requiredRole || (candidate.roles ?? []).includes(item.requiredRole))
+      const requiredCapabilities = item.requiredCapabilities ?? []
+      const eligibleSeats = seats.filter(candidate => {
+        if (candidate.state !== 'bound') return false
+        if (item.requiredRole && !(candidate.roles ?? []).includes(item.requiredRole)) return false
+        const capabilities = seatCapabilities(candidate, capabilityMap)
+        if (!capabilities.has('execute')) return false
+        if (requiredCapabilities.some(capability => !capabilities.has(capability))) return false
+        return (activeRunsBySeat.get(candidate.id) ?? 0) < (candidate.capacity?.maxRuns ?? 1)
+      })
       const itemRuns = (item.runIds ?? []).map(id => runsById.get(id)).filter(Boolean)
       const run = itemRuns[itemRuns.length - 1] ?? null
       const pendingDelivery = run !== null && outbox.some(effect => effect.payload?.runId === run.id && (effect.state === 'pending' || effect.state === 'inflight'))
@@ -377,6 +411,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-wb-item-meta' },
             h('span', null, state.label),
             item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+            requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
             acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
             run ? h('span', null, '运行 ' + (RUN_STATE[run.state]?.label ?? run.state) + (pendingDelivery ? ' · 待投递' : '')) : null,
             item.seatId ? h('span', null, '席位 ' + (seat?.label ?? item.seatId)) : null)),
@@ -399,11 +434,13 @@ window.__ModuleLoader__.load({
                       disabled: busy || !seatId,
                       onClick: assign,
                     }, '分派'))
-                : h('span', { className: 'smn-wb-hint' }, item.requiredRole ? '没有匹配角色的席位' : '先绑定席位'))
+                : h('span', { className: 'smn-wb-hint' }, item.requiredRole || requiredCapabilities.length
+                  ? '没有满足角色、能力与容量的席位'
+                  : '暂无可分派席位（可能容量已满）'))
           : null)
     }
 
-    function ObjectiveCard({ objective, workItems, seats, runsById, outbox, roles, busy, onAddWorkItem, onAssign }) {
+    function ObjectiveCard({ objective, workItems, seats, runsById, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
       const [title, setTitle] = useState('')
       const [acceptance, setAcceptance] = useState('')
       const [requiredRole, setRequiredRole] = useState('')
@@ -443,6 +480,8 @@ window.__ModuleLoader__.load({
                 seats,
                 runsById,
                 outbox,
+                capabilityMap,
+                activeRunsBySeat,
                 busy,
                 onAssign,
               })))
@@ -635,6 +674,7 @@ window.__ModuleLoader__.load({
       onAddWorkItem,
       onBindSeat,
       onAssign,
+      onSetAssignmentMode,
     }) {
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
@@ -665,10 +705,17 @@ window.__ModuleLoader__.load({
         list.push(item)
         itemsByObjective.set(item.objectiveId, list)
       }
-      const roles = uniqueRoles(seats)
+      const roles = roleOptions(project, seats, { executionOnly: true })
+      const capabilityMap = roleCapabilityMap(project)
+      const activeRunsBySeat = new Map()
+      for (const run of runs) {
+        if (!ACTIVE_RUN_STATES.has(run.state)) continue
+        activeRunsBySeat.set(run.seatId, (activeRunsBySeat.get(run.seatId) ?? 0) + 1)
+      }
+      const assignmentMode = snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto'
       const pendingDelivery = outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
       const controlsBusy = busy || loading
-      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '')
+      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派')
 
       return h('div', { className: 'smn-wb' },
         errorBlock,
@@ -679,12 +726,19 @@ window.__ModuleLoader__.load({
               h('div', { className: 'smn-wb-kicker' }, '项目'),
               h('h2', { className: 'smn-wb-project-name' }, project?.name ?? '默认项目'),
               h('p', { className: 'smn-wb-project-meta' }, projectMeta)),
-            h('button', {
-              className: 'smn-btn quiet',
-              type: 'button',
-              disabled: controlsBusy,
-              onClick: onRefresh,
-            }, loading ? '刷新中…' : '刷新')),
+            h('div', { className: 'smn-wb-overview-actions' },
+              h('button', {
+                className: 'smn-btn quiet',
+                type: 'button',
+                disabled: controlsBusy,
+                onClick: () => { void onSetAssignmentMode(assignmentMode === 'auto' ? 'manual' : 'auto') },
+              }, assignmentMode === 'auto' ? '切换为手动分派' : '切换为自动分派'),
+              h('button', {
+                className: 'smn-btn quiet',
+                type: 'button',
+                disabled: controlsBusy,
+                onClick: onRefresh,
+              }, loading ? '刷新中…' : '刷新'))),
           h(StateRail, { workItems })),
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
@@ -703,6 +757,8 @@ window.__ModuleLoader__.load({
                   runsById,
                   outbox,
                   roles,
+                  capabilityMap,
+                  activeRunsBySeat,
                   busy: controlsBusy,
                   onAddWorkItem,
                   onAssign,
@@ -718,7 +774,7 @@ window.__ModuleLoader__.load({
               onBindSeat,
             }),
             h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
-        h('p', { className: 'smn-wb-note' }, '当前工作台支持手动分派；实际投递、自动分派与独立评审会在后续版本接入。'))
+        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派；实际投递与独立评审会在后续版本接入。'))
     }
 
     function MatrixNextPage() {
@@ -852,6 +908,10 @@ window.__ModuleLoader__.load({
 
       async function assignWorkItem(itemId, seatId) {
         return submitCore('workItem.assign', { id: itemId, seatId }, '已分派，等待投递。')
+      }
+
+      async function setAssignmentMode(mode) {
+        return submitCore('policy.update', { assignment: { mode } }, mode === 'auto' ? '已切换为自动分派。' : '已切换为手动分派。')
       }
 
       async function checkUpdate(force = false) {
@@ -1030,6 +1090,7 @@ window.__ModuleLoader__.load({
                 onAddWorkItem: addWorkItem,
                 onBindSeat: bindSeat,
                 onAssign: assignWorkItem,
+                onSetAssignmentMode: setAssignmentMode,
               }))
           : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
               error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,

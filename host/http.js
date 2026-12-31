@@ -18,6 +18,10 @@ const CORE_CONFLICT_CODES = new Set([
   'duplicate_event_id',
   'duplicate_effect',
   'duplicate_timer',
+  'capacity_exceeded',
+  'capacity_below_load',
+  'role_in_use',
+  'role_catalog_conflict',
 ])
 
 const CORE_BAD_REQUEST_CODES = new Set([
@@ -25,6 +29,10 @@ const CORE_BAD_REQUEST_CODES = new Set([
   'invalid_command',
   'invalid_payload',
   'invalid_plan',
+  'role_not_found',
+  'capability_not_found',
+  'capability_mismatch',
+  'unsatisfiable_requirements',
   'wrong_project',
   'role_mismatch',
   'reviewer_not_independent',

@@ -88,7 +88,11 @@ function summarize(aggregate) {
 
 async function seed(actor) {
   const commands = [
-    ['project.create', 'crash-project', { name: 'Crash Project', rootPath: '/tmp/crash-project' }],
+    ['project.create', 'crash-project', {
+      name: 'Crash Project',
+      rootPath: '/tmp/crash-project',
+      policy: { assignment: { mode: 'manual' } },
+    }],
     ['objective.create', 'crash-objective', {
       id: OBJECTIVE_ID,
       title: 'Crash Objective',

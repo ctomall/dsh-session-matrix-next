@@ -164,7 +164,11 @@ test('mailbox serializes concurrent commands and deduplicates identical operatio
 
 test('actor drives a work item through execution and review and enqueues delivery effects', async () => {
   const { actor } = makeActor()
-  await execute(actor, 'project.create', { name: 'Project', rootPath: '/tmp/project' })
+  await execute(actor, 'project.create', {
+    name: 'Project',
+    rootPath: '/tmp/project',
+    policy: { assignment: { mode: 'manual' } },
+  })
   const objective = await execute(actor, 'objective.create', {
     title: 'Goal',
     brief: '',
@@ -318,7 +322,11 @@ test('invalid and failed commands do not write or consume operationId', async ()
     type: 'project.create',
     operationId: 'op_project',
     expectedRevision: 0,
-    payload: { name: 'Project', rootPath: '/tmp/project' },
+    payload: {
+      name: 'Project',
+      rootPath: '/tmp/project',
+      policy: { assignment: { mode: 'manual' } },
+    },
   })
   const writesAfterProject = storage.writes
 
@@ -448,8 +456,14 @@ test('plan.submit keeps failed operations reusable and replays accepted plans on
     snapshot.workItems[accepted.data.items[1].workItemId].dependencies,
     [accepted.data.items[0].workItemId],
   )
-  assert.equal(snapshot.workItems[accepted.data.items[0].workItemId].state, 'ready')
+  assert.equal(accepted.data.autoAssignments.length, 1)
+  assert.equal(accepted.data.autoAssignments[0].workItemId, accepted.data.items[0].workItemId)
+  assert.match(accepted.data.autoAssignments[0].seatId, /^seat_/)
+  assert.match(accepted.data.autoAssignments[0].runId, /^run_/)
+  assert.equal(snapshot.workItems[accepted.data.items[0].workItemId].state, 'assigned')
+  assert.equal(snapshot.workItems[accepted.data.items[0].workItemId].assigneeSeatId, accepted.data.autoAssignments[0].seatId)
   assert.equal(snapshot.workItems[accepted.data.items[1].workItemId].state, 'open')
+  assert.equal(actor.current().outbox.length, 1)
 
   const writesAfterAccept = storage.writes
   const replayed = await actor.submit(planCommand)
@@ -459,4 +473,146 @@ test('plan.submit keeps failed operations reusable and replays accepted plans on
   assert.equal(storage.writes, writesAfterAccept)
   assert.equal(Object.keys(actor.snapshot().workItems).length, 2)
   assert.equal(Object.keys(actor.snapshot().plans).length, 1)
+})
+
+test('automatic dispatch fills seats deterministically and reacts to seat capacity updates', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', { name: 'Project', rootPath: '/tmp/project' })
+  const catalog = structuredClone(actor.snapshot().project.roleCatalog)
+  catalog.push({ id: 'builder', capabilities: ['execute', 'build'] })
+  await execute(actor, 'project.update', { roles: catalog })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal', brief: '', risk: 'low',
+  })
+  await execute(actor, 'seat.bind', {
+    seatId: 'seat_b',
+    sessionId: 'session_b',
+    label: 'Builder B',
+    roles: ['builder'],
+    capacity: { maxRuns: 1 },
+  })
+  await execute(actor, 'seat.bind', {
+    seatId: 'seat_a',
+    sessionId: 'session_a',
+    label: 'Builder A',
+    roles: ['builder'],
+    capacity: { maxRuns: 1 },
+  })
+  const baseItem = {
+    objectiveId: objective.data.objectiveId,
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'builder',
+    requiredCapabilities: ['build'],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  }
+
+  const first = await execute(actor, 'workItem.create', { ...baseItem, title: 'First' })
+  assert.equal(first.data.autoAssignments.length, 1)
+  assert.equal(first.data.autoAssignments[0].workItemId, first.data.workItemId)
+  assert.equal(first.data.autoAssignments[0].seatId, 'seat_a')
+  assert.match(first.data.autoAssignments[0].runId, /^run_/)
+  let snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[first.data.workItemId].state, 'assigned')
+  assert.equal(snapshot.workItems[first.data.workItemId].assigneeSeatId, 'seat_a')
+  assert.equal(snapshot.runs[first.data.autoAssignments[0].runId].state, 'queued')
+  assert.equal(actor.current().outbox.length, 1)
+  assert.deepEqual(actor.current().outbox[0].target, { seatId: 'seat_a', sessionId: 'session_a' })
+
+  const second = await execute(actor, 'workItem.create', { ...baseItem, title: 'Second' })
+  assert.equal(second.data.autoAssignments.length, 1)
+  assert.equal(second.data.autoAssignments[0].seatId, 'seat_b')
+  snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[second.data.workItemId].state, 'assigned')
+  assert.equal(actor.current().outbox.length, 2)
+
+  const third = await execute(actor, 'workItem.create', { ...baseItem, title: 'Third' })
+  assert.equal(third.data.autoAssignments, undefined)
+  snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[third.data.workItemId].state, 'ready')
+  assert.equal(actor.current().outbox.length, 2)
+
+  const capacity = await execute(actor, 'seat.roles', {
+    seatId: 'seat_a',
+    capacity: { maxRuns: 2 },
+  })
+  assert.equal(capacity.data.autoAssignments.length, 1)
+  assert.equal(capacity.data.autoAssignments[0].workItemId, third.data.workItemId)
+  assert.equal(capacity.data.autoAssignments[0].seatId, 'seat_a')
+  snapshot = actor.snapshot()
+  assert.equal(snapshot.seats.seat_a.capacity.maxRuns, 2)
+  assert.equal(snapshot.workItems[third.data.workItemId].state, 'assigned')
+  assert.equal(snapshot.workItems[third.data.workItemId].assigneeSeatId, 'seat_a')
+  assert.equal(actor.current().outbox.length, 3)
+})
+
+test('assignment policy controls manual and automatic dispatch and policy updates replay once', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', { name: 'Project', rootPath: '/tmp/project' })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal', brief: '', risk: 'low',
+  })
+  await execute(actor, 'seat.bind', {
+    seatId: 'seat_exec',
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 2 },
+  })
+  await execute(actor, 'policy.update', { assignment: { mode: 'manual' } })
+  const baseItem = {
+    objectiveId: objective.data.objectiveId,
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  }
+  const first = await execute(actor, 'workItem.create', { ...baseItem, title: 'First' })
+  const second = await execute(actor, 'workItem.create', { ...baseItem, title: 'Second' })
+  assert.equal(first.data.autoAssignments, undefined)
+  assert.equal(second.data.autoAssignments, undefined)
+  let snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[first.data.workItemId].state, 'ready')
+  assert.equal(snapshot.workItems[second.data.workItemId].state, 'ready')
+  assert.equal(actor.current().outbox.length, 0)
+
+  const assignment = await execute(actor, 'workItem.assign', {
+    id: first.data.workItemId,
+    seatId: 'seat_exec',
+  })
+  assert.match(assignment.data.runId, /^run_/)
+  assert.equal(assignment.data.autoAssignments, undefined)
+  snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[first.data.workItemId].state, 'assigned')
+  assert.equal(snapshot.workItems[second.data.workItemId].state, 'ready')
+  assert.equal(actor.current().outbox.length, 1)
+
+  const autoCommand = {
+    type: 'policy.update',
+    operationId: 'op_policy_auto',
+    expectedRevision: actor.revision(),
+    payload: { assignment: { mode: 'auto' } },
+  }
+  const auto = await actor.submit(autoCommand)
+  assert.equal(auto.replayed, false)
+  assert.equal(auto.data.autoAssignments.length, 1)
+  assert.equal(auto.data.autoAssignments[0].workItemId, second.data.workItemId)
+  assert.equal(auto.data.autoAssignments[0].seatId, 'seat_exec')
+  assert.match(auto.data.autoAssignments[0].runId, /^run_/)
+  snapshot = actor.snapshot()
+  assert.equal(snapshot.workItems[second.data.workItemId].state, 'assigned')
+  assert.equal(actor.current().outbox.length, 2)
+
+  const revisionAfterAuto = auto.revision
+  const replay = await actor.submit(autoCommand)
+  assert.equal(replay.replayed, true)
+  assert.deepEqual(replay.data, auto.data)
+  assert.equal(replay.revision, revisionAfterAuto)
+  assert.equal(actor.current().outbox.length, 2)
+  assert.equal(actor.snapshot().workItems[second.data.workItemId].state, 'assigned')
 })

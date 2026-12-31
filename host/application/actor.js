@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { CommandError } from './errors.js'
-import { getCommandDefinition } from './commands.js'
+import { getCommandDefinition, generateId } from './commands.js'
+import { applyEvent, planAutoAssignments } from '../domain/model.js'
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -158,24 +159,59 @@ export class ProjectActor {
     }
 
     const prepared = definition.prepare(payload, { projectId: this.store.projectId })
-    const eventSpecs = [{ type: definition.eventType, payload: prepared.payload }]
     const now = this.clock()
-    const events = eventSpecs.map((spec, index) => ({
-      id: eventIdFor(this.store.projectId, command.operationId, index),
+    const baseSpecs = Array.isArray(prepared.events)
+      ? prepared.events
+      : [{ type: definition.eventType, payload: prepared.payload }]
+    const makeEvents = (specs, offset) => specs.map((spec, index) => ({
+      id: eventIdFor(this.store.projectId, command.operationId, offset + index),
       projectId: this.store.projectId,
-      seq: aggregate.lastSeq + index + 1,
+      seq: aggregate.lastSeq + offset + index + 1,
       type: spec.type,
       payload: structuredClone(spec.payload),
       actor: structuredClone(actor),
       at: now,
     }))
-    const effects = planEffects(aggregate.snapshot, eventSpecs)
+    const baseEvents = makeEvents(baseSpecs, 0)
+    let afterBase = aggregate.snapshot
+    for (const event of baseEvents) afterBase = applyEvent(afterBase, event)
+
+    const usedRunIds = new Set(Object.keys(afterBase.runs))
+    const autoAssignments = planAutoAssignments(afterBase).map(selection => {
+      let runId
+      do {
+        runId = generateId('run')
+      } while (usedRunIds.has(runId))
+      usedRunIds.add(runId)
+      return {
+        workItemId: selection.workItemId,
+        seatId: selection.seatId,
+        runId,
+      }
+    })
+    const autoSpecs = autoAssignments.map(assignment => ({
+      type: 'workItem.assigned',
+      payload: {
+        id: assignment.workItemId,
+        runId: assignment.runId,
+        seatId: assignment.seatId,
+      },
+    }))
+    const autoEvents = makeEvents(autoSpecs, baseEvents.length)
+    let finalState = afterBase
+    for (const event of autoEvents) finalState = applyEvent(finalState, event)
+
+    const eventSpecs = [...baseSpecs, ...autoSpecs]
+    const events = [...baseEvents, ...autoEvents]
+    const effects = planEffects(finalState, eventSpecs)
+    const result = { ...(prepared.result ?? {}) }
+    if (autoAssignments.length > 0) result.autoAssignments = autoAssignments
     const operation = {
       operationId: command.operationId,
       type: command.type,
       requestHash: hash,
       eventIds: events.map(event => event.id),
-      result: prepared.result ?? {},
+      result,
     }
     const committed = await this.store.commit({
       events,

@@ -186,3 +186,39 @@ test('core error responses map invalid plans to HTTP 400 with issues', async () 
   assert.equal(response.json().error.code, 'invalid_plan')
   assert.deepEqual(response.json().error.details.issues, issues)
 })
+
+test('core error responses map seat capacity and role errors', async () => {
+  const http = createHttp({
+    async bootstrap() {
+      return {}
+    },
+    async listSessions() {
+      return { items: [] }
+    },
+    async submitCommand(command) {
+      const capacity = command.payload?.case === 'capacity'
+      const error = new Error(capacity ? '席位容量已满。' : '角色不在项目角色目录中。')
+      error.code = capacity ? 'capacity_exceeded' : 'role_not_found'
+      throw error
+    },
+  })
+  const capacity = new MockResponse()
+  await http.handle(postRequest('/core/commands', {
+    type: 'workItem.assign',
+    operationId: 'op_capacity',
+    expectedRevision: 2,
+    payload: { case: 'capacity' },
+  }), capacity, owner)
+  assert.equal(capacity.status, 409)
+  assert.equal(capacity.json().error.code, 'capacity_exceeded')
+
+  const role = new MockResponse()
+  await http.handle(postRequest('/core/commands', {
+    type: 'seat.bind',
+    operationId: 'op_role',
+    expectedRevision: 2,
+    payload: { case: 'role' },
+  }), role, owner)
+  assert.equal(role.status, 400)
+  assert.equal(role.json().error.code, 'role_not_found')
+})

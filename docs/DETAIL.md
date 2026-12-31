@@ -1,6 +1,6 @@
 # Session Matrix Next
 
-Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now contains the completed M0 core engine, an owner-only project workbench, and M1-1 validated plan submission; automatic delivery and autonomous execution are still in progress.
+Session Matrix Next is the next-generation goal and task plugin for DeepSeek Harness. The published v0.1.1 release provides goal/task setup and in-DSH GitHub updates. The repository `main` now contains the completed M0 core engine, an owner-only project workbench, M1-1 validated plan submission, and M1-2 role/capability-based deterministic automatic assignment; actual delivery and autonomous execution are still in progress.
 
 ## What the workbench does not include yet
 
@@ -20,6 +20,7 @@ The plugin uses its own DSH storage domains and does not write to project direct
 - **Legacy goals and tasks** remain in domain `dsh_session_matrix_next`, table `state`, key `current`. This is the data shown in the "目标与任务" tab and is backward compatible with the first release.
 - **Core project state (M0)** lives in domain `dsh_session_matrix_next_core`, table `projects`, key `project/project_default`. The value is one schema-versioned project aggregate containing the event log, projection snapshot, outbox, timers, and durable command receipts. Project IDs default to `project_default`; the default project is created once on first open.
 - **Accepted plans (M1-1)** are stored inside the same core aggregate under `snapshot.plans`. Replaying `plan.accepted` reconstructs the plan record and its work items; older snapshots without `plans` are rebuilt from their event logs on recovery.
+- **Role catalog and assignment policy (M1-2)** live in `project.roleCatalog` and `policy.assignment.mode` in the project aggregate. Older aggregates replay with the default catalog and `auto` mode.
 
 ## Update source
 
@@ -67,14 +68,15 @@ The owner-only HTTP routes are:
 - `GET /session-matrix-next/api/core/sessions`
 - `POST /session-matrix-next/api/core/commands`
 
-A command body is `{ type, operationId, expectedRevision, payload }`. The allowlist covers objective creation, plan submission, seat binding, and work-item create/ready/assign/gateResolve/unblock/cancel/supersede. Conflicts such as `stale_revision` and `operation_conflict` map to HTTP 409, owner violations to 403, missing or unknown commands to 400/404, and an unavailable engine to 503. The legacy routes and the legacy goals/tasks panel remain available.
+A command body is `{ type, operationId, expectedRevision, payload }`. The allowlist covers project role-catalog updates, assignment-policy updates, seat binding and role/capacity updates, objective creation, plan submission, and work-item create/ready/assign/gateResolve/unblock/cancel/supersede. Conflicts such as `stale_revision`, `operation_conflict`, and seat capacity conflicts map to HTTP 409; role and capability failures map to 400; owner violations to 403; missing or unknown commands to 400/404; and an unavailable engine to 503. The legacy routes and the legacy goals/tasks panel remain available.
 
 `client.js` now renders two tabs. The default "工作台" tab loads `/core/bootstrap` and `/core/sessions`, shows the default project, a work-item state rail grouped by lifecycle state, objective cards with their work items, bound seats, and runs/pending deliveries. It supports:
 
 - Creating an objective.
-- Adding a work item with a title, one acceptance criterion, and an optional required role.
+- Adding a work item with a title, one acceptance criterion, and an optional required role; the role options come from the project role catalog.
 - Binding a top-level, unbound DSH session as a seat with one or more roles (the UI submits one `member` role by default until edited).
-- Assigning a `ready` work item to an eligible seat. Assignment creates a queued `execute` run and a pending `run.deliver` outbox effect, which the M0-5 page displays but does not deliver.
+- Viewing the assignment mode (`auto` by default) and switching between automatic and manual assignment.
+- Assigning a `ready` work item to an eligible seat in manual mode. The page filters candidates by role, capabilities, execution capability, and free capacity; assignment creates a queued `execute` run and a pending `run.deliver` outbox effect, which the page displays but does not deliver.
 
 Every command uses the latest bootstrap revision and a fresh UI-generated `operationId`; success reloads bootstrap and the session list, and a stale-revision or operation-conflict error triggers a reload before showing the conflict. The legacy "目标与任务" tab keeps the original goal/task operations and data. The update banner is shared across both tabs.
 
@@ -106,18 +108,28 @@ Uninstall through the Plugins page removed the profile dependency and package an
 
 ## Plan submission and schema validation (M1-1)
 
-`plan.submit` is an owner command that emits one `plan.accepted` event. The event creates one plan record and all its work items in the same commit; the existing ProjectActor still handles one event per command and keeps its single-writer mailbox, operation idempotency, and revision check. The Host always generates the plan ID and every work-item ID and overwrites any caller-supplied `planId` or `workItemId`. Each plan item has a required local `key`; dependencies may reference another item's key or an existing work-item ID, and the result returns `items: [{ key, workItemId }]`. Stored work-item dependencies are resolved to actual work-item IDs.
+`plan.submit` is an owner command that emits a `plan.accepted` event. The event creates one plan record and all its work items in one commit; the ProjectActor keeps its single-writer mailbox, operation idempotency, and revision check. The Host always generates the plan ID and every work-item ID and overwrites any caller-supplied `planId` or `workItemId`. Each plan item has a required local `key`; dependencies may reference another item's key or an existing work-item ID, and the result returns `items: [{ key, workItemId }]`. Stored work-item dependencies are resolved to actual work-item IDs.
 
 Validation rejects unknown fields and requires:
 
 - 1–20 items; unique keys and generated IDs that do not collide with existing work items or with each other; reserved object keys are rejected.
 - A non-empty title up to 160 characters, an optional brief up to 4000 characters, 1–10 unique non-empty acceptance criteria up to 500 characters each, and a risk of `low`, `medium`, or `high`.
-- An existing objective; a null/absent required role or one held by at least one bound seat; up to 20 unique dependencies with no unknown, self, or cyclic references.
+- An existing objective; a null/absent required role or one present in the project role catalog; up to 20 unique dependencies with no unknown, self, or cyclic references.
 
 Items whose dependencies are all already `done` start `ready`; items depending on a new plan item or an unfinished existing item start `open`. All issues are collected and returned as `invalid_plan` with `details.issues` (`path`, `code`, `message`; cycles also carry `cycle`). A failed plan changes no projection, writes no event, and consumes no `operationId`; HTTP maps it to 400 with the issues preserved.
 
-The role check is temporarily the union of roles on bound seats; M1-2 introduces the explicit role/capability model. There is still no coordinator plan run, `matrix_plan` tool, automatic assignment, outbox effect, automatic dependency unlocking, or plan-submission UI. Details and real-DSH evidence are in `docs/VERIFICATION-M1-1.md`.
+The M1-1 role check was initially the union of roles on bound seats; M1-2 replaced it with the explicit project role-capability catalog and added `requiredCapabilities` plus automatic assignment. There is still no coordinator plan run, `matrix_plan` tool, automatic dependency unlocking, or plan-submission UI. Details and real-DSH evidence are in `docs/VERIFICATION-M1-1.md`.
+
+## Role capabilities and deterministic automatic assignment (M1-2)
+
+The project now stores an explicit `roleCatalog` and `policy.assignment.mode` (default `auto`). Default roles are `backend`, `frontend`, `qa`, `review`, `coordinator`, and `member`; `review` has `review`/`testing` but no `execute`. `project.created` can start with custom roles and assignment policy. Owner commands `project.update` (roles), `policy.update` (assignment mode), and `seat.roles` (seat roles and capacity) emit `project.updated`, `policy.updated`, and `seat.rolesUpdated`. Work items now carry optional `requiredCapabilities`.
+
+Seat binding, work-item creation, and plan acceptance validate roles and capabilities against the catalog and reject unsatisfiable role/capability combinations. Execution assignment requires `execute`, the required role, all required capabilities, and free capacity. Review requests require `review` capability and free capacity. Capacity counts active runs through `reported`; capacity changes cannot fall below current load, and seat role changes cannot invalidate active assigned or review work. Role-catalog updates reject removing roles used by seats, making a nonterminal item unsatisfiable, invalidating an assigned seat, or removing `review` from a reviewer of a nonterminal item. Unknown fields, duplicate roles/capabilities, and reserved object keys are rejected.
+
+ProjectActor now supports multi-event commits. After applying a command's base events, it runs `planAutoAssignments` on the post-base projection when the mode is `auto`, then appends `workItem.assigned` events and their `run.deliver` outbox effects in the same commit. The operation receipt includes `data.autoAssignments`. Eligibility is an eligible bound seat with `activeRuns < capacity.maxRuns`; ranking is fewer active runs, fewer historical execute runs, then lexicographically smaller seat ID. Ready items are ordered by creation time then work-item ID. Manual mode disables the added assignment events and leaves `workItem.assign` explicit; switching back to `auto` can dispatch existing ready items in the same command. The workbench reads role options from the catalog, shows and toggles the mode, displays capability requirements, and computes manual eligibility from roles, capabilities, execution capability, and capacity.
+
+No role-catalog editor, outbox delivery, review-run selection, coordinator plan run, `matrix_plan`, claim mode, or dependency unlock is implemented yet. Details and real-DSH evidence are in `docs/VERIFICATION-M1-2.md`.
 
 ## Verification status
 
-The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary; M0-7 adds real-DSH install, restart, disable/enable, one-click hot update, and uninstall evidence. M1-1 adds real-DSH owner-API evidence for a rejected plan, a corrected plan, idempotent retry, and the persisted `plan.accepted` event. `pnpm test` currently runs 49 passing tests. M0 is complete and M1 is in progress on `main`; neither has been published as a new release.
+The adapter unit tests still use fake DSH services. M0-5 adds real-Host evidence for opening the core domain and running the owner/page commands; M0-6 adds process-level crash drills at the commit boundary; M0-7 adds real-DSH install, restart, disable/enable, one-click hot update, and uninstall evidence. M1-1 adds real-DSH owner-API evidence for a rejected plan, a corrected plan, idempotent retry, and the persisted `plan.accepted` event. M1-2 adds real-DSH evidence for role-catalog updates, automatic dispatch within a cancel command, manual mode, capacity refill, policy switching, and the workbench mode toggle. `pnpm test` currently runs 61 passing tests. M0 is complete and M1 is in progress on `main`; neither has been published as a new release.

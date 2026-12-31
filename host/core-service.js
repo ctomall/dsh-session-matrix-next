@@ -9,9 +9,12 @@ export const DEFAULT_PROJECT_ID = 'project_default'
 export const DEFAULT_PROJECT_NAME = '默认项目'
 
 export const OWNER_COMMAND_TYPES = new Set([
+  'project.update',
+  'policy.update',
   'objective.create',
   'plan.submit',
   'seat.bind',
+  'seat.roles',
   'workItem.create',
   'workItem.ready',
   'workItem.assign',
