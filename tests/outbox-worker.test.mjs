@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CoreService } from '../host/core-service.js'
 import { OutboxWorker } from '../host/application/outbox-worker.js'
+import { TimerManager } from '../host/application/timer-manager.js'
 import {
   buildWorkOrder,
   buildWorkOrderForRun,
@@ -153,7 +154,7 @@ test('OutboxWorker reconciles an in-flight delivery from session history without
   })
   assert.equal(await worker.tick(), 1)
   assert.equal(context.sessions.calls.filter(call => call.method === 'promptText').length, promptsBefore)
-  const view = await context.engine.bootstrap()
+  let view = await context.engine.bootstrap()
   const effect = view.outbox.find(entry => entry.id === context.effect.id)
   const run = view.snapshot.runs[context.runId]
   assert.equal(effect.state, 'done')
@@ -185,7 +186,7 @@ test('OutboxWorker redelivers an in-flight effect with the same request id when 
   assert.equal(view.snapshot.runs[context.runId].state, 'delivered')
 })
 
-test('OutboxWorker records a delivery failure and manual mode leaves the retry unassigned', async () => {
+test('OutboxWorker records a delivery failure, waits for backoff and manual mode leaves the retry unassigned', async () => {
   const context = await setup({ manual: true })
   context.sessions.promptText = async () => {
     const error = new Error('session busy')
@@ -199,7 +200,7 @@ test('OutboxWorker records a delivery failure and manual mode leaves the retry u
   })
   assert.equal(await worker.tick(), 1)
   assert.equal(worker.lastError, null)
-  const view = await context.engine.bootstrap()
+  let view = await context.engine.bootstrap()
   const effect = view.outbox.find(entry => entry.id === context.effect.id)
   const run = view.snapshot.runs[context.runId]
   assert.equal(effect.state, 'failed')
@@ -208,11 +209,26 @@ test('OutboxWorker records a delivery failure and manual mode leaves the retry u
   assert.equal(run.error.code, 'session/agent-busy')
   const item = view.snapshot.workItems[context.item.data.workItemId]
   assert.equal(item.state, 'ready')
-  assert.deepEqual(item.waitingOn, { kind: 'assignment', reason: 'retry' })
+  assert.equal(item.waitingOn.kind, 'retry')
+  assert.equal(item.waitingOn.refId, context.runId)
   assert.equal(item.retryCount, 1)
+  assert.equal(view.timers.some(timer => timer.kind === 'run.retry' && timer.refId === context.runId), true)
+
+  const timers = new TimerManager({
+    core: context.engine,
+    sessions: context.sessions,
+    clock: () => '2099-01-01T00:00:00.000Z',
+    promptTimeoutMs: 500,
+  })
+  assert.equal(await timers.tick(), 1)
+  view = await context.engine.bootstrap()
+  const retried = view.snapshot.workItems[context.item.data.workItemId]
+  assert.equal(retried.state, 'ready')
+  assert.equal(retried.waitingOn.kind, 'assignment')
+  assert.equal(Object.values(view.snapshot.runs).length, 1)
 })
 
-test('OutboxWorker retries a retryable failure in auto mode and delivers the new run', async () => {
+test('OutboxWorker retries a retryable failure after the backoff timer fires in auto mode', async () => {
   const context = await setup()
   const originalPrompt = context.sessions.promptText.bind(context.sessions)
   let promptAttempts = 0
@@ -230,9 +246,25 @@ test('OutboxWorker retries a retryable failure in auto mode and delivers the new
     sessions: context.sessions,
     promptTimeoutMs: 500,
   })
-  assert.equal(await worker.tick(), 2)
+  assert.equal(await worker.tick(), 1)
+  assert.equal(promptAttempts, 1)
+  let view = await context.engine.bootstrap()
+  const waiting = view.snapshot.workItems[context.item.data.workItemId]
+  assert.equal(waiting.state, 'ready')
+  assert.equal(waiting.waitingOn.kind, 'retry')
+  assert.equal(waiting.waitingOn.refId, context.runId)
+  assert.equal(view.timers.some(timer => timer.kind === 'run.retry' && timer.refId === context.runId), true)
+
+  const timers = new TimerManager({
+    core: context.engine,
+    sessions: context.sessions,
+    clock: () => '2099-01-01T00:00:00.000Z',
+    promptTimeoutMs: 500,
+  })
+  assert.equal(await timers.tick(), 1)
+  assert.equal(await worker.tick(), 1)
   assert.equal(promptAttempts, 2)
-  const view = await context.engine.bootstrap()
+  view = await context.engine.bootstrap()
   const runs = Object.values(view.snapshot.runs).sort((left, right) => left.attemptNo - right.attemptNo)
   assert.equal(runs.length, 2)
   assert.equal(runs[0].state, 'failed')

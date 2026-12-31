@@ -44,6 +44,37 @@ export const RUN_KINDS = ['execute', 'review', 'plan']
 export const RISK_LEVELS = ['low', 'medium', 'high']
 export const ASSIGNMENT_MODES = ['auto', 'manual']
 
+export const RETRY_BACKOFF_BASE_MS = 30_000
+export const RETRY_BACKOFF_MAX_MS = 300_000
+export const RUN_SLA_MS = 10 * 60_000
+export const REVIEW_SLA_MS = 20 * 60_000
+
+export const EXCEPTION_KINDS = [
+  'gate',
+  'blocked',
+  'retry_exhausted',
+  'not_retryable',
+  'review_cycles_exhausted',
+  'review_run_failed',
+  'run_cancelled',
+  'gate_rejected',
+  'dependency_cancelled',
+  'input',
+]
+
+export const EXCEPTION_OPTIONS_BY_KIND = Object.freeze({
+  gate: Object.freeze(['approve', 'reject']),
+  blocked: Object.freeze(['unblock', 'cancel']),
+  retry_exhausted: Object.freeze(['retry', 'cancel']),
+  not_retryable: Object.freeze(['retry', 'cancel']),
+  review_cycles_exhausted: Object.freeze(['retry_review', 'cancel']),
+  review_run_failed: Object.freeze(['retry_review', 'cancel']),
+  run_cancelled: Object.freeze(['retry', 'cancel']),
+  gate_rejected: Object.freeze(['retry', 'cancel']),
+  dependency_cancelled: Object.freeze(['requeue', 'cancel']),
+  input: Object.freeze(['retry', 'cancel']),
+})
+
 export const DEFAULT_ROLE_CATALOG = Object.freeze([
   Object.freeze({ id: 'backend', capabilities: Object.freeze(['execute', 'implementation', 'backend', 'testing']) }),
   Object.freeze({ id: 'frontend', capabilities: Object.freeze(['execute', 'implementation', 'frontend', 'testing']) }),
@@ -128,6 +159,15 @@ const REVIEW_COMPLETED_FIELDS = new Set([
   'severity',
   'idempotencyKey',
 ])
+const EXCEPTION_OPENED_FIELDS = new Set([
+  'id',
+  'kind',
+  'workItemId',
+  'runId',
+  'reason',
+  'options',
+])
+const EXCEPTION_RESOLVED_FIELDS = new Set(['id', 'value', 'reason', 'apply'])
 
 const WORK_ITEM_STATE_SET = new Set(WORK_ITEM_STATES)
 const TERMINAL_WORK_ITEM_STATE_SET = new Set(TERMINAL_WORK_ITEM_STATES)
@@ -137,10 +177,11 @@ const RUN_KIND_SET = new Set(RUN_KINDS)
 const RISK_LEVEL_SET = new Set(RISK_LEVELS)
 const ASSIGNMENT_MODE_SET = new Set(ASSIGNMENT_MODES)
 const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
+const EXCEPTION_KIND_SET = new Set(EXCEPTION_KINDS)
 
 const WAITING_KINDS_BY_WORK_ITEM_STATE = {
   open: ['dependency'],
-  ready: ['assignment'],
+  ready: ['assignment', 'retry'],
   assigned: ['run'],
   running: ['run'],
   review: ['review'],
@@ -509,6 +550,7 @@ export function createEmptyState() {
     runs: {},
     reports: {},
     verdicts: {},
+    exceptions: {},
     lastSeq: 0,
     createdAt: null,
     updatedAt: null,
@@ -942,6 +984,146 @@ function moveToWaitingHuman(item, at, waitingOn, { clearAssignee = false, clearR
   })
 }
 
+export function retryBackoffMs(retryCount) {
+  const attempt = Number.isSafeInteger(retryCount) && retryCount > 0 ? retryCount : 1
+  return Math.min(RETRY_BACKOFF_BASE_MS * (2 ** (attempt - 1)), RETRY_BACKOFF_MAX_MS)
+}
+
+function moveToReadyForRetry(item, at, runId, dueAt) {
+  touchWorkItem(item, at, {
+    state: 'ready',
+    waitingOn: {
+      kind: 'retry',
+      reason: 'retry_backoff',
+      refId: runId,
+      dueAt,
+    },
+    assigneeSeatId: null,
+    reviewerSeatId: null,
+  })
+}
+
+function moveToReviewRetry(item, at) {
+  touchWorkItem(item, at, {
+    state: 'review',
+    waitingOn: { kind: 'review', reason: 'review_retry', refId: null },
+    reviewerSeatId: null,
+  })
+}
+
+function applyGateDecision(item, decision, at) {
+  assert(item.state === 'waiting_human', 'invalid_transition', '工作项当前不在等待人决策。')
+  assert(item.waitingOn?.kind === 'gate', 'invalid_transition', '工作项当前没有人工门禁。')
+  assert(decision === 'approve' || decision === 'reject', 'invalid_payload', '门禁决定必须是 approve 或 reject。')
+  if (decision === 'reject') {
+    moveToWaitingHuman(item, at, { kind: 'input', reason: 'gate_rejected' })
+  } else if (item.waitingOn.reason === 'completion') {
+    touchWorkItem(item, at, { state: 'done', waitingOn: null })
+  } else {
+    moveToReady(item, at, 'gate_approved')
+  }
+}
+
+function cancelWorkItem(item, at, reason) {
+  assert(!TERMINAL_WORK_ITEM_STATE_SET.has(item.state), 'invalid_transition', '终态工作项不可改变。')
+  touchWorkItem(item, at, {
+    state: 'cancelled',
+    waitingOn: null,
+    assigneeSeatId: null,
+    reviewerSeatId: null,
+  })
+}
+
+function resolveOpenExceptionsForItem(draft, workItemId, at, { value, reason = null, actor = 'owner' } = {}) {
+  for (const exception of Object.values(draft.exceptions ?? {})) {
+    if (exception.state !== 'open' || exception.workItemId !== workItemId) continue
+    exception.state = 'resolved'
+    exception.decision = {
+      actor,
+      value,
+      reason,
+      at,
+    }
+    exception.resolvedAt = at
+    exception.updatedAt = at
+  }
+}
+
+function requireException(state, id) {
+  assertNonEmptyString(id, '异常 ID')
+  const exception = state.exceptions?.[id]
+  assert(exception !== undefined, 'not_found', '异常记录不存在：' + id)
+  return exception
+}
+
+function waitingRunId(waiting) {
+  return typeof waiting?.refId === 'string' && waiting.refId.length > 0 ? waiting.refId : null
+}
+
+/**
+ * Derive the single owner-inbox exception a work item currently needs, if any.
+ * The Actor uses this to open/close exception records; the invariant checker
+ * uses it to reject stale open records.
+ */
+export function workItemExceptionSpec(state, item) {
+  if (!isPlainObject(item)) return null
+  const waiting = item.waitingOn
+  if (!isPlainObject(waiting)) return null
+  if (item.state === 'waiting_human') {
+    if (waiting.kind === 'gate') {
+      return {
+        kind: 'gate',
+        runId: waitingRunId(waiting),
+        reason: typeof waiting.reason === 'string' && waiting.reason ? waiting.reason : 'gate',
+        options: [...EXCEPTION_OPTIONS_BY_KIND.gate],
+      }
+    }
+    if (waiting.kind === 'input') {
+      const reason = typeof waiting.reason === 'string' && waiting.reason ? waiting.reason : 'input'
+      let kind = 'input'
+      if (reason === 'retry_exhausted') kind = 'retry_exhausted'
+      else if (reason === 'not_retryable') kind = 'not_retryable'
+      else if (reason === 'review_cycles_exhausted') kind = 'review_cycles_exhausted'
+      else if (reason === 'review_run_failed') kind = 'review_run_failed'
+      else if (reason === 'gate_rejected') kind = 'gate_rejected'
+      else if (reason === 'run_cancelled') {
+        const run = waiting.refId === null || waiting.refId === undefined ? null : state.runs?.[waiting.refId] ?? null
+        kind = run?.kind === 'review' ? 'review_run_failed' : 'run_cancelled'
+      }
+      return {
+        kind,
+        runId: waitingRunId(waiting),
+        reason,
+        options: [...EXCEPTION_OPTIONS_BY_KIND[kind]],
+      }
+    }
+    return null
+  }
+  if (item.state === 'blocked' && waiting.kind === 'input') {
+    return {
+      kind: 'blocked',
+      runId: waitingRunId(waiting),
+      reason: typeof waiting.reason === 'string' && waiting.reason ? waiting.reason : 'blocked',
+      options: [...EXCEPTION_OPTIONS_BY_KIND.blocked],
+    }
+  }
+  if (item.state === 'open' && waiting.kind === 'dependency') {
+    const cancelled = (Array.isArray(item.dependencies) ? item.dependencies : []).filter(dependencyId => {
+      const dependency = state.workItems?.[dependencyId]
+      return dependency?.state === 'cancelled' || dependency?.state === 'superseded'
+    })
+    if (cancelled.length > 0) {
+      return {
+        kind: 'dependency_cancelled',
+        runId: null,
+        reason: 'dependency_cancelled',
+        options: [...EXCEPTION_OPTIONS_BY_KIND.dependency_cancelled],
+      }
+    }
+  }
+  return null
+}
+
 function cancelNonTerminalRuns(state, item, at, reason) {
   for (const run of workItemRuns(state, item)) {
     if (TERMINAL_RUN_STATE_SET.has(run.state) || run.state === 'reported') continue
@@ -949,6 +1131,40 @@ function cancelNonTerminalRuns(state, item, at, reason) {
     run.cancelledAt = at
     run.cancellationReason = reason
     run.updatedAt = at
+  }
+}
+
+function applyRunFailure(draft, run, { at, retryable, error }) {
+  assert(run.state === 'dispatching' || run.state === 'delivered' || run.state === 'active', 'invalid_transition', '只有已开始投递或正在运行的运行可以失败。')
+  run.state = 'failed'
+  run.failedAt = at
+  run.error = error
+  run.updatedAt = at
+  if (run.kind === 'execute') {
+    const item = requireWorkItem(draft, run.workItemId)
+    assert(item.state === 'assigned' || item.state === 'running', 'invalid_transition', '执行运行失败时工作项不在执行中。')
+    assert(item.waitingOn?.kind === 'run' && item.waitingOn.refId === run.id, 'invalid_transition', '失败的运行不是工作项当前等待的运行。')
+    const maxAttempts = draft.policy.retry.maxAttempts
+    if (retryable && item.retryCount < maxAttempts) {
+      item.retryCount += 1
+      const dueAt = new Date(Date.parse(at) + retryBackoffMs(item.retryCount)).toISOString()
+      moveToReadyForRetry(item, at, run.id, dueAt)
+    } else {
+      moveToWaitingHuman(item, at, {
+        kind: 'input',
+        reason: retryable ? 'retry_exhausted' : 'not_retryable',
+        refId: run.id,
+      }, { clearAssignee: true, clearReviewer: true })
+    }
+  } else if (run.kind === 'review') {
+    const item = requireWorkItem(draft, run.workItemId)
+    assert(item.state === 'review', 'invalid_transition', '评审运行失败时工作项不在 review。')
+    assert(item.waitingOn?.kind === 'review' && item.waitingOn.refId === run.id, 'invalid_transition', '失败的评审运行不是工作项当前等待的运行。')
+    moveToWaitingHuman(item, at, {
+      kind: 'input',
+      reason: 'review_run_failed',
+      refId: run.id,
+    }, { clearReviewer: true })
   }
 }
 
@@ -1554,16 +1770,11 @@ export function applyEvent(state, event) {
 
     case 'workItem.gateResolved': {
       const item = requireWorkItem(draft, payload.id)
-      assert(item.state === 'waiting_human', 'invalid_transition', '工作项当前不在等待人决策。')
-      assert(item.waitingOn?.kind === 'gate', 'invalid_transition', '工作项当前没有人工门禁。')
-      assert(payload.decision === 'approve' || payload.decision === 'reject', 'invalid_payload', '门禁决定必须是 approve 或 reject。')
-      if (payload.decision === 'reject') {
-        moveToWaitingHuman(item, event.at, { kind: 'input', reason: 'gate_rejected' })
-      } else if (item.waitingOn.reason === 'completion') {
-        touchWorkItem(item, event.at, { state: 'done', waitingOn: null })
-      } else {
-        moveToReady(item, event.at, 'gate_approved')
-      }
+      applyGateDecision(item, payload.decision, event.at)
+      resolveOpenExceptionsForItem(draft, item.id, event.at, {
+        value: payload.decision,
+        actor: event.actor?.id ?? 'owner',
+      })
       break
     }
 
@@ -1571,37 +1782,39 @@ export function applyEvent(state, event) {
       const item = requireWorkItem(draft, payload.id)
       assert(item.state === 'blocked', 'invalid_transition', '只有 blocked 工作项可以解除阻塞。')
       moveToReady(item, event.at, 'unblocked')
+      resolveOpenExceptionsForItem(draft, item.id, event.at, {
+        value: 'unblock',
+        actor: event.actor?.id ?? 'owner',
+      })
       break
     }
 
     case 'workItem.cancelled': {
       const item = requireWorkItem(draft, payload.id)
-      assert(!TERMINAL_WORK_ITEM_STATE_SET.has(item.state), 'invalid_transition', '终态工作项不可改变。')
       const reason = typeof payload.reason === 'string' && payload.reason ? payload.reason : 'cancelled'
       cancelNonTerminalRuns(draft, item, event.at, reason)
-      touchWorkItem(item, event.at, {
-        state: 'cancelled',
-        waitingOn: null,
-        assigneeSeatId: null,
-        reviewerSeatId: null,
+      cancelWorkItem(item, event.at, reason)
+      resolveOpenExceptionsForItem(draft, item.id, event.at, {
+        value: 'cancel',
+        reason,
+        actor: event.actor?.id ?? 'owner',
       })
       break
     }
 
     case 'workItem.superseded': {
       const item = requireWorkItem(draft, payload.id)
-      assert(!TERMINAL_WORK_ITEM_STATE_SET.has(item.state), 'invalid_transition', '终态工作项不可改变。')
       assertNonEmptyString(payload.supersededBy, '取代工作项 ID')
       assert(payload.supersededBy !== item.id, 'invalid_payload', '工作项不能取代自己。')
-      assert(draft.workItems[payload.supersededBy] !== undefined, 'not_found', '取代工作项不存在。')
+      assert(draft.workItems[payload.supersededBy] !== undefined, 'not_found', '取代工作项不存在：' + payload.supersededBy)
       const reason = typeof payload.reason === 'string' && payload.reason ? payload.reason : 'superseded'
       cancelNonTerminalRuns(draft, item, event.at, reason)
-      touchWorkItem(item, event.at, {
-        state: 'superseded',
-        waitingOn: null,
-        supersededBy: payload.supersededBy,
-        assigneeSeatId: null,
-        reviewerSeatId: null,
+      cancelWorkItem(item, event.at, reason)
+      touchWorkItem(item, event.at, { supersededBy: payload.supersededBy })
+      resolveOpenExceptionsForItem(draft, item.id, event.at, {
+        value: 'superseded',
+        reason,
+        actor: event.actor?.id ?? 'owner',
       })
       break
     }
@@ -1698,38 +1911,8 @@ export function applyEvent(state, event) {
 
     case 'run.failed': {
       const run = requireRun(draft, payload.runId)
-      assert(run.state === 'dispatching' || run.state === 'delivered' || run.state === 'active', 'invalid_transition', '只有已开始投递或正在运行的运行可以失败。')
       const error = normalizeFailedError(payload.error)
-      run.state = 'failed'
-      run.failedAt = event.at
-      run.error = error
-      run.updatedAt = event.at
-      if (run.kind === 'execute') {
-        const item = requireWorkItem(draft, run.workItemId)
-        assert(item.state === 'assigned' || item.state === 'running', 'invalid_transition', '执行运行失败时工作项不在执行中。')
-        assert(item.waitingOn?.kind === 'run' && item.waitingOn.refId === run.id, 'invalid_transition', '失败的运行不是工作项当前等待的运行。')
-        const retryable = payload.retryable !== false
-        const maxAttempts = draft.policy.retry.maxAttempts
-        if (retryable && item.retryCount < maxAttempts) {
-          item.retryCount += 1
-          moveToReady(item, event.at, 'retry')
-        } else {
-          moveToWaitingHuman(item, event.at, {
-            kind: 'input',
-            reason: retryable ? 'retry_exhausted' : 'not_retryable',
-            refId: run.id,
-          }, { clearAssignee: true, clearReviewer: true })
-        }
-      } else if (run.kind === 'review') {
-        const item = requireWorkItem(draft, run.workItemId)
-        assert(item.state === 'review', 'invalid_transition', '评审运行失败时工作项不在 review。')
-        assert(item.waitingOn?.kind === 'review' && item.waitingOn.refId === run.id, 'invalid_transition', '失败的评审运行不是工作项当前等待的运行。')
-        moveToWaitingHuman(item, event.at, {
-          kind: 'input',
-          reason: 'review_run_failed',
-          refId: run.id,
-        }, { clearReviewer: true })
-      }
+      applyRunFailure(draft, run, { at: event.at, retryable: payload.retryable !== false, error })
       break
     }
 
@@ -1853,6 +2036,164 @@ export function applyEvent(state, event) {
       break
     }
 
+    case 'exception.opened': {
+      for (const field of Object.keys(payload)) {
+        assert(
+          EXCEPTION_OPENED_FIELDS.has(field),
+          'invalid_payload',
+          'exception.opened 包含不支持的字段：' + field,
+        )
+      }
+      assertNonEmptyString(payload.id, '异常 ID')
+      assert(draft.exceptions[payload.id] === undefined, 'duplicate', '异常记录已存在：' + payload.id)
+      assert(EXCEPTION_KIND_SET.has(payload.kind), 'invalid_payload', '异常 kind 无效：' + payload.kind)
+      const item = requireWorkItem(draft, payload.workItemId)
+      const spec = workItemExceptionSpec(draft, item)
+      assert(spec !== null, 'invalid_transition', '工作项当前不需要进入异常收件箱。')
+      assert(payload.kind === spec.kind, 'invalid_payload', '异常 kind 与工作项当前状态不匹配。')
+      assert((payload.runId ?? null) === spec.runId, 'invalid_payload', '异常运行引用与工作项当前状态不匹配。')
+      assert(payload.reason === spec.reason, 'invalid_payload', '异常原因与工作项当前状态不匹配。')
+      assert(Array.isArray(payload.options), 'invalid_payload', '异常选项必须是数组。')
+      assert(
+        payload.options.length === spec.options.length
+        && payload.options.every((option, index) => option === spec.options[index]),
+        'invalid_payload',
+        '异常选项与异常类型不匹配。',
+      )
+      assert(
+        !Object.values(draft.exceptions).some(exception => exception.state === 'open' && exception.workItemId === item.id),
+        'invalid_transition',
+        '同一工作项已经存在未处理的异常。',
+      )
+      draft.exceptions[payload.id] = {
+        id: payload.id,
+        projectId: event.projectId,
+        kind: payload.kind,
+        workItemId: item.id,
+        runId: spec.runId,
+        reason: spec.reason,
+        options: [...payload.options],
+        state: 'open',
+        decision: null,
+        createdAt: event.at,
+        updatedAt: event.at,
+        resolvedAt: null,
+      }
+      break
+    }
+
+    case 'exception.resolved': {
+      for (const field of Object.keys(payload)) {
+        assert(
+          EXCEPTION_RESOLVED_FIELDS.has(field),
+          'invalid_payload',
+          'exception.resolved 包含不支持的字段：' + field,
+        )
+      }
+      const exception = requireException(draft, payload.id)
+      assert(exception.state === 'open', 'invalid_transition', '异常记录已经处理：' + exception.id)
+      assertNonEmptyString(payload.value, '异常决定')
+      assert(
+        payload.apply === undefined || typeof payload.apply === 'boolean',
+        'invalid_payload',
+        'exception.resolved 的 apply 必须是布尔值。',
+      )
+      if (payload.reason !== undefined && payload.reason !== null) {
+        assert(typeof payload.reason === 'string', 'invalid_payload', '异常决定原因必须是字符串或 null。')
+      }
+      const apply = payload.apply !== false
+      if (!apply) {
+        assert(payload.value === 'auto_resolved', 'invalid_payload', '自动关闭异常的 value 必须是 auto_resolved。')
+        exception.state = 'resolved'
+        exception.decision = {
+          actor: 'system',
+          value: payload.value,
+          reason: payload.reason ?? 'state_changed',
+          at: event.at,
+        }
+        exception.resolvedAt = event.at
+        exception.updatedAt = event.at
+        break
+      }
+      assert(exception.options.includes(payload.value), 'invalid_payload', '异常决定不在允许的选项中：' + payload.value)
+      const item = requireWorkItem(draft, exception.workItemId)
+      if (payload.value === 'cancel') {
+        cancelNonTerminalRuns(draft, item, event.at, 'exception_cancel')
+        cancelWorkItem(item, event.at, 'exception_cancel')
+      } else if (exception.kind === 'gate') {
+        applyGateDecision(item, payload.value, event.at)
+      } else if (exception.kind === 'blocked') {
+        assert(payload.value === 'unblock', 'invalid_payload', '阻塞异常只能解除阻塞或取消。')
+        assert(item.state === 'blocked', 'invalid_transition', '工作项当前不在阻塞状态。')
+        moveToReady(item, event.at, 'unblocked')
+      } else if (exception.kind === 'dependency_cancelled') {
+        assert(payload.value === 'requeue', 'invalid_payload', '前置项异常只能强制继续或取消。')
+        assert(item.state === 'open' && item.waitingOn?.kind === 'dependency', 'invalid_transition', '工作项当前不在等待依赖。')
+        moveToReady(item, event.at, 'exception_requeue')
+      } else if (exception.kind === 'review_cycles_exhausted' || exception.kind === 'review_run_failed') {
+        assert(payload.value === 'retry_review', 'invalid_payload', '评审异常只能重新评审或取消。')
+        assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
+        moveToReviewRetry(item, event.at)
+      } else {
+        assert(payload.value === 'retry', 'invalid_payload', '运行异常只能重试或取消。')
+        assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
+        moveToReady(item, event.at, 'exception_retry')
+      }
+      exception.state = 'resolved'
+      exception.decision = {
+        actor: event.actor?.id ?? 'owner',
+        value: payload.value,
+        reason: payload.reason ?? null,
+        at: event.at,
+      }
+      exception.resolvedAt = event.at
+      exception.updatedAt = event.at
+      break
+    }
+
+    case 'timer.fired': {
+      assertNonEmptyString(payload.timerId, 'Timer ID')
+      assertNonEmptyString(payload.kind, 'Timer kind')
+      assertNonEmptyString(payload.refId, 'Timer refId')
+      const run = draft.runs[payload.refId]
+      if (payload.kind === 'run.retry') {
+        if (run === undefined || run.kind !== 'execute') break
+        const item = draft.workItems[run.workItemId]
+        if (
+          item === undefined
+          || item.state !== 'ready'
+          || item.waitingOn?.kind !== 'retry'
+          || item.waitingOn.refId !== run.id
+        ) break
+        moveToReady(item, event.at, 'retry_due')
+      } else if (payload.kind === 'run.sla' || payload.kind === 'review.sla') {
+        if (run === undefined) break
+        const expectedKind = payload.kind === 'run.sla' ? 'execute' : 'review'
+        if (run.kind !== expectedKind) break
+        if (run.state !== 'delivered' && run.state !== 'active') break
+        if (run.reportIdempotencyKey !== undefined) break
+        const item = draft.workItems[run.workItemId]
+        if (item === undefined) break
+        if (run.kind === 'execute') {
+          if (item.state !== 'assigned' && item.state !== 'running') break
+          if (item.waitingOn?.kind !== 'run' || item.waitingOn.refId !== run.id) break
+        } else {
+          if (item.state !== 'review') break
+          if (item.waitingOn?.kind !== 'review' || item.waitingOn.refId !== run.id) break
+        }
+        if (payload.sessionIdle !== true) break
+        const error = run.kind === 'execute'
+          ? { code: 'no_report', message: '执行运行在 SLA 期限内未提交汇报。' }
+          : { code: 'no_verdict', message: '评审运行在 SLA 期限内未提交结论。' }
+        applyRunFailure(draft, run, { at: event.at, retryable: true, error })
+      }
+      break
+    }
+
+    case 'timer.reconciled': {
+      break
+    }
+
     default:
       fail('unknown_event', '未知事件类型：' + event.type)
   }
@@ -1870,6 +2211,7 @@ export function assertProjectInvariants(state) {
     'invariant_violation',
     '自动分派策略无效。',
   )
+  assert(isPlainObject(state.exceptions), 'invariant_violation', '项目 exceptions 必须是对象。')
   if (state.project === null) {
     assert(state.lastSeq === 0, 'invariant_violation', '空投影不应有事件序号。')
     return
@@ -1936,6 +2278,13 @@ export function assertProjectInvariants(state) {
       assert(WAITING_ON_KIND_SET.has(waiting.kind), 'invariant_violation', '工作项 waitingOn.kind 无效：' + id)
       const allowed = WAITING_KINDS_BY_WORK_ITEM_STATE[item.state] ?? []
       assert(allowed.includes(waiting.kind), 'invariant_violation', '工作项状态与 waitingOn.kind 不匹配：' + id)
+      if (waiting.kind === 'retry') {
+        const retryRun = typeof waiting.refId === 'string' ? state.runs[waiting.refId] : undefined
+        assert(retryRun !== undefined, 'invariant_violation', '重试等待引用的运行不存在：' + id)
+        assert(retryRun.kind === 'execute' && retryRun.workItemId === item.id, 'invariant_violation', '重试等待必须引用该工作项的执行运行：' + id)
+        assert(retryRun.state === 'failed', 'invariant_violation', '重试等待引用的执行运行必须已失败：' + id)
+        assert(typeof waiting.dueAt === 'string' && !Number.isNaN(Date.parse(waiting.dueAt)), 'invariant_violation', '重试等待缺少有效的 dueAt：' + id)
+      }
     }
     assert(Array.isArray(item.dependencies), 'invariant_violation', '工作项 dependencies 必须是数组。')
     for (const dependencyId of item.dependencies) {
@@ -2045,6 +2394,54 @@ export function assertProjectInvariants(state) {
       'invariant_violation',
       '评审严重度无效：' + runId,
     )
+  }
+
+  const openExceptionItems = new Set()
+  for (const [id, exception] of Object.entries(state.exceptions)) {
+    assert(exception.id === id, 'invariant_violation', '异常键与 ID 不一致：' + id)
+    assert(exception.projectId === state.project.id, 'invariant_violation', '异常记录不属于当前项目：' + id)
+    assert(EXCEPTION_KIND_SET.has(exception.kind), 'invariant_violation', '异常 kind 无效：' + id)
+    assert(
+      Array.isArray(exception.options)
+      && exception.options.length === EXCEPTION_OPTIONS_BY_KIND[exception.kind].length
+      && exception.options.every((option, index) => option === EXCEPTION_OPTIONS_BY_KIND[exception.kind][index]),
+      'invariant_violation',
+      '异常选项无效：' + id,
+    )
+    assert(typeof exception.reason === 'string' && exception.reason.trim().length > 0, 'invariant_violation', '异常缺少原因：' + id)
+    assert(exception.runId === null || (typeof exception.runId === 'string' && exception.runId.length > 0), 'invariant_violation', '异常 runId 无效：' + id)
+    if (exception.runId !== null) {
+      assert(state.runs[exception.runId] !== undefined, 'invariant_violation', '异常引用了不存在的运行：' + id)
+    }
+    const item = state.workItems[exception.workItemId]
+    assert(item !== undefined, 'invariant_violation', '异常引用了不存在的工作项：' + id)
+    assert(typeof exception.createdAt === 'string' && typeof exception.updatedAt === 'string', 'invariant_violation', '异常时间无效：' + id)
+    if (exception.state === 'open') {
+      assert(exception.decision === null && (exception.resolvedAt === null || exception.resolvedAt === undefined), 'invariant_violation', '未处理异常不能有决定：' + id)
+      assert(!openExceptionItems.has(exception.workItemId), 'invariant_violation', '同一工作项存在多个未处理异常：' + exception.workItemId)
+      openExceptionItems.add(exception.workItemId)
+      const spec = workItemExceptionSpec(state, item)
+      assert(spec !== null, 'invariant_violation', '未处理异常对应的工作项不在待处理状态：' + id)
+      assert(
+        spec.kind === exception.kind
+        && spec.runId === exception.runId
+        && spec.reason === exception.reason,
+        'invariant_violation',
+        '未处理异常与工作项当前状态不一致：' + id,
+      )
+    } else {
+      assert(exception.state === 'resolved', 'invariant_violation', '异常状态无效：' + id)
+      assert(isPlainObject(exception.decision), 'invariant_violation', '已处理异常缺少决定：' + id)
+      assert(
+        typeof exception.decision.actor === 'string'
+        && typeof exception.decision.value === 'string'
+        && (exception.decision.reason === null || typeof exception.decision.reason === 'string')
+        && typeof exception.decision.at === 'string',
+        'invariant_violation',
+        '异常决定结构无效：' + id,
+      )
+      assert(typeof exception.resolvedAt === 'string', 'invariant_violation', '已处理异常缺少 resolvedAt：' + id)
+    }
   }
 }
 

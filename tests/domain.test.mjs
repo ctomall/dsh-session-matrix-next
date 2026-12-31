@@ -440,7 +440,7 @@ test('assignment enforces roles and review enforces independence', () => {
   assert.equal(h.state.workItems.item_role.reviewerSeatId, 'seat_reviewer')
 })
 
-test('execution failures retry until the policy limit and then escalate', () => {
+test('execution failures wait for a durable retry backoff and then escalate', () => {
   const h = new Harness()
   addItem(h, 'item_retry')
 
@@ -449,19 +449,37 @@ test('execution failures retry until the policy limit and then escalate', () => 
     h.apply('run.dispatching', { runId })
     h.apply('run.delivered', { runId })
     if (activate) h.apply('run.activated', { runId })
-    h.apply('run.failed', { runId, error: 'boom', retryable: true })
+    return h.apply('run.failed', { runId, error: 'boom', retryable: true })
   }
 
-  attempt('run_retry_1', false)
+  const first = attempt('run_retry_1', false)
   assert.equal(h.state.workItems.item_retry.state, 'ready')
-  assert.deepEqual(h.state.workItems.item_retry.waitingOn, { kind: 'assignment', reason: 'retry' })
+  assert.equal(h.state.workItems.item_retry.waitingOn.kind, 'retry')
+  assert.equal(h.state.workItems.item_retry.waitingOn.refId, 'run_retry_1')
+  assert.equal(
+    h.state.workItems.item_retry.waitingOn.dueAt,
+    new Date(Date.parse(first.at) + 30_000).toISOString(),
+  )
   assert.equal(h.state.workItems.item_retry.retryCount, 1)
   assert.equal(h.state.runs.run_retry_1.state, 'failed')
   assert.equal(h.state.runs.run_retry_1.attemptNo, 1)
+  h.apply('timer.fired', {
+    timerId: 'timer_run_retry_run_retry_1',
+    kind: 'run.retry',
+    refId: 'run_retry_1',
+  })
+  assert.equal(h.state.workItems.item_retry.state, 'ready')
+  assert.deepEqual(h.state.workItems.item_retry.waitingOn, { kind: 'assignment', reason: 'retry_due' })
 
   attempt('run_retry_2', false)
   assert.equal(h.state.workItems.item_retry.state, 'ready')
+  assert.equal(h.state.workItems.item_retry.waitingOn.kind, 'retry')
   assert.equal(h.state.workItems.item_retry.retryCount, 2)
+  h.apply('timer.fired', {
+    timerId: 'timer_run_retry_run_retry_2',
+    kind: 'run.retry',
+    refId: 'run_retry_2',
+  })
 
   attempt('run_retry_3', true)
   assert.equal(h.state.workItems.item_retry.state, 'waiting_human')

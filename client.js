@@ -45,6 +45,29 @@ window.__ModuleLoader__.load({
     const RUN_KIND = { execute: '执行', review: '评审', plan: '计划' }
     const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
 
+    const EXCEPTION_KIND = {
+      gate: { label: '人工门禁', hint: '需要你批准或拒绝后才能继续' },
+      blocked: { label: '执行阻塞', hint: '执行会话报告阻塞，等待你的决定' },
+      retry_exhausted: { label: '重试耗尽', hint: '自动重试次数已用尽' },
+      not_retryable: { label: '运行不可重试', hint: '运行失败且不能自动重试' },
+      review_cycles_exhausted: { label: '评审轮次耗尽', hint: '评审轮次已达上限' },
+      review_run_failed: { label: '评审未完成', hint: '评审运行未完成或超时' },
+      run_cancelled: { label: '运行已取消', hint: '执行运行被取消' },
+      gate_rejected: { label: '门禁被拒绝', hint: '门禁被拒绝，等待重试或取消' },
+      dependency_cancelled: { label: '前置项已取消', hint: '依赖的前置项已取消或被取代' },
+      input: { label: '等待输入', hint: '工作项在等待人工输入' },
+    }
+
+    const EXCEPTION_OPTION = {
+      approve: '批准',
+      reject: '拒绝',
+      retry: '重试',
+      retry_review: '重新评审',
+      unblock: '解除阻塞',
+      requeue: '强制继续',
+      cancel: '取消工作项',
+    }
+
     function newOperationId(type) {
       const uuid = window.crypto?.randomUUID?.() ?? (Date.now().toString(36) + Math.random().toString(36).slice(2))
       return 'ui_' + type.replaceAll('.', '_') + '_' + String(uuid).replaceAll('-', '').slice(0, 20)
@@ -55,6 +78,11 @@ window.__ModuleLoader__.load({
       return '…' + String(value).slice(-8)
     }
 
+    function shortIdentifier(value) {
+      if (!value) return ''
+      return '…' + String(value).slice(-8)
+    }
+
     function sessionOptionLabel(session) {
       const title = session?.projections?.values?.title
       return (title ? title + ' · ' : '') + shortSessionId(session?.sessionId) + (session?.running ? ' · 运行中' : '')
@@ -62,6 +90,34 @@ window.__ModuleLoader__.load({
 
     function sortByCreatedAt(items) {
       return [...items].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || String(a.id ?? '').localeCompare(String(b.id ?? '')))
+    }
+
+    function workItemDisplayState(item) {
+      if (item.state === 'ready' && item.waitingOn?.kind === 'retry') {
+        return { label: '重试等待', tone: 'warn' }
+      }
+      return WORK_STATE[item.state] ?? { label: item.state, tone: 'neutral' }
+    }
+
+    function exceptionSummary(exception, workItemsById, runsById) {
+      const run = exception.runId ? runsById.get(exception.runId) : null
+      if (exception.kind === 'blocked') return exception.reason
+      if (exception.kind === 'retry_exhausted' || exception.kind === 'not_retryable') {
+        return run?.error?.message ?? EXCEPTION_KIND[exception.kind]?.hint ?? exception.reason
+      }
+      if (exception.kind === 'review_run_failed') {
+        if (exception.reason === 'run_cancelled') return '评审运行被取消，等待重新评审或取消工作项'
+        return run?.error?.message ?? EXCEPTION_KIND.review_run_failed.hint
+      }
+      if (exception.kind === 'dependency_cancelled') {
+        const item = workItemsById.get(exception.workItemId)
+        const cancelled = (item?.dependencies ?? [])
+          .map(id => workItemsById.get(id))
+          .filter(dependency => dependency && (dependency.state === 'cancelled' || dependency.state === 'superseded'))
+          .map(dependency => dependency.title)
+        if (cancelled.length > 0) return '前置项：' + cancelled.join(' · ')
+      }
+      return EXCEPTION_KIND[exception.kind]?.hint ?? exception.reason
     }
 
     function friendlyFailure(error, fallback) {
@@ -257,7 +313,22 @@ window.__ModuleLoader__.load({
       .smn-wb-run-main { flex: 1 1 auto; min-width: 0; }
       .smn-wb-run-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-wb-run-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-wb-inbox { margin-top: 16px; padding: 20px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l1)); border-radius: 16px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 4%, var(--dsw-alias-bg-layer-1)); }
+      .smn-wb-inbox.empty { border-color: var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
+      .smn-wb-inbox-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .smn-wb-inbox-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .smn-wb-inbox-count { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .smn-wb-inbox-list { margin: 12px 0 0; padding: 0; list-style: none; }
+      .smn-wb-inbox-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); animation: smn-inbox-item-in 200ms var(--smn-ease) both; }
+      .smn-wb-inbox-main { flex: 1 1 320px; min-width: 0; }
+      .smn-wb-inbox-titlewrap { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+      .smn-wb-inbox-titlewrap .smn-wb-dot { margin-top: 5px; }
+      .smn-wb-inbox-label { min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-wb-inbox-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .smn-wb-inbox-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-wb-inbox-empty { margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-wb-note { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      @keyframes smn-inbox-item-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
       @media (max-width: 900px) {
         .smn-wb-grid { grid-template-columns: minmax(0, 1fr); }
         .smn-wb-flow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -271,6 +342,8 @@ window.__ModuleLoader__.load({
         .smn-card, .smn-goal, .smn-wb-overview, .smn-wb-panel { padding: 16px; border-radius: 12px; }
         .smn-wb-flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .smn-wb-objective-form, .smn-wb-item-form, .smn-wb-role-form { grid-template-columns: minmax(0, 1fr); }
+        .smn-wb-inbox { padding: 16px; border-radius: 12px; }
+        .smn-wb-inbox-actions { width: 100%; }
         .smn-goal-head { flex-wrap: wrap; gap: 8px; }
         .smn-task { flex-wrap: wrap; gap: 8px; }
         .smn-task-title { flex-basis: calc(100% - 80px); }
@@ -284,6 +357,7 @@ window.__ModuleLoader__.load({
       @media (prefers-reduced-motion: reduce) {
         .smn-btn, .smn-tab, .smn-tab-indicator, .smn-progress > span, .smn-status { transition: none; }
         .smn-btn:active:not(:disabled) { transform: none; }
+        .smn-wb-inbox-item { animation: none; }
       }
     `
 
@@ -382,7 +456,7 @@ window.__ModuleLoader__.load({
 
     function WorkItemRow({ item, seats, workItemsById, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign }) {
       const [seatId, setSeatId] = useState('')
-      const state = WORK_STATE[item.state] ?? { label: item.state, tone: 'neutral' }
+      const state = workItemDisplayState(item)
       const assigneeSeatId = item.assigneeSeatId ?? item.seatId ?? null
       const assigneeSeat = assigneeSeatId ? seats.find(candidate => candidate.id === assigneeSeatId) : null
       const reviewerSeat = item.reviewerSeatId ? seats.find(candidate => candidate.id === item.reviewerSeatId) : null
@@ -425,7 +499,7 @@ window.__ModuleLoader__.load({
             item.reviewerSeatId ? h('span', null, '评审 ' + (reviewerSeat?.label ?? item.reviewerSeatId)) : null,
             item.reviewCycles > 0 ? h('span', null, '评审轮次 ' + item.reviewCycles) : null,
             lastVerdict ? h('span', null, '结论 ' + (lastVerdict.verdict === 'pass' ? '通过' : '驳回')) : null)),
-        item.state === 'ready'
+        item.state === 'ready' && item.waitingOn?.kind === 'assignment'
           ? h('div', { className: 'smn-wb-item-side' },
               eligibleSeats.length
                 ? h(React.Fragment, null,
@@ -447,7 +521,10 @@ window.__ModuleLoader__.load({
                 : h('span', { className: 'smn-wb-hint' }, item.requiredRole || requiredCapabilities.length
                   ? '没有满足角色、能力与容量的席位'
                   : '暂无可分派席位（可能容量已满）'))
-          : null)
+          : item.state === 'ready' && item.waitingOn?.kind === 'retry'
+            ? h('div', { className: 'smn-wb-item-side' },
+                h('span', { className: 'smn-wb-hint' }, '退避中，等待定时器自动重试'))
+            : null)
     }
 
     function ObjectiveCard({ objective, workItems, seats, workItemsById, runsById, verdicts, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
@@ -672,6 +749,49 @@ window.__ModuleLoader__.load({
         }, '创建目标'))
     }
 
+    function InboxPanel({ exceptions, workItemsById, runsById, busy, onResolve }) {
+      const count = exceptions.length
+      return h('section', {
+        className: 'smn-wb-inbox' + (count === 0 ? ' empty' : ''),
+        'aria-label': '异常收件箱',
+      },
+      h('div', { className: 'smn-wb-inbox-head' },
+        h('div', {},
+          h('h3', { className: 'smn-wb-inbox-title' }, '异常收件箱'),
+          h('p', { className: 'smn-muted' }, '需要你决定的异常和门禁；处理后引擎会继续推进。')),
+        h('span', { className: 'smn-wb-inbox-count' }, count === 0 ? '没有待处理' : count + ' 项待处理')),
+      count === 0
+        ? h('p', { className: 'smn-wb-inbox-empty' }, '没有需要你处理的事项')
+        : h('ul', { className: 'smn-wb-inbox-list' },
+            exceptions.map((exception, index) => {
+              const item = workItemsById.get(exception.workItemId)
+              const title = item?.title ?? exception.workItemId
+              const kind = EXCEPTION_KIND[exception.kind] ?? { label: exception.kind, hint: exception.reason }
+              const summary = exceptionSummary(exception, workItemsById, runsById)
+              return h('li', {
+                key: exception.id,
+                className: 'smn-wb-inbox-item',
+                style: { animationDelay: Math.min(index, 4) * 30 + 'ms' },
+              },
+              h('div', { className: 'smn-wb-inbox-main' },
+                h('div', { className: 'smn-wb-inbox-titlewrap' },
+                  h('span', { className: 'smn-wb-dot tone-warn', 'aria-hidden': true }),
+                  h('span', { className: 'smn-wb-inbox-label' }, kind.label + ' · ' + title)),
+                h('div', { className: 'smn-wb-inbox-meta', title: summary },
+                  summary,
+                  exception.runId ? h('span', null, ' · 运行 ' + shortIdentifier(exception.runId)) : null)),
+              h('div', { className: 'smn-wb-inbox-actions' },
+                (exception.options ?? []).map(option => h('button', {
+                  key: option,
+                  type: 'button',
+                  className: 'smn-btn' + (option === 'cancel' ? ' quiet' : ''),
+                  disabled: busy,
+                  'aria-label': (EXCEPTION_OPTION[option] ?? option) + '：' + title,
+                  onClick: () => { void onResolve(exception, option) },
+                }, EXCEPTION_OPTION[option] ?? option))))
+            })))
+    }
+
     function Workbench({
       core,
       sessions,
@@ -687,6 +807,7 @@ window.__ModuleLoader__.load({
       onBindSeat,
       onAssign,
       onSetAssignmentMode,
+      onResolveException,
     }) {
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
@@ -712,6 +833,8 @@ window.__ModuleLoader__.load({
       const seatsById = new Map(seats.map(seat => [seat.id, seat]))
       const runsById = new Map(runs.map(run => [run.id, run]))
       const verdicts = snapshot.verdicts ?? {}
+      const exceptions = sortByCreatedAt(Object.values(snapshot.exceptions ?? {}))
+      const openExceptions = exceptions.filter(exception => exception.state === 'open')
       const itemsByObjective = new Map()
       for (const item of workItems) {
         const list = itemsByObjective.get(item.objectiveId) ?? []
@@ -728,7 +851,7 @@ window.__ModuleLoader__.load({
       const assignmentMode = snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto'
       const pendingDelivery = outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
       const controlsBusy = busy || loading
-      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派')
+      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派')
 
       return h('div', { className: 'smn-wb' },
         errorBlock,
@@ -753,6 +876,13 @@ window.__ModuleLoader__.load({
                 onClick: onRefresh,
               }, loading ? '刷新中…' : '刷新'))),
           h(StateRail, { workItems })),
+        h(InboxPanel, {
+          exceptions: openExceptions,
+          workItemsById,
+          runsById,
+          busy: controlsBusy,
+          onResolve: onResolveException,
+        }),
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
             h('section', { className: 'smn-wb-panel', 'aria-label': '新建工作目标' },
@@ -789,7 +919,7 @@ window.__ModuleLoader__.load({
               onBindSeat,
             }),
             h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
-        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报与独立评审；门禁与异常处理会在后续版本接入。'))
+        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报、独立评审、依赖解锁与异常收件箱；超时或重试耗尽会进入收件箱，等待你重试或取消。'))
     }
 
     function MatrixNextPage() {
@@ -927,6 +1057,16 @@ window.__ModuleLoader__.load({
 
       async function setAssignmentMode(mode) {
         return submitCore('policy.update', { assignment: { mode } }, mode === 'auto' ? '已切换为自动分派。' : '已切换为手动分派。')
+      }
+
+      async function resolveException(exception, decision) {
+        const kind = EXCEPTION_KIND[exception.kind]?.label ?? exception.kind
+        const option = EXCEPTION_OPTION[decision] ?? decision
+        return submitCore('exception.resolve', {
+          id: exception.id,
+          decision,
+          reason: '工作台收件箱处理',
+        }, '已处理：' + kind + ' → ' + option + '。')
       }
 
       async function checkUpdate(force = false) {
@@ -1082,7 +1222,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'smn-eyebrow' }, '会话矩阵 Next'),
             h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : '目标与任务'),
             h('p', { className: 'smn-sub' }, tab === 'workbench'
-              ? '把目标拆成带验收标准的工作项，绑定 DSH 会话席位后分派；运行与待投递状态集中显示。'
+              ? '把目标拆成带验收标准的工作项，绑定 DSH 会话席位后分派；运行、待投递与需要你处理的事项集中显示。'
               : '记录目标并拆成任务；点击任务状态可在待开始、进行中、已完成之间切换。')),
           h('div', { className: 'smn-head-side' },
             version ? h('span', { className: 'smn-version' }, 'v' + version) : null,
@@ -1106,6 +1246,7 @@ window.__ModuleLoader__.load({
                 onBindSeat: bindSeat,
                 onAssign: assignWorkItem,
                 onSetAssignmentMode: setAssignmentMode,
+                onResolveException: resolveException,
               }))
           : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
               error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,

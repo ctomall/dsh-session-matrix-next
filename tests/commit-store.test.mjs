@@ -160,6 +160,52 @@ test('one commit persists events, outbox and timers atomically and recovers them
   assert.deepEqual(await reopened.open(), second.aggregate)
 })
 
+test('timer firing updates persist atomically with the triggering events', async () => {
+  const storage = new MemoryStorage()
+  const store = makeStore(storage)
+  await store.commit({ events: [...baseEvents(), itemCreated(5)] })
+  await store.commit({
+    events: [assignItem(6)],
+    timers: [{
+      id: 'timer_1',
+      kind: 'run.sla',
+      refId: 'run_1',
+      dueAt: '2026-02-01T00:10:00.000Z',
+    }],
+  })
+  const firedAt = '2026-02-01T00:11:00.000Z'
+  const third = await store.commit({
+    events: [
+      event(7, 'run.dispatching', { runId: 'run_1' }),
+      event(8, 'run.delivered', { runId: 'run_1' }),
+    ],
+    timerUpdates: [{ id: 'timer_1', firedAt }],
+  })
+  assert.equal(third.aggregate.snapshot.runs.run_1.state, 'delivered')
+  assert.equal(third.aggregate.timers[0].firedAt, firedAt)
+  assert.equal(third.timerUpdates.length, 1)
+  assert.equal(third.timerUpdates[0].id, 'timer_1')
+  assert.equal(third.timerUpdates[0].firedAt, firedAt)
+  const reopened = makeStore(storage)
+  const recovered = await reopened.open()
+  assert.equal(recovered.timers[0].firedAt, firedAt)
+
+  await assert.rejects(
+    () => store.commit({
+      events: [event(9, 'run.activated', { runId: 'run_1' })],
+      timerUpdates: [{ id: 'timer_1', firedAt: '2026-02-01T00:12:00.000Z' }],
+    }),
+    error => error.code === 'invalid_transition',
+  )
+  await assert.rejects(
+    () => store.commit({
+      events: [event(9, 'run.activated', { runId: 'run_1' })],
+      timerUpdates: [{ id: 'timer_missing', firedAt }],
+    }),
+    error => error.code === 'not_found',
+  )
+})
+
 test('a failed write before commit leaves no partial event, outbox or timer', async () => {
   const storage = new MemoryStorage()
   const store = makeStore(storage)

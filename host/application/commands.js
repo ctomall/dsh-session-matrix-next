@@ -116,6 +116,23 @@ const COMMANDS = {
     workItemId: payload.id ?? null,
     supersededBy: payload.supersededBy ?? null,
   })),
+  'exception.resolve': {
+    eventType: 'exception.resolved',
+    prepare(payload) {
+      return {
+        payload: {
+          id: payload.id ?? null,
+          value: payload.decision ?? null,
+          reason: payload.reason ?? null,
+          apply: true,
+        },
+        result: {
+          exceptionId: payload.id ?? null,
+          decision: payload.decision ?? null,
+        },
+      }
+    },
+  },
   'run.dispatching': simple('run.dispatching', payload => ({ runId: payload.runId ?? null })),
   'run.delivered': simple('run.delivered', payload => ({
     runId: payload.runId ?? null,
@@ -135,6 +152,12 @@ const COMMANDS = {
     reviewRunId: payload.reviewRunId ?? null,
     verdict: payload.verdict ?? null,
   })),
+  'timer.fire': simple('timer.fired', payload => ({
+    timerId: payload.timerId ?? null,
+    kind: payload.kind ?? null,
+    refId: payload.refId ?? null,
+  })),
+  'timer.reconcile': simple('timer.reconciled', () => ({})),
 }
 
 export function getCommandDefinition(type) {

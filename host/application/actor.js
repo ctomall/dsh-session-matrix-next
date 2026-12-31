@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto'
 import { CommandError } from './errors.js'
 import { getCommandDefinition, generateId } from './commands.js'
-import { applyEvent, planAutoAssignments, planAutoReviews, planDependencyUnlocks } from '../domain/model.js'
+import {
+  applyEvent,
+  planAutoAssignments,
+  planAutoReviews,
+  planDependencyUnlocks,
+  workItemExceptionSpec,
+  RUN_SLA_MS,
+  REVIEW_SLA_MS,
+} from '../domain/model.js'
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -144,6 +152,101 @@ function deriveEffectUpdates({ aggregate, finalState, events, now, defaultLeaseM
     })
   }
   return [...updates.values()]
+}
+
+function planTimers({ aggregate, finalState, now }) {
+  const existingKeys = new Set(aggregate.timers.map(timer => timer.kind + '\u0000' + timer.refId))
+  const existingIds = new Set(aggregate.timers.map(timer => timer.id))
+  const specs = []
+  const add = (kind, refId, dueAt) => {
+    const key = kind + '\u0000' + refId
+    if (existingKeys.has(key)) return
+    let id = 'timer_' + kind.replaceAll('.', '_') + '_' + refId
+    while (existingIds.has(id)) id = generateId('timer')
+    existingKeys.add(key)
+    existingIds.add(id)
+    specs.push({ id, kind, refId, dueAt })
+  }
+  const nowMs = Date.parse(now)
+  const sortedItems = Object.values(finalState.workItems)
+    .sort((left, right) => (
+      compareText(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareText(left.id, right.id)
+    ))
+  for (const item of sortedItems) {
+    const waiting = item.waitingOn
+    if (item.state !== 'ready' || waiting?.kind !== 'retry' || typeof waiting.refId !== 'string') continue
+    const parsed = typeof waiting.dueAt === 'string' ? Date.parse(waiting.dueAt) : Number.NaN
+    const dueAt = new Date(Number.isNaN(parsed) ? nowMs : parsed).toISOString()
+    add('run.retry', waiting.refId, dueAt)
+  }
+  const sortedRuns = Object.values(finalState.runs)
+    .sort((left, right) => (
+      compareText(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareText(left.id, right.id)
+    ))
+  for (const run of sortedRuns) {
+    if (run.state !== 'delivered' && run.state !== 'active') continue
+    if (run.reportIdempotencyKey !== undefined) continue
+    if (run.kind !== 'execute' && run.kind !== 'review') continue
+    const kind = run.kind === 'execute' ? 'run.sla' : 'review.sla'
+    const delay = run.kind === 'execute' ? RUN_SLA_MS : REVIEW_SLA_MS
+    const baseMs = Date.parse(run.deliveredAt ?? run.createdAt ?? now)
+    const dueAt = new Date((Number.isNaN(baseMs) ? nowMs : baseMs) + delay).toISOString()
+    add(kind, run.id, dueAt)
+  }
+  return specs
+}
+
+function planExceptionActions({ finalState, usedExceptionIds }) {
+  const openExceptions = Object.values(finalState.exceptions ?? {})
+    .filter(exception => exception.state === 'open')
+    .sort((left, right) => (
+      compareText(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareText(left.id, right.id)
+    ))
+  const openByItem = new Map(openExceptions.map(exception => [exception.workItemId, exception]))
+  const closeSpecs = []
+  const closedIds = new Set()
+  for (const exception of openExceptions) {
+    const item = finalState.workItems[exception.workItemId]
+    const spec = item === undefined ? null : workItemExceptionSpec(finalState, item)
+    if (
+      spec === null
+      || spec.kind !== exception.kind
+      || spec.runId !== exception.runId
+      || spec.reason !== exception.reason
+    ) {
+      closeSpecs.push({ exceptionId: exception.id })
+      closedIds.add(exception.id)
+    }
+  }
+  const openSpecs = []
+  const sortedItems = Object.values(finalState.workItems)
+    .sort((left, right) => (
+      compareText(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareText(left.id, right.id)
+    ))
+  for (const item of sortedItems) {
+    const spec = workItemExceptionSpec(finalState, item)
+    if (spec === null) continue
+    const existing = openByItem.get(item.id)
+    if (existing !== undefined && !closedIds.has(existing.id)) continue
+    let id
+    do {
+      id = generateId('exception')
+    } while (usedExceptionIds.has(id))
+    usedExceptionIds.add(id)
+    openSpecs.push({
+      id,
+      kind: spec.kind,
+      workItemId: item.id,
+      runId: spec.runId,
+      reason: spec.reason,
+      options: spec.options,
+    })
+  }
+  return { closeSpecs, openSpecs }
 }
 
 function publicResult(operation, replayed) {
@@ -320,21 +423,71 @@ export class ProjectActor {
     let finalState = afterAssign
     for (const event of autoReviewEvents) finalState = applyEvent(finalState, event)
 
-    const eventSpecs = [...baseSpecs, ...settleSpecs, ...unlockSpecs, ...autoSpecs, ...autoReviewSpecs]
+    const usedExceptionIds = new Set(Object.keys(finalState.exceptions ?? {}))
+    const exceptionPlan = planExceptionActions({ finalState, usedExceptionIds })
+    const exceptionCloseSpecs = exceptionPlan.closeSpecs.map(item => ({
+      type: 'exception.resolved',
+      payload: {
+        id: item.exceptionId,
+        value: 'auto_resolved',
+        reason: 'state_changed',
+        apply: false,
+      },
+    }))
+    const exceptionCloseEvents = makeEvents(
+      exceptionCloseSpecs,
+      baseEvents.length + settleEvents.length + unlockEvents.length + autoEvents.length + autoReviewEvents.length,
+    )
+    let afterExceptionClose = finalState
+    for (const event of exceptionCloseEvents) afterExceptionClose = applyEvent(afterExceptionClose, event)
+    const exceptionOpenSpecs = exceptionPlan.openSpecs.map(item => ({
+      type: 'exception.opened',
+      payload: item,
+    }))
+    const exceptionOpenEvents = makeEvents(
+      exceptionOpenSpecs,
+      baseEvents.length + settleEvents.length + unlockEvents.length + autoEvents.length + autoReviewEvents.length + exceptionCloseEvents.length,
+    )
+    let finalStateWithExceptions = afterExceptionClose
+    for (const event of exceptionOpenEvents) finalStateWithExceptions = applyEvent(finalStateWithExceptions, event)
+    const timerSpecs = planTimers({ aggregate, finalState: finalStateWithExceptions, now })
+
+    const eventSpecs = [
+      ...baseSpecs,
+      ...settleSpecs,
+      ...unlockSpecs,
+      ...autoSpecs,
+      ...autoReviewSpecs,
+      ...exceptionCloseSpecs,
+      ...exceptionOpenSpecs,
+    ]
     const events = [
       ...baseEvents,
       ...settleEvents,
       ...unlockEvents,
       ...autoEvents,
       ...autoReviewEvents,
+      ...exceptionCloseEvents,
+      ...exceptionOpenEvents,
     ]
-    const effects = planEffects(finalState, eventSpecs)
-    const effectUpdates = deriveEffectUpdates({ aggregate, finalState, events, now })
+    const effects = planEffects(finalStateWithExceptions, eventSpecs)
+    const effectUpdates = deriveEffectUpdates({ aggregate, finalState: finalStateWithExceptions, events, now })
+    const timerUpdates = []
+    if (command.type === 'timer.fire') {
+      const timer = aggregate.timers.find(item => item.id === payload.timerId)
+      assert(timer !== undefined, 'not_found', 'Timer 记录不存在：' + payload.timerId)
+      assert(timer.firedAt === null || timer.firedAt === undefined, 'invalid_transition', 'Timer 已经触发：' + payload.timerId)
+      assert(timer.kind === payload.kind && timer.refId === payload.refId, 'invalid_payload', 'Timer 事件与记录不匹配。')
+      timerUpdates.push({ id: timer.id, firedAt: now })
+    }
     const result = { ...(prepared.result ?? {}) }
     if (autoAssignments.length > 0) result.autoAssignments = autoAssignments
     if (autoReviews.length > 0) result.autoReviews = autoReviews
     if (settleSpecs.length > 0) result.autoSettled = settleSpecs.map(spec => spec.payload.runId)
     if (unlocked.length > 0) result.autoUnlocked = unlocked
+    if (timerSpecs.length > 0) result.autoTimers = timerSpecs
+    if (exceptionOpenSpecs.length > 0) result.autoExceptionsOpened = exceptionOpenSpecs.map(spec => spec.payload)
+    if (exceptionCloseSpecs.length > 0) result.autoExceptionsResolved = exceptionCloseSpecs.map(spec => spec.payload.id)
     const operation = {
       operationId: command.operationId,
       type: command.type,
@@ -346,7 +499,8 @@ export class ProjectActor {
       events,
       effects,
       effectUpdates,
-      timers: [],
+      timers: timerSpecs,
+      timerUpdates,
       operations: [operation],
     })
     const stored = committed.aggregate.operations.find(item => item.operationId === command.operationId)

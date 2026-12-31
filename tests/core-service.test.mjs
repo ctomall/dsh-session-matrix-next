@@ -124,6 +124,39 @@ test('CoreService bootstraps a project and exposes the owner command/query flow'
     }),
     error => error instanceof Error && error.code === 'invalid_command',
   )
+  await assert.rejects(
+    () => engine.submitAgentCommand('session_agent', {
+      type: 'exception.resolve',
+      operationId: 'op_agent_exception',
+      payload: { id: 'missing', decision: 'retry' },
+    }),
+    error => error instanceof Error && error.code === 'invalid_command',
+  )
+  await assert.rejects(
+    () => engine.submitInternal({
+      type: 'exception.resolve',
+      operationId: 'op_internal_exception',
+      payload: { id: 'missing', decision: 'retry' },
+    }),
+    error => error instanceof Error && error.code === 'invalid_command',
+  )
+  await assert.rejects(
+    () => engine.submitTimer({
+      type: 'exception.resolve',
+      operationId: 'op_timer_exception',
+      payload: { id: 'missing', decision: 'retry' },
+    }),
+    error => error instanceof Error && error.code === 'invalid_command',
+  )
+  await assert.rejects(
+    () => engine.submitCommand({
+      type: 'exception.resolve',
+      operationId: 'op_owner_missing_exception',
+      expectedRevision: view.revision,
+      payload: { id: 'missing', decision: 'retry' },
+    }),
+    error => error instanceof Error && error.code === 'not_found',
+  )
 
   const unchanged = await engine.bootstrap()
   assert.equal(unchanged.revision, view.revision)

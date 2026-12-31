@@ -12,6 +12,7 @@ const EFFECT_TRANSITIONS = {
   failed: new Set(),
 }
 const EFFECT_UPDATE_FIELDS = new Set(['id', 'state', 'attempts', 'nextAttemptAt', 'leaseUntil', 'lastError'])
+const TIMER_UPDATE_FIELDS = new Set(['id', 'firedAt'])
 
 export class CommitError extends Error {
   constructor(code, message) {
@@ -332,6 +333,28 @@ function normalizeNewTimer(input, context) {
   return record
 }
 
+function normalizeTimerUpdate(input, context) {
+  assertPlainObject(input, 'Timer 更新')
+  assertNonEmptyString(input.id, 'Timer ID')
+  const existing = context.byId.get(input.id)
+  assert(existing !== undefined, 'not_found', 'Timer 记录不存在：' + input.id)
+  for (const field of Object.keys(input)) {
+    assert(TIMER_UPDATE_FIELDS.has(field), 'invalid_payload', 'Timer 更新包含不支持的字段：' + field)
+  }
+  const next = structuredClone(existing)
+  if (input.firedAt !== undefined) {
+    assertTimestamp(input.firedAt, 'Timer firedAt')
+    assert(
+      existing.firedAt === null || existing.firedAt === undefined,
+      'invalid_transition',
+      'Timer 已经触发：' + input.id,
+    )
+    next.firedAt = input.firedAt
+  }
+  context.byId.set(input.id, next)
+  return next
+}
+
 function normalizeNewOperation(input, context) {
   assertPlainObject(input, 'Operation 请求')
   assertNonEmptyString(input.operationId, 'operationId')
@@ -432,10 +455,12 @@ export class CommitStore {
     const effectsInput = input.effects ?? []
     const effectUpdatesInput = input.effectUpdates ?? []
     const timersInput = input.timers ?? []
+    const timerUpdatesInput = input.timerUpdates ?? []
     const operationsInput = input.operations ?? []
     assertArray(effectsInput, 'Outbox 批次')
     assertArray(effectUpdatesInput, 'Outbox 更新批次')
     assertArray(timersInput, 'Timer 批次')
+    assertArray(timerUpdatesInput, 'Timer 更新批次')
     assertArray(operationsInput, 'Operation 批次')
     validateEventsForCommit(events, this.aggregate.lastSeq + 1, this.projectId)
 
@@ -479,9 +504,14 @@ export class CommitStore {
       now: committedAt,
       byId: effectById,
     }))
+    const combinedTimers = [...next.timers, ...timers]
+    const timerById = new Map(combinedTimers.map(timer => [timer.id, timer]))
+    const updatedTimers = timerUpdatesInput.map(update => normalizeTimerUpdate(update, {
+      byId: timerById,
+    }))
     next.events.push(...structuredClone(events))
     next.outbox = combinedOutbox.map(effect => effectById.get(effect.id))
-    next.timers.push(...timers)
+    next.timers = combinedTimers.map(timer => timerById.get(timer.id))
     next.operations.push(...operations)
     next.lastSeq = next.snapshot.lastSeq
     next.commitSeq = nextCommitSeq
@@ -499,6 +529,7 @@ export class CommitStore {
       effects: structuredClone(effects),
       effectUpdates: structuredClone(updatedEffects),
       timers: structuredClone(timers),
+      timerUpdates: structuredClone(updatedTimers),
       operations: structuredClone(operations),
     }
   }

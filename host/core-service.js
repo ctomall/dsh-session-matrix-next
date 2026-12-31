@@ -24,6 +24,7 @@ export const OWNER_COMMAND_TYPES = new Set([
   'workItem.unblock',
   'workItem.cancel',
   'workItem.supersede',
+  'exception.resolve',
 ])
 
 export const OUTBOX_COMMAND_TYPES = new Set([
@@ -36,6 +37,11 @@ export const AGENT_COMMAND_TYPES = new Set([
   'run.activate',
   'run.report',
   'review.complete',
+])
+
+export const TIMER_COMMAND_TYPES = new Set([
+  'timer.fire',
+  'timer.reconcile',
 ])
 
 const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles'])
@@ -80,6 +86,7 @@ export class CoreService {
     projectId = DEFAULT_PROJECT_ID,
     projectName = DEFAULT_PROJECT_NAME,
     rootPath = '',
+    clock = () => new Date().toISOString(),
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
       throw new TypeError('CoreService 需要 DSH storageDomain 服务。')
@@ -94,11 +101,13 @@ export class CoreService {
       throw new TypeError('projectName 必须是非空字符串。')
     }
     if (typeof rootPath !== 'string') throw new TypeError('rootPath 必须是字符串。')
+    if (typeof clock !== 'function') throw new TypeError('clock 必须是函数。')
     this.storageDomain = storageDomain
     this.sessions = sessions
     this.projectId = projectId
     this.projectName = projectName
     this.rootPath = rootPath
+    this.clock = clock
     this.storageHandle = null
     this.store = null
     this.actor = null
@@ -115,8 +124,8 @@ export class CoreService {
     })
     this.storageHandle = handle
     try {
-      const store = new CommitStore({ storage: handle.storage, projectId: this.projectId })
-      const actor = new ProjectActor({ store })
+      const store = new CommitStore({ storage: handle.storage, projectId: this.projectId, now: this.clock })
+      const actor = new ProjectActor({ store, clock: this.clock })
       this.store = store
       this.actor = actor
       await actor.open()
@@ -185,6 +194,20 @@ export class CoreService {
     return this.actor.submit({
       ...command,
       actor: { kind: 'system', id: 'outbox' },
+    })
+  }
+
+  async submitTimer(command) {
+    await this.requireOpen()
+    if (command === null || typeof command !== 'object' || Array.isArray(command)) {
+      throw new CommandError('invalid_command', 'Timer 命令必须是对象。')
+    }
+    if (!TIMER_COMMAND_TYPES.has(command.type)) {
+      throw new CommandError('invalid_command', '该命令不能通过 Timer 接口调用。')
+    }
+    return this.actor.submit({
+      ...command,
+      actor: { kind: 'timer', id: 'timer' },
     })
   }
 

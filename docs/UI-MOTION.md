@@ -95,3 +95,50 @@
 ![工作台移动端 375px 截图](workbench-m0-5-mobile.png)
 
 验证使用本地 `link:` 安装的隔离 profile，因此更新横幅显示“当前安装方式不支持一键升级”；这是 DSH 对本地链接安装的更新限制，不是 M0-5 页面错误。真实 DSH 的存储域、命令、持久化与响应式验证记录见 [VERIFICATION-M0-5.md](VERIFICATION-M0-5.md)。
+
+## M1-7 异常收件箱与重试等待（2027-01-01）
+
+沿用 M0-5 的 unslop 方向与三行 token 契约：安静、精确、像仪表；不新增颜色、字体或间距 token。新增的“异常收件箱”是工作台里唯一需要 owner 决定的语义区域，使用现有语义警告色表达 attention，其余表面与文字仍使用中性层。
+
+### unslop 处理
+
+- **位置**：项目概览下方、主栅格上方，优先于目标、席位与运行；空态只保留一行“没有需要你处理的事项”，避免大块黄色空面板。
+- **颜色**：警告色只用于收件箱边框、浅底色混合与 8px 状态点；按钮沿用中性控件与现有品牌主操作，不使用渐变、光晕或彩色阴影。
+- **文案**：标题“异常收件箱”；说明“需要你决定的异常和门禁；处理后引擎会继续推进。”；操作使用“批准 / 拒绝 / 重试 / 重新评审 / 解除阻塞 / 强制继续 / 取消工作项”；不使用感叹号、表情或模糊的“处理”按钮。
+- **类型**：沿用 12 / 13 / 15 字号，标题 600、条目 500、说明 400；计数使用 `tabular-nums`；不新增字体。
+- **间距与圆角**：面板 padding 20（移动端 16）、圆角 16（移动端 12）；条目 padding 12px 0、gap 12 / 8；操作区在 640px 以下占满一行并换行。全部落在 4px 网格。
+- **状态**：有 open 异常时显示警告色；为空时切回中性边框。按钮覆盖 hover / active / disabled / focus-visible；提交时由页面级 busy 禁用所有操作，避免重复点击。
+- **空/加载/失败**：收件箱空态独立于页面加载/错误态；页面级错误和通知仍在顶部显示；提交失败由页面错误条给出原因，revision 冲突时刷新最新状态。
+
+### ui-motion 选型
+
+| 用途 | 选型 | 理由 |
+|---|---|---|
+| 主效果：工作台 / 目标与任务切换 | `NAV-01`（既有） | 页面导航保持不变。 |
+| 收件箱条目进入 | 库外推导（列表项进入） | 新异常出现时把注意力引向收件箱，同时不引发内容区布局跳动；只做一次短促的淡入上移。 |
+| 按钮反馈 | 库外推导（按压，既有） | 沿用既有 150ms `scale(0.98)` 与 hover/focus。 |
+
+### 六段式提示词（收件箱条目进入，库外推导）
+
+```text
+我想在 DSH Web Client 插件 client.js 的异常收件箱里实现条目进入动效。
+
+【效果】收件箱条目进入
+【触发】工作台加载或刷新后，收件箱首次出现 open 异常条目
+【过程】0–200ms：条目从 opacity 0、translateY(4px) 到 opacity 1、translateY(0)；每个条目最多错开 30ms，最多错开 4 项
+【结束与反馈】停在原位；不改变布局高度；不阻塞按钮点击；无回弹
+【参数】时长 200ms；缓动 cubic-bezier(0.22, 1, 0.36, 1)；stagger 30ms；最大延迟 120ms
+【约束】只动 opacity / transform；不循环；支持 prefers-reduced-motion；快速刷新不叠加
+【不要】瞬间出现 / 整页飞入 / 弹跳 / 闪烁 / 文字被遮挡 / 动画 width 或 height
+```
+
+实现位置：`client.js` 的 `InboxPanel` 与 `.smn-wb-inbox-item` 样式；`animationDelay` 按条目序号取 `Math.min(index, 4) * 30ms`。相同异常 ID 在 React 刷新中保留 key，不会重复触发进入动画；新异常才挂载并播放一次。
+
+### 验收结果
+
+1. 真实 Chromium 测得 `.smn-wb-inbox-item` 的 `animationName = smn-inbox-item-in`、`animationDuration = 0.2s`、`animationTimingFunction = cubic-bezier(0.22, 1, 0.36, 1)`、`animationDelay = 0.12s`；`prefers-reduced-motion: reduce` 下 `animationName = none`。
+2. 动画只使用 `opacity` 与 `transform`，没有改变高度、top/left 或 margin；`min(index, 4) * 30ms` 的错落上限为 120ms。
+3. 有 open 异常时显示警告色边框与浅底，空态切回中性；颜色全部来自 DSH 语义 token。
+4. 按钮在 busy 时禁用，hover / active / focus-visible 沿用既有控件样式；快速重复点击不会重复提交。
+5. 真实 DSH 1440px 截图：`workbench-m1-7.png`、`workbench-m1-7-gate.png`、`workbench-m1-7-resolved.png`；页面无 console/page 错误。
+6. 真实 DSH 390px 测量在收件箱空态的工作台完成：`innerWidth = documentElement.scrollWidth = 390`，收件箱宽度 358px，无横向溢出；带多个收件箱条目的完整移动端交互留 M2-4。

@@ -399,6 +399,27 @@ test('failed reviews create rework runs and escalate when maxCycles is exhausted
   assert.equal(final.snapshot.runs[runId].state, 'settled')
   assert.equal(final.snapshot.runs[reviewRunId].state, 'settled')
   assert.deepEqual(final.snapshot.verdicts[reviewRunId].findings, ['still missing edge-case test'])
+  const openExceptions = Object.values(final.snapshot.exceptions).filter(exception => exception.state === 'open')
+  assert.equal(openExceptions.length, 1)
+  const exhausted = openExceptions[0]
+  assert.equal(exhausted.kind, 'review_cycles_exhausted')
+  assert.equal(exhausted.workItemId, itemId)
+  assert.equal(exhausted.runId, reviewRunId)
+  assert.deepEqual(exhausted.options, ['retry_review', 'cancel'])
+
+  const retryReview = await execute(actor, 'exception.resolve', {
+    id: exhausted.id,
+    decision: 'retry_review',
+    reason: 'owner requests another review',
+  })
+  assert.equal(retryReview.data.autoReviews.length, 1)
+  const reviewAgain = actor.current()
+  assert.equal(reviewAgain.snapshot.workItems[itemId].state, 'review')
+  assert.equal(reviewAgain.snapshot.exceptions[exhausted.id].state, 'resolved')
+  assert.equal(reviewAgain.snapshot.exceptions[exhausted.id].decision.value, 'retry_review')
+  const nextReviewRunId = retryReview.data.autoReviews[0].reviewRunId
+  assert.notEqual(nextReviewRunId, reviewRunId)
+  assert.equal(reviewAgain.snapshot.workItems[itemId].waitingOn.refId, nextReviewRunId)
 })
 
 test('a waiting review starts when an independent reviewer seat is bound later', async () => {
