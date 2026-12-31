@@ -1,0 +1,101 @@
+import { randomUUID } from 'node:crypto'
+import { CommandError } from './errors.js'
+
+export function generateId(prefix) {
+  return prefix + '_' + randomUUID().replaceAll('-', '').slice(0, 20)
+}
+
+function simple(eventType, result) {
+  return {
+    eventType,
+    prepare(payload) {
+      return { payload, result: result(payload) }
+    },
+  }
+}
+
+const COMMANDS = {
+  'project.create': {
+    eventType: 'project.created',
+    prepare(payload, context) {
+      if (payload.id !== undefined && payload.id !== null && payload.id !== context.projectId) {
+        throw new CommandError('invalid_command', 'project.create 的项目 ID 与 actor 的项目不一致。')
+      }
+      return {
+        payload: { ...payload, id: context.projectId },
+        result: { projectId: context.projectId },
+      }
+    },
+  },
+  'objective.create': {
+    eventType: 'objective.created',
+    prepare(payload) {
+      const id = payload.id ?? generateId('objective')
+      return { payload: { ...payload, id }, result: { objectiveId: id } }
+    },
+  },
+  'seat.bind': {
+    eventType: 'seat.bound',
+    prepare(payload) {
+      const seatId = payload.seatId ?? generateId('seat')
+      return { payload: { ...payload, seatId }, result: { seatId } }
+    },
+  },
+  'workItem.create': {
+    eventType: 'workItem.created',
+    prepare(payload) {
+      const id = payload.id ?? generateId('workItem')
+      return { payload: { ...payload, id }, result: { workItemId: id } }
+    },
+  },
+  'workItem.assign': {
+    eventType: 'workItem.assigned',
+    prepare(payload) {
+      const runId = payload.runId ?? generateId('run')
+      return {
+        payload: { ...payload, runId },
+        result: { workItemId: payload.id ?? null, runId },
+      }
+    },
+  },
+  'review.request': {
+    eventType: 'review.requested',
+    prepare(payload) {
+      const reviewRunId = payload.reviewRunId ?? generateId('reviewRun')
+      return {
+        payload: { ...payload, reviewRunId },
+        result: { workItemId: payload.workItemId ?? null, reviewRunId },
+      }
+    },
+  },
+  'workItem.ready': simple('workItem.ready', payload => ({ workItemId: payload.id ?? null })),
+  'workItem.gateResolve': simple('workItem.gateResolved', payload => ({
+    workItemId: payload.id ?? null,
+    decision: payload.decision ?? null,
+  })),
+  'workItem.unblock': simple('workItem.unblocked', payload => ({ workItemId: payload.id ?? null })),
+  'workItem.cancel': simple('workItem.cancelled', payload => ({ workItemId: payload.id ?? null })),
+  'workItem.supersede': simple('workItem.superseded', payload => ({
+    workItemId: payload.id ?? null,
+    supersededBy: payload.supersededBy ?? null,
+  })),
+  'run.dispatching': simple('run.dispatching', payload => ({ runId: payload.runId ?? null })),
+  'run.delivered': simple('run.delivered', payload => ({ runId: payload.runId ?? null })),
+  'run.activate': simple('run.activated', payload => ({ runId: payload.runId ?? null })),
+  'run.report': simple('run.reported', payload => ({
+    runId: payload.runId ?? null,
+    status: payload.report?.status ?? null,
+  })),
+  'run.fail': simple('run.failed', payload => ({ runId: payload.runId ?? null })),
+  'run.settle': simple('run.settled', payload => ({ runId: payload.runId ?? null })),
+  'run.cancel': simple('run.cancelled', payload => ({ runId: payload.runId ?? null })),
+  'review.complete': simple('review.completed', payload => ({
+    workItemId: payload.workItemId ?? null,
+    reviewRunId: payload.reviewRunId ?? null,
+    verdict: payload.verdict ?? null,
+  })),
+}
+
+export function getCommandDefinition(type) {
+  return COMMANDS[type]
+}

@@ -68,6 +68,7 @@ export function createEmptyAggregate(projectId) {
     snapshot: createEmptyState(),
     outbox: [],
     timers: [],
+    operations: [],
     committedAt: null,
   }
 }
@@ -122,6 +123,26 @@ function validateStoredTimer(timer, projectId) {
   return structuredClone(timer)
 }
 
+function validateStoredOperation(operation, raw, eventIds) {
+  assertPlainObject(operation, 'Operation 记录', 'invalid_aggregate')
+  assert(operation.projectId === raw.projectId, 'invalid_aggregate', 'Operation 记录不属于当前项目。')
+  assertNonEmptyString(operation.operationId, 'operationId', 'invalid_aggregate')
+  assertNonEmptyString(operation.type, 'Operation 类型', 'invalid_aggregate')
+  assertNonEmptyString(operation.requestHash, 'Operation requestHash', 'invalid_aggregate')
+  assertArray(operation.eventIds, 'Operation eventIds')
+  assert(Number.isSafeInteger(operation.commitSeq) && operation.commitSeq >= 1 && operation.commitSeq <= raw.commitSeq, 'invalid_aggregate', 'Operation commitSeq 无效：' + operation.operationId)
+  assert(Number.isSafeInteger(operation.lastSeq) && operation.lastSeq >= 0 && operation.lastSeq <= raw.lastSeq, 'invalid_aggregate', 'Operation lastSeq 无效：' + operation.operationId)
+  assertTimestamp(operation.at, 'Operation at')
+  const seen = new Set()
+  for (const eventId of operation.eventIds) {
+    assertNonEmptyString(eventId, 'Operation eventId', 'invalid_aggregate')
+    assert(!seen.has(eventId), 'invalid_aggregate', 'Operation 引用的事件重复：' + eventId)
+    assert(eventIds.has(eventId), 'invalid_aggregate', 'Operation 引用的事件不存在：' + eventId)
+    seen.add(eventId)
+  }
+  return structuredClone(operation)
+}
+
 /**
  * Rebuild the authoritative projection from the event log. The stored
  * snapshot is a cache and may be stale or missing; it is never trusted.
@@ -135,6 +156,7 @@ export function recoverProjectAggregate(raw) {
   assertArray(raw.events, '事件日志')
   assertArray(raw.outbox, 'Outbox')
   assertArray(raw.timers, 'Timers')
+  assert(raw.operations === undefined || Array.isArray(raw.operations), 'invalid_aggregate', 'operations 必须是数组。')
   if (raw.committedAt !== null && raw.committedAt !== undefined) {
     assertTimestamp(raw.committedAt, 'committedAt')
   }
@@ -170,6 +192,14 @@ export function recoverProjectAggregate(raw) {
     timerKeys.add(key)
   }
 
+  const eventIds = new Set(raw.events.map(event => event.id).filter(Boolean))
+  const operations = (raw.operations ?? []).map(operation => validateStoredOperation(operation, raw, eventIds))
+  const operationIds = new Set()
+  for (const operation of operations) {
+    assert(!operationIds.has(operation.operationId), 'invalid_aggregate', 'Operation ID 重复：' + operation.operationId)
+    operationIds.add(operation.operationId)
+  }
+
   return {
     schemaVersion: AGGREGATE_SCHEMA_VERSION,
     projectId: raw.projectId,
@@ -179,6 +209,7 @@ export function recoverProjectAggregate(raw) {
     snapshot,
     outbox,
     timers,
+    operations,
     committedAt: raw.committedAt ?? null,
   }
 }
@@ -248,6 +279,36 @@ function normalizeNewTimer(input, context) {
   return record
 }
 
+function normalizeNewOperation(input, context) {
+  assertPlainObject(input, 'Operation 请求')
+  assertNonEmptyString(input.operationId, 'operationId')
+  assert(!context.operationIds.has(input.operationId), 'duplicate_operation', 'operationId 已存在：' + input.operationId)
+  assertNonEmptyString(input.type, 'Operation 类型')
+  assertNonEmptyString(input.requestHash, 'Operation requestHash')
+  const eventIds = input.eventIds ?? []
+  assertArray(eventIds, 'Operation eventIds')
+  const seen = new Set()
+  for (const eventId of eventIds) {
+    assertNonEmptyString(eventId, 'Operation eventId')
+    assert(!seen.has(eventId), 'invalid_payload', 'Operation 引用的事件重复：' + eventId)
+    assert(context.eventIds.has(eventId), 'invalid_payload', 'Operation 引用了本次提交之外的事件：' + eventId)
+    seen.add(eventId)
+  }
+  const record = {
+    projectId: context.projectId,
+    operationId: input.operationId,
+    type: input.type,
+    requestHash: input.requestHash,
+    eventIds: [...eventIds],
+    result: input.result === undefined ? null : structuredClone(input.result),
+    commitSeq: context.commitSeq,
+    lastSeq: context.lastSeq,
+    at: context.now,
+  }
+  context.operationIds.add(input.operationId)
+  return record
+}
+
 export class CommitStore {
   constructor({ storage, projectId, key, now = () => new Date().toISOString() }) {
     assert(storage !== null && typeof storage === 'object', 'invalid_storage', 'CommitStore 需要 storage。')
@@ -285,6 +346,10 @@ export class CommitStore {
     return structuredClone(this.aggregate)
   }
 
+  async ensureLoaded() {
+    if (!this.loaded) await this.open()
+  }
+
   /**
    * Appends one event batch and its outbox/timers with a single storage write.
    * If the write throws, the store is marked unloaded so the next operation
@@ -303,8 +368,10 @@ export class CommitStore {
     assertArray(events, '事件批次')
     const effectsInput = input.effects ?? []
     const timersInput = input.timers ?? []
+    const operationsInput = input.operations ?? []
     assertArray(effectsInput, 'Outbox 批次')
     assertArray(timersInput, 'Timer 批次')
+    assertArray(operationsInput, 'Operation 批次')
     validateEventsForCommit(events, this.aggregate.lastSeq + 1, this.projectId)
 
     const committedAt = this.now()
@@ -329,12 +396,24 @@ export class CommitStore {
       timerIds,
       timerKeys,
     }))
+    const operationIds = new Set(next.operations.map(item => item.operationId))
+    const operationEventIds = new Set(events.map(event => event.id).filter(Boolean))
+    const nextCommitSeq = next.commitSeq + 1
+    const operations = operationsInput.map(item => normalizeNewOperation(item, {
+      projectId: this.projectId,
+      now: committedAt,
+      operationIds,
+      eventIds: operationEventIds,
+      commitSeq: nextCommitSeq,
+      lastSeq: next.snapshot.lastSeq,
+    }))
 
     next.events.push(...structuredClone(events))
     next.outbox.push(...effects)
     next.timers.push(...timers)
+    next.operations.push(...operations)
     next.lastSeq = next.snapshot.lastSeq
-    next.commitSeq += 1
+    next.commitSeq = nextCommitSeq
     next.committedAt = committedAt
 
     try {
@@ -348,6 +427,7 @@ export class CommitStore {
       aggregate: structuredClone(next),
       effects: structuredClone(effects),
       timers: structuredClone(timers),
+      operations: structuredClone(operations),
     }
   }
 }

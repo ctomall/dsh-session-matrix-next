@@ -1,0 +1,186 @@
+import { createHash } from 'node:crypto'
+import { CommandError } from './errors.js'
+import { getCommandDefinition } from './commands.js'
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function assert(condition, code, message, details) {
+  if (!condition) throw new CommandError(code, message, details)
+}
+
+function stableStringify(value) {
+  if (value === undefined) return 'null'
+  if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']'
+  if (value !== null && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stableStringify(value[key])).join(',') + '}'
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+function requestHash(type, payload, expectedRevision) {
+  return createHash('sha256')
+    .update(stableStringify({ type, payload, expectedRevision: expectedRevision ?? null }))
+    .digest('hex')
+}
+
+function eventIdFor(projectId, operationId, index) {
+  return 'evt_' + createHash('sha256')
+    .update(projectId)
+    .update('\u0000')
+    .update(operationId)
+    .update('\u0000')
+    .update(String(index))
+    .digest('hex')
+    .slice(0, 24)
+}
+
+function validateCommand(command) {
+  assert(isPlainObject(command), 'invalid_command', '命令必须是对象。')
+  assert(typeof command.type === 'string' && command.type.trim().length > 0, 'invalid_command', '命令 type 必须是非空字符串。')
+  assert(typeof command.operationId === 'string' && command.operationId.trim().length > 0, 'invalid_command', '命令 operationId 必须是非空字符串。')
+  assert(command.operationId.length <= 200, 'invalid_command', 'operationId 不能超过 200 个字符。')
+  if (command.expectedRevision !== undefined) {
+    assert(Number.isSafeInteger(command.expectedRevision) && command.expectedRevision >= 0, 'invalid_command', 'expectedRevision 必须是非负整数。')
+  }
+  const definition = getCommandDefinition(command.type)
+  assert(definition !== undefined, 'unknown_command', '未知命令：' + command.type)
+  const payload = command.payload ?? {}
+  assert(isPlainObject(payload), 'invalid_command', '命令 payload 必须是对象。')
+  let actor = { kind: 'owner', id: 'owner' }
+  if (command.actor !== undefined) {
+    assert(isPlainObject(command.actor), 'invalid_command', '命令 actor 必须是对象。')
+    assert(typeof command.actor.kind === 'string' && command.actor.kind.trim().length > 0, 'invalid_command', 'actor.kind 必须是非空字符串。')
+    assert(typeof command.actor.id === 'string' && command.actor.id.trim().length > 0, 'invalid_command', 'actor.id 必须是非空字符串。')
+    actor = { kind: command.actor.kind, id: command.actor.id }
+  }
+  const hash = requestHash(command.type, payload, command.expectedRevision)
+  return { definition, payload, actor, hash }
+}
+
+function planEffects(snapshot, eventSpecs) {
+  const effects = []
+  for (const spec of eventSpecs) {
+    if (spec.type === 'workItem.assigned') {
+      const seat = snapshot.seats[spec.payload.seatId]
+      effects.push({
+        id: 'effect_deliver_' + spec.payload.runId,
+        kind: 'run.deliver',
+        target: { seatId: spec.payload.seatId, sessionId: seat?.sessionId ?? null },
+        payload: { runId: spec.payload.runId, workItemId: spec.payload.id, kind: 'execute' },
+        idempotencyKey: 'deliver:' + spec.payload.runId,
+      })
+    } else if (spec.type === 'review.requested') {
+      const seat = snapshot.seats[spec.payload.reviewerSeatId]
+      effects.push({
+        id: 'effect_deliver_' + spec.payload.reviewRunId,
+        kind: 'run.deliver',
+        target: { seatId: spec.payload.reviewerSeatId, sessionId: seat?.sessionId ?? null },
+        payload: { runId: spec.payload.reviewRunId, workItemId: spec.payload.workItemId, kind: 'review' },
+        idempotencyKey: 'deliver:' + spec.payload.reviewRunId,
+      })
+    }
+  }
+  return effects
+}
+
+function publicResult(operation, replayed) {
+  return {
+    ok: true,
+    operationId: operation.operationId,
+    type: operation.type,
+    revision: operation.commitSeq,
+    lastSeq: operation.lastSeq,
+    eventIds: [...operation.eventIds],
+    data: structuredClone(operation.result),
+    replayed,
+  }
+}
+
+export class ProjectActor {
+  constructor({ store, clock = () => new Date().toISOString() }) {
+    assert(store !== null && typeof store === 'object', 'invalid_actor', 'ProjectActor 需要 store。')
+    assert(typeof store.open === 'function' && typeof store.ensureLoaded === 'function' && typeof store.commit === 'function' && typeof store.current === 'function', 'invalid_actor', 'store 接口不完整。')
+    assert(typeof clock === 'function', 'invalid_actor', 'clock 必须是函数。')
+    this.store = store
+    this.clock = clock
+    this.queue = Promise.resolve()
+  }
+
+  async open() {
+    await this.store.open()
+  }
+
+  revision() {
+    return this.store.current().commitSeq
+  }
+
+  snapshot() {
+    return this.store.current().snapshot
+  }
+
+  current() {
+    return this.store.current()
+  }
+
+  submit(command) {
+    const run = this.queue.then(() => this.handle(command))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  async handle(command) {
+    const { definition, payload, actor, hash } = validateCommand(command)
+    await this.store.ensureLoaded()
+    const aggregate = this.store.current()
+    const existing = aggregate.operations.find(operation => operation.operationId === command.operationId)
+    if (existing !== undefined) {
+      assert(
+        existing.requestHash === hash,
+        'operation_conflict',
+        'operationId 已被另一条命令使用。',
+        { operationId: command.operationId, originalType: existing.type },
+      )
+      return publicResult(existing, true)
+    }
+    if (command.expectedRevision !== undefined) {
+      assert(
+        command.expectedRevision === aggregate.commitSeq,
+        'stale_revision',
+        '项目 revision 已变化。',
+        { expectedRevision: command.expectedRevision, currentRevision: aggregate.commitSeq },
+      )
+    }
+
+    const prepared = definition.prepare(payload, { projectId: this.store.projectId })
+    const eventSpecs = [{ type: definition.eventType, payload: prepared.payload }]
+    const now = this.clock()
+    const events = eventSpecs.map((spec, index) => ({
+      id: eventIdFor(this.store.projectId, command.operationId, index),
+      projectId: this.store.projectId,
+      seq: aggregate.lastSeq + index + 1,
+      type: spec.type,
+      payload: structuredClone(spec.payload),
+      actor: structuredClone(actor),
+      at: now,
+    }))
+    const effects = planEffects(aggregate.snapshot, eventSpecs)
+    const operation = {
+      operationId: command.operationId,
+      type: command.type,
+      requestHash: hash,
+      eventIds: events.map(event => event.id),
+      result: prepared.result ?? {},
+    }
+    const committed = await this.store.commit({
+      events,
+      effects,
+      timers: [],
+      operations: [operation],
+    })
+    const stored = committed.aggregate.operations.find(item => item.operationId === command.operationId)
+    assert(stored !== undefined, 'operation_missing', '提交后未找到 operation 记录。')
+    return publicResult(stored, false)
+  }
+}

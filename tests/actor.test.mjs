@@ -1,0 +1,376 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { CommitStore } from '../host/infra/commit-store.js'
+import { ProjectActor } from '../host/application/actor.js'
+
+const PROJECT_ID = 'project_1'
+const NOW = '2026-03-01T00:00:00.000Z'
+let autoOperation = 0
+
+class MemoryStorage {
+  constructor() {
+    this.value = undefined
+    this.writes = 0
+    this.failMode = null
+  }
+
+  async read() {
+    return this.value === undefined ? undefined : structuredClone(this.value)
+  }
+
+  async write(_key, value) {
+    this.writes += 1
+    if (this.failMode === 'before') throw new Error('injected write failure')
+    this.value = structuredClone(value)
+    if (this.failMode === 'after') {
+      this.failMode = null
+      throw new Error('injected post-write failure')
+    }
+  }
+
+  peek() {
+    return this.value === undefined ? undefined : structuredClone(this.value)
+  }
+}
+
+function makeActor(storage = new MemoryStorage()) {
+  const store = new CommitStore({ storage, projectId: PROJECT_ID, now: () => NOW })
+  const actor = new ProjectActor({ store, clock: () => NOW })
+  return { storage, store, actor }
+}
+
+function autoCommand(type, payload) {
+  return { type, payload, operationId: 'auto_op_' + (++autoOperation) }
+}
+
+function execute(actor, type, payload) {
+  return actor.submit(autoCommand(type, payload))
+}
+
+async function rejectsCode(fn, code) {
+  await assert.rejects(fn, error => {
+    assert.ok(error instanceof Error)
+    assert.equal(error.code, code)
+    return true
+  })
+}
+
+test('project commands persist operation results and deduplicate after restart', async () => {
+  const { storage, actor } = makeActor()
+  const projectCommand = {
+    type: 'project.create',
+    operationId: 'op_project',
+    expectedRevision: 0,
+    payload: { name: 'Project', rootPath: '/tmp/project' },
+  }
+  const project = await actor.submit(projectCommand)
+  assert.equal(project.ok, true)
+  assert.equal(project.replayed, false)
+  assert.equal(project.type, 'project.create')
+  assert.equal(project.data.projectId, PROJECT_ID)
+  assert.equal(project.revision, 1)
+  assert.equal(project.lastSeq, 1)
+  assert.equal(project.eventIds.length, 1)
+  assert.equal(actor.revision(), 1)
+  assert.equal(actor.snapshot().project.name, 'Project')
+
+  const again = await actor.submit(projectCommand)
+  assert.equal(again.replayed, true)
+  assert.deepEqual(again.data, project.data)
+  assert.equal(again.revision, 1)
+  assert.equal(storage.writes, 1)
+
+  await rejectsCode(
+    () => actor.submit({ ...projectCommand, payload: { name: 'Other', rootPath: '/tmp/other' } }),
+    'operation_conflict',
+  )
+  assert.equal(storage.writes, 1)
+
+  const restarted = makeActor(storage)
+  const afterRestart = await restarted.actor.submit(projectCommand)
+  assert.equal(afterRestart.replayed, true)
+  assert.deepEqual(afterRestart.data, project.data)
+  assert.equal(storage.writes, 1)
+
+  const objective = await restarted.actor.submit({
+    type: 'objective.create',
+    operationId: 'op_objective',
+    expectedRevision: 1,
+    payload: { title: 'Goal', brief: '', risk: 'low', createdBy: 'owner' },
+  })
+  assert.equal(objective.replayed, false)
+  assert.equal(objective.revision, 2)
+  assert.equal(objective.lastSeq, 2)
+  assert.match(objective.data.objectiveId, /^objective_/)
+  assert.equal(restarted.actor.snapshot().objectives[objective.data.objectiveId].title, 'Goal')
+
+  await rejectsCode(
+    () => restarted.actor.submit({
+      type: 'objective.create',
+      operationId: 'op_stale',
+      expectedRevision: 1,
+      payload: { title: 'Stale', brief: '', risk: 'low' },
+    }),
+    'stale_revision',
+  )
+  assert.equal(storage.writes, 2)
+})
+
+test('mailbox serializes concurrent commands and deduplicates identical operations', async () => {
+  const { storage, actor } = makeActor()
+  await actor.submit({
+    type: 'project.create',
+    operationId: 'op_project',
+    expectedRevision: 0,
+    payload: { name: 'Project', rootPath: '/tmp/project' },
+  })
+
+  const [first, second] = await Promise.all([
+    actor.submit({
+      type: 'objective.create',
+      operationId: 'op_obj_a',
+      payload: { title: 'A', brief: '', risk: 'low' },
+    }),
+    actor.submit({
+      type: 'objective.create',
+      operationId: 'op_obj_b',
+      payload: { title: 'B', brief: '', risk: 'low' },
+    }),
+  ])
+  assert.equal(first.replayed, false)
+  assert.equal(second.replayed, false)
+  assert.equal(second.revision, first.revision + 1)
+  assert.equal(storage.writes, 3)
+  const snapshot = actor.snapshot()
+  assert.equal(Object.values(snapshot.objectives).some(item => item.title === 'A'), true)
+  assert.equal(Object.values(snapshot.objectives).some(item => item.title === 'B'), true)
+
+  const duplicate = {
+    type: 'objective.create',
+    operationId: 'op_obj_dup',
+    payload: { title: 'Dup', brief: '', risk: 'low' },
+  }
+  const [duplicateFirst, duplicateSecond] = await Promise.all([
+    actor.submit(duplicate),
+    actor.submit(duplicate),
+  ])
+  assert.equal(duplicateFirst.replayed, false)
+  assert.equal(duplicateSecond.replayed, true)
+  assert.equal(duplicateFirst.data.objectiveId, duplicateSecond.data.objectiveId)
+  assert.equal(duplicateFirst.revision, duplicateSecond.revision)
+  assert.equal(storage.writes, 4)
+  assert.equal(actor.current().operations.length, 4)
+})
+
+test('actor drives a work item through execution and review and enqueues delivery effects', async () => {
+  const { actor } = makeActor()
+  await execute(actor, 'project.create', { name: 'Project', rootPath: '/tmp/project' })
+  const objective = await execute(actor, 'objective.create', {
+    title: 'Goal',
+    brief: '',
+    risk: 'low',
+  })
+  const executor = await execute(actor, 'seat.bind', {
+    sessionId: 'session_exec',
+    label: 'Executor',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  const reviewer = await execute(actor, 'seat.bind', {
+    sessionId: 'session_reviewer',
+    label: 'Reviewer',
+    roles: ['review'],
+    capacity: { maxRuns: 1 },
+  })
+  const item = await execute(actor, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Lifecycle item',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const itemId = item.data.workItemId
+  assert.match(itemId, /^workItem_/)
+
+  const assignCommand = {
+    type: 'workItem.assign',
+    operationId: 'op_assign',
+    payload: { id: itemId, seatId: executor.data.seatId },
+  }
+  const assigned = await actor.submit(assignCommand)
+  const runId = assigned.data.runId
+  assert.equal(assigned.replayed, false)
+  assert.match(runId, /^run_/)
+  assert.equal(actor.snapshot().workItems[itemId].state, 'assigned')
+  assert.equal(actor.snapshot().runs[runId].state, 'queued')
+  assert.equal(actor.current().outbox.length, 1)
+  assert.deepEqual(actor.current().outbox[0].target, {
+    seatId: executor.data.seatId,
+    sessionId: 'session_exec',
+  })
+  assert.deepEqual(actor.current().outbox[0].payload, {
+    runId,
+    workItemId: itemId,
+    kind: 'execute',
+  })
+  assert.equal(actor.current().outbox[0].idempotencyKey, 'deliver:' + runId)
+
+  const assignedAgain = await actor.submit(assignCommand)
+  assert.equal(assignedAgain.replayed, true)
+  assert.equal(assignedAgain.revision, assigned.revision)
+  assert.equal(actor.current().outbox.length, 1)
+
+  await execute(actor, 'run.dispatching', { runId })
+  await execute(actor, 'run.delivered', { runId })
+  await execute(actor, 'run.activate', { runId })
+  const report = await execute(actor, 'run.report', {
+    runId,
+    report: {
+      status: 'done',
+      summary: 'implemented',
+      artifacts: [],
+      idempotencyKey: 'report:' + runId,
+    },
+  })
+  assert.equal(report.data.status, 'done')
+  await execute(actor, 'run.settle', { runId })
+
+  const review = await execute(actor, 'review.request', {
+    workItemId: itemId,
+    reviewerSeatId: reviewer.data.seatId,
+  })
+  const reviewRunId = review.data.reviewRunId
+  assert.match(reviewRunId, /^reviewRun_/)
+  assert.equal(actor.snapshot().workItems[itemId].state, 'review')
+  assert.equal(actor.current().outbox.length, 2)
+  assert.equal(actor.current().outbox[1].kind, 'run.deliver')
+  assert.deepEqual(actor.current().outbox[1].payload, {
+    runId: reviewRunId,
+    workItemId: itemId,
+    kind: 'review',
+  })
+  assert.deepEqual(actor.current().outbox[1].target, {
+    seatId: reviewer.data.seatId,
+    sessionId: 'session_reviewer',
+  })
+
+  await execute(actor, 'run.dispatching', { runId: reviewRunId })
+  await execute(actor, 'run.delivered', { runId: reviewRunId })
+  await execute(actor, 'run.activate', { runId: reviewRunId })
+  await execute(actor, 'review.complete', {
+    workItemId: itemId,
+    reviewRunId,
+    verdict: 'pass',
+    findings: [],
+    severity: null,
+    idempotencyKey: 'verdict:' + reviewRunId,
+  })
+  await execute(actor, 'run.settle', { runId: reviewRunId })
+
+  const final = actor.current()
+  assert.equal(final.snapshot.workItems[itemId].state, 'done')
+  assert.equal(final.snapshot.verdicts[reviewRunId].verdict, 'pass')
+  assert.equal(final.snapshot.runs[runId].state, 'settled')
+  assert.equal(final.snapshot.runs[reviewRunId].state, 'settled')
+})
+
+test('retrying the same operation after a durable post-write failure returns the committed result', async () => {
+  const { storage, actor } = makeActor()
+  await actor.submit({
+    type: 'project.create',
+    operationId: 'op_project',
+    expectedRevision: 0,
+    payload: { name: 'Project', rootPath: '/tmp/project' },
+  })
+  const objectiveCommand = {
+    type: 'objective.create',
+    operationId: 'op_after',
+    expectedRevision: 1,
+    payload: { title: 'After crash', brief: '', risk: 'low' },
+  }
+  storage.failMode = 'after'
+  await assert.rejects(
+    () => actor.submit(objectiveCommand),
+    error => error instanceof Error && error.message.includes('injected post-write failure'),
+  )
+
+  const raw = storage.peek()
+  assert.equal(raw.commitSeq, 2)
+  const stored = raw.operations.find(operation => operation.operationId === 'op_after')
+  assert.ok(stored)
+  assert.equal(raw.snapshot.objectives[stored.result.objectiveId].title, 'After crash')
+  const writesAfterFailure = storage.writes
+
+  const retried = await actor.submit(objectiveCommand)
+  assert.equal(retried.replayed, true)
+  assert.equal(retried.revision, 2)
+  assert.equal(retried.data.objectiveId, stored.result.objectiveId)
+  assert.equal(storage.writes, writesAfterFailure)
+  assert.equal(Object.keys(actor.snapshot().objectives).length, 1)
+})
+
+test('invalid and failed commands do not write or consume operationId', async () => {
+  const { storage, actor } = makeActor()
+  await actor.submit({
+    type: 'project.create',
+    operationId: 'op_project',
+    expectedRevision: 0,
+    payload: { name: 'Project', rootPath: '/tmp/project' },
+  })
+  const writesAfterProject = storage.writes
+
+  await rejectsCode(
+    () => actor.submit({ type: 'not.a.command', operationId: 'op_unknown', payload: {} }),
+    'unknown_command',
+  )
+  await rejectsCode(
+    () => actor.submit({ type: 'objective.create', payload: { title: 'Missing operation' } }),
+    'invalid_command',
+  )
+  assert.equal(storage.writes, writesAfterProject)
+
+  const objective = await actor.submit({
+    type: 'objective.create',
+    operationId: 'op_objective',
+    payload: { title: 'Goal', brief: '', risk: 'low' },
+  })
+  const seat = await actor.submit({
+    type: 'seat.bind',
+    operationId: 'op_seat',
+    payload: { sessionId: 'session_exec', roles: ['backend'], capacity: { maxRuns: 1 } },
+  })
+
+  const failedAssignment = {
+    type: 'workItem.assign',
+    operationId: 'op_assign_retry',
+    payload: { id: 'item_missing', seatId: seat.data.seatId },
+  }
+  await rejectsCode(() => actor.submit(failedAssignment), 'not_found')
+  assert.equal(actor.current().operations.some(operation => operation.operationId === 'op_assign_retry'), false)
+
+  await actor.submit({
+    type: 'workItem.create',
+    operationId: 'op_item',
+    payload: {
+      id: 'item_missing',
+      objectiveId: objective.data.objectiveId,
+      title: 'Item',
+      brief: '',
+      acceptanceCriteria: ['acceptance'],
+      requiredRole: null,
+      dependencies: [],
+      risk: 'low',
+      requiresApproval: false,
+    },
+  })
+
+  const assigned = await actor.submit(failedAssignment)
+  assert.equal(assigned.replayed, false)
+  assert.equal(assigned.data.workItemId, 'item_missing')
+  assert.match(assigned.data.runId, /^run_/)
+  assert.equal(actor.snapshot().workItems.item_missing.state, 'assigned')
+  assert.equal(actor.current().operations.some(operation => operation.operationId === 'op_assign_retry'), true)
+})
