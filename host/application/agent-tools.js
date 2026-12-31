@@ -1,0 +1,245 @@
+import { REPORT_CHECK_STATUSES, REPORT_LIMITS } from '../domain/model.js'
+
+function jsonOutput(value) {
+  return [{ type: 'text', text: JSON.stringify(value) }]
+}
+
+function requireAgentSessionId(exec) {
+  const sessionId = exec?.agent?.id
+  if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+    throw new Error('matrix_work 需要在已绑定席位的 Agent 会话中调用。')
+  }
+  return sessionId
+}
+
+export function createMatrixWorkTool(core) {
+  return {
+    name: 'matrix_work',
+    host: 'independent',
+    description:
+      'Read and report Session Matrix work assigned to the bound seat of this session. '
+      + 'The seat identity comes from this session; projectId and seatId are not accepted. '
+      + 'action=list returns runs assigned to this seat. action=read with runId returns the full structured work order, work item and current report. '
+      + 'action=report with runId submits the structured result for an execute run: for status=done, summary, artifacts[] (at least one { path, description? } relative to the project root) and checks[] (at least one { name, status: pass|fail|skipped, detail? }) are required; for status=blocked, summary and blockedReason are required. '
+      + 'A duplicate report for the same run returns the original receipt. '
+      + 'Review runs are read here and reported with matrix_review.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'read', 'report'],
+          description: 'Operation: list work, read one work order, or report a result.',
+        },
+        runId: {
+          type: 'string',
+          description: 'Target execute run id. Required for read and report.',
+        },
+        status: {
+          type: 'string',
+          enum: ['done', 'blocked'],
+          description: 'Report status for report. done requires artifacts and checks; blocked requires blockedReason.',
+        },
+        summary: {
+          type: 'string',
+          description: 'Required report summary, at most ' + REPORT_LIMITS.maxSummaryLength + ' characters.',
+        },
+        artifacts: {
+          type: 'array',
+          description:
+            'Evidence references for report. done requires at least one relative project path; paths must stay inside the project root. Maximum '
+            + REPORT_LIMITS.maxArtifacts + ' entries.',
+          items: {
+            type: 'object',
+            properties: {
+              path: {
+                type: 'string',
+                description: 'Relative path inside the project directory, at most ' + REPORT_LIMITS.maxArtifactPathLength + ' characters.',
+              },
+              description: {
+                type: 'string',
+                description: 'Optional note about the artifact, at most ' + REPORT_LIMITS.maxArtifactDescriptionLength + ' characters.',
+              },
+            },
+            required: ['path'],
+            additionalProperties: false,
+          },
+        },
+        checks: {
+          type: 'array',
+          description:
+            'Checks performed for report. done requires at least one check; names must be unique. Maximum '
+            + REPORT_LIMITS.maxChecks + ' entries.',
+          items: {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                description: 'Check name, at most ' + REPORT_LIMITS.maxCheckNameLength + ' characters.',
+              },
+              status: {
+                type: 'string',
+                enum: [...REPORT_CHECK_STATUSES],
+                description: 'pass, fail or skipped.',
+              },
+              detail: {
+                type: 'string',
+                description: 'Optional detail, at most ' + REPORT_LIMITS.maxCheckDetailLength + ' characters.',
+              },
+            },
+            required: ['name', 'status'],
+            additionalProperties: false,
+          },
+        },
+        blockedReason: {
+          type: 'string',
+          description: 'Required for status=blocked; explains what input or condition is missing.',
+        },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object' },
+      render: (_args, value) => jsonOutput(value),
+    },
+    async execute(args, exec) {
+      const sessionId = requireAgentSessionId(exec)
+      const action = args?.action
+      if (action === 'list') {
+        return {
+          ok: true,
+          action,
+          ...(await core.agentWorkList(sessionId)),
+        }
+      }
+      if (action === 'read') {
+        return {
+          ok: true,
+          action,
+          ...(await core.agentWorkRead(sessionId, args.runId)),
+        }
+      }
+      if (action === 'report') {
+        return {
+          ok: true,
+          action,
+          ...(await core.agentWorkReport(sessionId, {
+            runId: args.runId,
+            status: args.status,
+            summary: args.summary,
+            artifacts: args.artifacts,
+            checks: args.checks,
+            blockedReason: args.blockedReason,
+          })),
+        }
+      }
+      throw new Error('未知 matrix_work action：' + String(action))
+    },
+  }
+}
+
+export class SeatToolManager {
+  constructor({ ctx, core, logger = null }) {
+    if (ctx === null || typeof ctx !== 'object') throw new TypeError('SeatToolManager 需要插件上下文。')
+    if (core === null || typeof core !== 'object') throw new TypeError('SeatToolManager 需要 CoreService。')
+    if (typeof ctx.on !== 'function') throw new TypeError('SeatToolManager 需要 ctx.on。')
+    this.ctx = ctx
+    this.core = core
+    this.logger = logger
+    this.started = false
+    this.installed = new Map()
+    this.offCreated = null
+    this.offDisposed = null
+    this.offSeatChange = null
+  }
+
+  async start() {
+    if (this.started) return
+    this.started = true
+    this.offCreated = this.ctx.on('agent/created', payload => {
+      const agent = payload?.agent
+      if (!agent || typeof agent.id !== 'string') return
+      try {
+        this.ensureAgent(agent)
+      } catch (error) {
+        this.logger?.warn?.('session-matrix-next: tool install on agent create failed', error)
+      }
+    })
+    this.offDisposed = this.ctx.on('agent/disposed', payload => {
+      const id = payload?.agent?.id
+      if (typeof id === 'string') this.uninstall(id)
+    })
+    this.offSeatChange = this.core.onSeatChange(() => this.refresh())
+    this.refresh()
+  }
+
+  async stop() {
+    this.started = false
+    this.offCreated?.()
+    this.offDisposed?.()
+    this.offSeatChange?.()
+    this.offCreated = null
+    this.offDisposed = null
+    this.offSeatChange = null
+    for (const id of [...this.installed.keys()]) this.uninstall(id)
+  }
+
+  refresh() {
+    if (!this.started) return
+    const service = this.ctx.get?.('agents')
+    if (service === undefined || service === null || typeof service.list !== 'function') {
+      return
+    }
+    const agents = service.list() ?? []
+    const liveIds = new Set(agents.map(agent => agent.id))
+    for (const id of [...this.installed.keys()]) {
+      if (!liveIds.has(id)) this.uninstall(id)
+    }
+    for (const agent of agents) {
+      try {
+        this.ensureAgent(agent)
+      } catch (error) {
+        this.logger?.warn?.('session-matrix-next: tool refresh failed', error)
+      }
+    }
+  }
+
+  ensureAgent(agent) {
+    if (!this.started || !agent || typeof agent.id !== 'string') return
+    const seat = this.core.boundSeatForSession(agent.id)
+    if (seat === null) {
+      this.uninstall(agent.id)
+      return
+    }
+    const existing = this.installed.get(agent.id)
+    if (existing !== undefined) {
+      existing.seatId = seat.id
+      return
+    }
+    const tools = agent.ctx?.tools
+    if (tools === undefined || typeof tools.register !== 'function') {
+      this.logger?.warn?.('session-matrix-next: agent context has no tools registry', { agentId: agent.id })
+      return
+    }
+    const disposers = []
+    try {
+      disposers.push(tools.register(createMatrixWorkTool(this.core)))
+      this.installed.set(agent.id, { seatId: seat.id, disposers })
+    } catch (error) {
+      for (const dispose of disposers) {
+        try { dispose?.() } catch {}
+      }
+      this.logger?.warn?.('session-matrix-next: matrix_work tool registration failed', error)
+    }
+  }
+
+  uninstall(agentId) {
+    const entry = this.installed.get(agentId)
+    if (entry === undefined) return
+    for (const dispose of entry.disposers) {
+      try { dispose?.() } catch {}
+    }
+    this.installed.delete(agentId)
+  }
+}

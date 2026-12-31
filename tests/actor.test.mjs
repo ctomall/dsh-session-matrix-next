@@ -235,7 +235,8 @@ test('actor drives a work item through execution and review and enqueues deliver
     report: {
       status: 'done',
       summary: 'implemented',
-      artifacts: [],
+      artifacts: [{ path: 'src/a.js' }],
+      checks: [{ name: 'tests', status: 'pass' }],
       idempotencyKey: 'report:' + runId,
     },
   })

@@ -2,6 +2,8 @@ import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
+import { normalizeReport } from './domain/model.js'
+import { buildWorkOrder } from './application/work-order.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
 export const CORE_TABLE_NAME = 'projects'
@@ -29,6 +31,42 @@ export const OUTBOX_COMMAND_TYPES = new Set([
   'run.delivered',
   'run.fail',
 ])
+
+export const AGENT_COMMAND_TYPES = new Set([
+  'run.activate',
+  'run.report',
+])
+
+const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles'])
+const AGENT_VISIBLE_RUN_STATES = new Set([
+  'delivered',
+  'active',
+  'reported',
+  'settled',
+  'failed',
+  'cancelled',
+])
+
+function findBoundSeat(snapshot, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.trim().length === 0) return null
+  return Object.values(snapshot.seats).find(seat => seat.state === 'bound' && seat.sessionId === sessionId) ?? null
+}
+
+function requireBoundSeat(snapshot, sessionId) {
+  const seat = findBoundSeat(snapshot, sessionId)
+  if (seat === null) {
+    throw new CommandError('seat_not_bound', '当前会话未绑定会话矩阵席位。')
+  }
+  return seat
+}
+
+function seatView(seat) {
+  return {
+    id: seat.id,
+    label: seat.label,
+    roles: [...seat.roles],
+  }
+}
 
 /**
  * Host-side composition of the core engine for one project. It owns the DSH
@@ -63,6 +101,8 @@ export class CoreService {
     this.storageHandle = null
     this.store = null
     this.actor = null
+    this.seatChangeListeners = new Set()
+    this.agentReportLocks = new Map()
   }
 
   async open() {
@@ -123,10 +163,14 @@ export class CoreService {
     if (!Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) {
       throw new CommandError('invalid_command', 'Owner 命令必须提供 expectedRevision。')
     }
-    return this.actor.submit({
+    const result = await this.actor.submit({
       ...command,
       actor: { kind: 'owner', id: 'owner' },
     })
+    if (SEAT_CHANGE_COMMAND_TYPES.has(command.type)) {
+      await this.notifySeatChange()
+    }
+    return result
   }
 
   async submitInternal(command) {
@@ -148,11 +192,251 @@ export class CoreService {
     return this.actor.updateOutbox(effectUpdates)
   }
 
+  /**
+   * Subscribe to seat binding/role changes so agent-scoped tools can be added
+   * or removed without a separate event stream in the DSH layer.
+   */
+  onSeatChange(listener) {
+    if (typeof listener !== 'function') throw new TypeError('seat change listener 必须是函数。')
+    this.seatChangeListeners.add(listener)
+    return () => {
+      this.seatChangeListeners.delete(listener)
+    }
+  }
+
+  async notifySeatChange() {
+    for (const listener of [...this.seatChangeListeners]) {
+      try {
+        await listener()
+      } catch {
+        // A tool registry refresh must never fail an already committed command.
+      }
+    }
+  }
+
+  /**
+   * Resolve the active bound seat for a DSH session synchronously. The plugin
+   * only calls this after open(); agent tool installation must be synchronous
+   * inside agent/created so the first turn already sees the tool.
+   */
+  boundSeatForSession(sessionId) {
+    if (this.actor === null) return null
+    return findBoundSeat(this.actor.snapshot(), sessionId)
+  }
+
+  async submitAgentCommand(sessionId, command) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new CommandError('invalid_command', 'Agent 命令需要非空的会话 ID。')
+    }
+    if (command === null || typeof command !== 'object' || Array.isArray(command)) {
+      throw new CommandError('invalid_command', 'Agent 命令必须是对象。')
+    }
+    if (!AGENT_COMMAND_TYPES.has(command.type)) {
+      throw new CommandError('invalid_command', '该命令不能通过 Agent 接口调用。')
+    }
+    requireBoundSeat(this.actor.snapshot(), sessionId)
+    return this.actor.submit({
+      ...command,
+      actor: { kind: 'agent', id: sessionId },
+    })
+  }
+
+  async agentWorkList(sessionId) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    const aggregate = this.actor.current()
+    const seat = requireBoundSeat(aggregate.snapshot, sessionId)
+    const runs = Object.values(aggregate.snapshot.runs)
+      .filter(run => (
+        run.seatId === seat.id
+        && run.workItemId !== null
+        && AGENT_VISIBLE_RUN_STATES.has(run.state)
+      ))
+      .sort((left, right) => {
+        if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? 1 : -1
+        return left.id < right.id ? 1 : left.id > right.id ? -1 : 0
+      })
+      .map(run => {
+        const workItem = aggregate.snapshot.workItems[run.workItemId] ?? null
+        const report = aggregate.snapshot.reports[run.id] ?? null
+        return {
+          runId: run.id,
+          workItemId: run.workItemId,
+          kind: run.kind,
+          state: run.state,
+          attemptNo: run.attemptNo,
+          title: workItem?.title ?? null,
+          workItemState: workItem?.state ?? null,
+          waitingOn: workItem?.waitingOn ?? null,
+          deliveryId: run.deliveryId,
+          reportStatus: report?.status ?? null,
+          canReport: run.kind === 'execute'
+            && report === null
+            && (run.state === 'delivered' || run.state === 'active'),
+          createdAt: run.createdAt,
+          updatedAt: run.updatedAt,
+        }
+      })
+    return {
+      seat: seatView(seat),
+      runs,
+    }
+  }
+
+  async agentWorkRead(sessionId, runId) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    const aggregate = this.actor.current()
+    const seat = requireBoundSeat(aggregate.snapshot, sessionId)
+    if (typeof runId !== 'string' || runId.trim().length === 0) {
+      throw new CommandError('invalid_command', 'matrix_work read 需要非空的 runId。')
+    }
+    const targetRunId = runId.trim()
+    const run = aggregate.snapshot.runs[targetRunId]
+    if (run === undefined) {
+      throw new CommandError('not_found', '运行不存在：' + targetRunId)
+    }
+    if (run.seatId !== seat.id) {
+      throw new CommandError('not_your_run', '该运行不属于当前绑定席位。')
+    }
+    if (run.workItemId === null || !AGENT_VISIBLE_RUN_STATES.has(run.state)) {
+      throw new CommandError('run_not_delivered', '该运行尚未投递到当前会话，或不是工作项运行。')
+    }
+    const workItem = aggregate.snapshot.workItems[run.workItemId]
+    if (workItem === undefined) {
+      throw new CommandError('not_found', '运行引用的工作项不存在：' + run.workItemId)
+    }
+    return {
+      seat: seatView(seat),
+      workOrder: buildWorkOrder({
+        project: aggregate.snapshot.project,
+        workItem,
+        run,
+        deliveryId: run.deliveryId,
+      }),
+      run: {
+        id: run.id,
+        state: run.state,
+        kind: run.kind,
+        attemptNo: run.attemptNo,
+        deliveryId: run.deliveryId,
+        messageId: run.messageId,
+        receiptSeq: run.receiptSeq,
+        deliveredAt: run.deliveredAt ?? null,
+        startedAt: run.startedAt ?? null,
+        reportedAt: run.reportedAt ?? null,
+        error: run.error ?? null,
+      },
+      workItem: {
+        id: workItem.id,
+        objectiveId: workItem.objectiveId,
+        title: workItem.title,
+        brief: workItem.brief,
+        acceptanceCriteria: [...workItem.acceptanceCriteria],
+        requiredRole: workItem.requiredRole,
+        requiredCapabilities: [...workItem.requiredCapabilities],
+        dependencies: [...workItem.dependencies],
+        risk: workItem.risk,
+        state: workItem.state,
+        waitingOn: workItem.waitingOn,
+        requiresApproval: workItem.requiresApproval,
+        retryCount: workItem.retryCount,
+        reviewCycles: workItem.reviewCycles,
+      },
+      report: aggregate.snapshot.reports[run.id] ?? null,
+      verdict: aggregate.snapshot.verdicts[run.id] ?? null,
+    }
+  }
+
+  async agentWorkReport(sessionId, input) {
+    await this.requireOpen()
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      throw new CommandError('invalid_command', 'matrix_work report 参数必须是对象。')
+    }
+    if (typeof input.runId !== 'string' || input.runId.trim().length === 0) {
+      throw new CommandError('invalid_command', 'matrix_work report 需要非空的 runId。')
+    }
+    const runId = input.runId.trim()
+    return this.withAgentReportLock(runId, async () => {
+      await this.actor.ensureLoaded()
+      const aggregate = this.actor.current()
+      const seat = requireBoundSeat(aggregate.snapshot, sessionId)
+      const run = aggregate.snapshot.runs[runId]
+      if (run === undefined) {
+        throw new CommandError('not_found', '运行不存在：' + runId)
+      }
+      if (run.seatId !== seat.id) {
+        throw new CommandError('not_your_run', '该运行不属于当前绑定席位。')
+      }
+      if (run.kind !== 'execute') {
+        throw new CommandError('invalid_command', 'matrix_work report 只接受执行运行；评审请使用 matrix_review。')
+      }
+      if (run.workItemId === null || !AGENT_VISIBLE_RUN_STATES.has(run.state)) {
+        throw new CommandError('run_not_delivered', '该运行尚未投递到当前会话。')
+      }
+      const existing = aggregate.snapshot.reports[run.id]
+      if (existing !== undefined) {
+        return {
+          runId: run.id,
+          report: existing,
+          replayed: true,
+          runState: run.state,
+        }
+      }
+      if (run.state !== 'delivered' && run.state !== 'active') {
+        throw new CommandError('run_not_active', '只有 delivered 或 active 运行可以提交汇报：' + run.state)
+      }
+      const report = normalizeReport({
+        status: input.status,
+        summary: input.summary,
+        artifacts: input.artifacts,
+        checks: input.checks,
+        blockedReason: input.blockedReason,
+        idempotencyKey: 'matrix_work:report:' + run.id,
+      })
+      if (run.state === 'delivered') {
+        await this.submitAgentCommand(sessionId, {
+          type: 'run.activate',
+          operationId: 'agent-activate:' + run.id,
+          payload: { runId: run.id },
+        })
+      }
+      await this.submitAgentCommand(sessionId, {
+        type: 'run.report',
+        operationId: 'agent-report:' + run.id,
+        payload: { runId: run.id, report },
+      })
+      const after = this.actor.current().snapshot
+      return {
+        runId: run.id,
+        report: after.reports[run.id] ?? null,
+        replayed: false,
+        runState: after.runs[run.id]?.state ?? null,
+      }
+    })
+  }
+
+  withAgentReportLock(runId, operation) {
+    const previous = this.agentReportLocks.get(runId) ?? Promise.resolve()
+    const run = previous.then(operation, operation)
+    const queued = run.catch(() => {})
+    this.agentReportLocks.set(runId, queued)
+    return run.finally(() => {
+      if (this.agentReportLocks.get(runId) === queued) {
+        this.agentReportLocks.delete(runId)
+      }
+    })
+  }
+
   async close() {
     const handle = this.storageHandle
     this.storageHandle = null
     this.store = null
     this.actor = null
+    this.agentReportLocks.clear()
+    this.seatChangeListeners.clear()
     if (handle !== null) await handle.close()
   }
 

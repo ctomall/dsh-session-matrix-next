@@ -4,6 +4,7 @@ import { MatrixNextHttp } from './host/http.js'
 import { CoreService } from './host/core-service.js'
 import { DshSessionAdapter } from './host/adapters/sessions.js'
 import { OutboxWorker } from './host/application/outbox-worker.js'
+import { SeatToolManager } from './host/application/agent-tools.js'
 
 export const name = 'session-matrix-next'
 export const inject = ['webServer', 'storageDomain', 'sessionController']
@@ -14,6 +15,7 @@ export async function apply(ctx) {
   let core = null
   let http = null
   let worker = null
+  let tools = null
   try {
     await store.open()
     const sessions = new DshSessionAdapter(ctx.sessionController)
@@ -35,15 +37,19 @@ export async function apply(ctx) {
       engine: core,
     })
     http.install()
+    tools = new SeatToolManager({ ctx, core, logger })
+    await tools.start()
     worker = new OutboxWorker({ core, sessions, logger })
     worker.start()
     ctx.effect(() => async () => {
+      await tools?.stop().catch(() => {})
       await worker?.stop().catch(() => {})
       http?.dispose()
       await core?.close().catch(() => {})
       await store.close().catch(() => {})
     }, 'session-matrix-next: host resources')
   } catch (error) {
+    await tools?.stop().catch(() => {})
     await worker?.stop().catch(() => {})
     http?.dispose()
     await core?.close().catch(() => {})

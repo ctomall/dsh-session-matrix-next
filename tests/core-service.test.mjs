@@ -103,7 +103,16 @@ test('CoreService bootstraps a project and exposes the owner command/query flow'
       type: 'run.report',
       operationId: 'op_forbidden',
       expectedRevision: view.revision,
-      payload: { runId: assignment.data.runId, report: { status: 'done', summary: 'x', artifacts: [], idempotencyKey: 'r' } },
+      payload: {
+        runId: assignment.data.runId,
+        report: {
+          status: 'done',
+          summary: 'x',
+          artifacts: [{ path: 'evidence.txt' }],
+          checks: [{ name: 'acceptance', status: 'pass' }],
+          idempotencyKey: 'r',
+        },
+      },
     }),
     error => error instanceof Error && error.code === 'not_owner_command',
   )

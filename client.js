@@ -774,7 +774,7 @@ window.__ModuleLoader__.load({
               onBindSeat,
             }),
             h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
-        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派；实际投递与独立评审会在后续版本接入。'))
+        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递与结构化汇报；独立评审会在后续版本接入。'))
     }
 
     function MatrixNextPage() {

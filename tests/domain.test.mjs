@@ -84,14 +84,18 @@ function addItem(h, id, overrides = {}) {
   return id
 }
 
-function executeToReportDone(h, itemId, runId, { summary = 'implemented', artifacts = [] } = {}) {
+function executeToReportDone(h, itemId, runId, {
+  summary = 'implemented',
+  artifacts = [{ path: 'evidence.txt' }],
+  checks = [{ name: 'acceptance', status: 'pass' }],
+} = {}) {
   h.apply('workItem.assigned', { id: itemId, runId, seatId: 'seat_exec' })
   h.apply('run.dispatching', { runId })
   h.apply('run.delivered', { runId })
   h.apply('run.activated', { runId })
   h.apply('run.reported', {
     runId,
-    report: { status: 'done', summary, artifacts, idempotencyKey: 'report:' + runId },
+    report: { status: 'done', summary, artifacts, checks, idempotencyKey: 'report:' + runId },
   })
   h.apply('run.settled', { runId })
 }
@@ -145,6 +149,7 @@ test('work item lifecycle: execute, report, independent review, done', () => {
       status: 'done',
       summary: 'implemented',
       artifacts: [{ path: 'src/a.js' }],
+      checks: [{ name: 'tests', status: 'pass', detail: 'pnpm test' }],
       idempotencyKey: 'report_1',
     },
   })
@@ -153,6 +158,8 @@ test('work item lifecycle: execute, report, independent review, done', () => {
   assert.deepEqual(item.waitingOn, { kind: 'review', reason: 'report_done' })
   assert.equal(h.state.runs.run_1.state, 'reported')
   assert.equal(h.state.reports.run_1.status, 'done')
+  assert.deepEqual(h.state.reports.run_1.artifacts, [{ path: 'src/a.js', description: '' }])
+  assert.deepEqual(h.state.reports.run_1.checks, [{ name: 'tests', status: 'pass', detail: 'pnpm test' }])
 
   h.apply('run.settled', { runId: 'run_1' })
   h.apply('review.requested', {
@@ -192,6 +199,84 @@ test('work item lifecycle: execute, report, independent review, done', () => {
   )
 })
 
+test('completed reports require artifacts and checks with validated structure', () => {
+  const h = new Harness()
+  addItem(h, 'item_1')
+  h.apply('workItem.assigned', { id: 'item_1', runId: 'run_1', seatId: 'seat_exec' })
+  h.apply('run.dispatching', { runId: 'run_1' })
+  h.apply('run.delivered', { runId: 'run_1' })
+  h.apply('run.activated', { runId: 'run_1' })
+  const before = h.state
+  const report = (overrides = {}) => ({
+    status: 'done',
+    summary: 'implemented',
+    artifacts: [{ path: 'src/a.js' }],
+    checks: [{ name: 'tests', status: 'pass' }],
+    idempotencyKey: 'report_1',
+    ...overrides,
+  })
+  const applyReport = overrides => h.apply('run.reported', { runId: 'run_1', report: report(overrides) })
+
+  throwsCode(
+    () => applyReport({ artifacts: [] }),
+    'report_artifacts_required',
+  )
+  throwsCode(
+    () => applyReport({ checks: [] }),
+    'report_checks_required',
+  )
+  throwsCode(
+    () => applyReport({ artifacts: [{ path: '/absolute/report.md' }] }),
+    'invalid_report_artifact',
+  )
+  throwsCode(
+    () => applyReport({ artifacts: [{ path: '../outside/report.md' }] }),
+    'invalid_report_artifact',
+  )
+  throwsCode(
+    () => applyReport({ artifacts: [{ path: 'src/a.js', description: 42 }] }),
+    'invalid_report_artifact',
+  )
+  throwsCode(
+    () => applyReport({ artifacts: [{ path: 'src/a.js' }, { path: 'src/a.js' }] }),
+    'duplicate_report_artifact',
+  )
+  throwsCode(
+    () => applyReport({ checks: [{ name: 'tests', status: 'unknown' }] }),
+    'invalid_report_check',
+  )
+  throwsCode(
+    () => applyReport({ checks: [{ name: 'tests', status: 'pass' }, { name: 'tests', status: 'pass' }] }),
+    'duplicate_report_check',
+  )
+  throwsCode(
+    () => applyReport({ status: 'blocked', blockedReason: '' }),
+    'report_blocked_reason_required',
+  )
+  throwsCode(
+    () => applyReport({ extra: 'not allowed' }),
+    'invalid_payload',
+  )
+
+  assert.equal(h.state.lastSeq, before.lastSeq)
+  assert.equal(h.state.reports.run_1, undefined)
+  assert.equal(h.state.workItems.item_1.state, 'running')
+  assert.equal(h.state.runs.run_1.state, 'active')
+
+  applyReport({
+    artifacts: [{ path: 'src/a.js', description: 'implementation' }],
+    checks: [{ name: 'tests', status: 'pass', detail: 'pnpm test' }],
+  })
+  assert.equal(h.state.runs.run_1.state, 'reported')
+  assert.equal(h.state.workItems.item_1.state, 'review')
+  assert.deepEqual(h.state.reports.run_1.artifacts, [
+    { path: 'src/a.js', description: 'implementation' },
+  ])
+  assert.deepEqual(h.state.reports.run_1.checks, [
+    { name: 'tests', status: 'pass', detail: 'pnpm test' },
+  ])
+})
+
 test('duplicate event and duplicate report are idempotent', () => {
   const h = new Harness()
   addItem(h, 'item_1')
@@ -202,14 +287,26 @@ test('duplicate event and duplicate report are idempotent', () => {
 
   const reportEvent = h.apply('run.reported', {
     runId: 'run_1',
-    report: { status: 'done', summary: 'done', artifacts: [], idempotencyKey: 'report_1' },
+    report: {
+      status: 'done',
+      summary: 'done',
+      artifacts: [{ path: 'evidence.txt' }],
+      checks: [{ name: 'acceptance', status: 'pass' }],
+      idempotencyKey: 'report_1',
+    },
   })
   const afterReport = h.state
   assert.equal(applyEvent(afterReport, reportEvent), afterReport)
 
   const duplicateReport = h.event('run.reported', {
     runId: 'run_1',
-    report: { status: 'done', summary: 'done', artifacts: [], idempotencyKey: 'report_1' },
+    report: {
+      status: 'done',
+      summary: 'done',
+      artifacts: [{ path: 'evidence.txt' }],
+      checks: [{ name: 'acceptance', status: 'pass' }],
+      idempotencyKey: 'report_1',
+    },
   })
   const afterDuplicate = applyEvent(afterReport, duplicateReport)
   assert.equal(afterDuplicate.lastSeq, afterReport.lastSeq + 1)
@@ -221,7 +318,13 @@ test('duplicate event and duplicate report are idempotent', () => {
   throwsCode(
     () => applyEvent(h.state, h.event('run.reported', {
       runId: 'run_1',
-      report: { status: 'done', summary: 'changed', artifacts: [], idempotencyKey: 'another_key' },
+      report: {
+        status: 'done',
+        summary: 'changed',
+        artifacts: [{ path: 'evidence.txt' }],
+        checks: [{ name: 'acceptance', status: 'pass' }],
+        idempotencyKey: 'another_key',
+      },
     })),
     'invalid_transition',
   )
@@ -270,7 +373,13 @@ test('assignment enforces roles and review enforces independence', () => {
   h.apply('run.activated', { runId: 'run_1' })
   h.apply('run.reported', {
     runId: 'run_1',
-    report: { status: 'done', summary: 'done', artifacts: [], idempotencyKey: 'report_1' },
+    report: {
+      status: 'done',
+      summary: 'done',
+      artifacts: [{ path: 'src/b.js' }],
+      checks: [{ name: 'build', status: 'pass' }],
+      idempotencyKey: 'report_1',
+    },
   })
   h.apply('run.settled', { runId: 'run_1' })
 

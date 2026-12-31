@@ -1,4 +1,4 @@
-import { buildWorkOrderText } from './work-order.js'
+import { buildWorkOrder, renderWorkOrderText } from './work-order.js'
 
 const RUN_DELIVER_KIND = 'run.deliver'
 const ACCEPTED_RUN_STATES = new Set(['delivered', 'active', 'reported', 'settled'])
@@ -196,7 +196,7 @@ export class OutboxWorker {
     const requestId = 'smn-deliver:' + effect.id
     let text
     try {
-      text = buildWorkOrderText({ project, workItem, run, deliveryId })
+      text = renderWorkOrderText(buildWorkOrder({ project, workItem, run, deliveryId }))
     } catch (error) {
       await this.markEffectFailed(effect.id, error?.message ?? 'work_order_invalid')
       return true

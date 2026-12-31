@@ -52,8 +52,8 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 
 ## 限制与未验证项
 
-- 本轮只验证工作单被 DSH 接受、写入会话历史并在插件侧记录投递回执；未实现或验证 Agent 开始执行（`run.activated`）、结构化汇报与评审，属于 M1-4/M1-5。运行在投递后保持 `delivered`。
-- 工作单文本已标注后续协议工具 `matrix_work` / `matrix_review`，但这两个 Agent 工具尚未接入。
+- M1-3 当时只验证工作单被 DSH 接受、写入会话历史并在插件侧记录投递回执；Agent 开始执行（`run.activated`）与结构化汇报已由 M1-4 完成，见 [VERIFICATION-M1-4.md](VERIFICATION-M1-4.md)。独立评审仍属于 M1-5。
+- M1-3 时工作单文本已标注后续协议工具 `matrix_work` / `matrix_review`；`matrix_work` 已由 M1-4 接入，`matrix_review` 仍待 M1-5。
 - 投递失败当前通过 `run.fail` 进入领域重试/等待人工；未实现带退避的持久重试定时器、投递异常收件箱与超时催办，属于 M1-7。
 - 仅实现 `run.deliver` 效果类型；其他未来效果类型会被 Worker 忽略。
 - 失效效果的仅 Outbox 清理不推进 `commitSeq`/`lastSeq`；当前工作台通过刷新读取，尚未提供实时 Outbox 诊断订阅。

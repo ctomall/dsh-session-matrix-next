@@ -2,7 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CoreService } from '../host/core-service.js'
 import { OutboxWorker } from '../host/application/outbox-worker.js'
-import { buildWorkOrderText } from '../host/application/work-order.js'
+import {
+  buildWorkOrder,
+  buildWorkOrderText,
+  renderWorkOrderText,
+} from '../host/application/work-order.js'
 import { FakeSessionAdapter, FakeStorageDomain } from '../tests-support/fake-adapters.mjs'
 
 async function setup({ manual = false } = {}) {
@@ -307,4 +311,70 @@ test('work order text includes identifiers, criteria and a bounded brief', () =>
     deliveryId: 'effect_deliver_run_review',
   })
   assert.match(review, /expectedTool: matrix_review/)
+})
+
+test('structured work orders keep the full payload separate from the bounded message', () => {
+  const workOrder = buildWorkOrder({
+    project: { id: 'project_1' },
+    workItem: {
+      id: 'item_1',
+      objectiveId: 'objective_1',
+      title: 'Build the thing',
+      brief: 'x'.repeat(5000),
+      acceptanceCriteria: ['first check', 'second check'],
+      requiredRole: 'backend',
+      requiredCapabilities: ['build'],
+    },
+    run: { id: 'run_1', kind: 'execute' },
+    deliveryId: 'effect_deliver_run_1',
+  })
+  assert.deepEqual(workOrder, {
+    projectId: 'project_1',
+    objectiveId: 'objective_1',
+    workItemId: 'item_1',
+    runId: 'run_1',
+    deliveryId: 'effect_deliver_run_1',
+    kind: 'execute',
+    title: 'Build the thing',
+    brief: 'x'.repeat(5000),
+    acceptanceCriteria: ['first check', 'second check'],
+    artifacts: [],
+    budget: null,
+    deadline: null,
+    expectedToolProtocol: 'matrix_work',
+    requiredRole: 'backend',
+    requiredCapabilities: ['build'],
+  })
+  const text = renderWorkOrderText(workOrder)
+  assert.match(text, /expectedTool: matrix_work/)
+  assert.match(text, /完成汇报必须填写 summary、至少 1 条 artifacts\[\] 与至少 1 条 checks\[\]/)
+  assert.match(text, /status=blocked 与 blockedReason/)
+  assert.equal(text.includes('x'.repeat(1201)), false)
+
+  const review = buildWorkOrder({
+    project: { id: 'project_1' },
+    workItem: {
+      id: 'item_1',
+      objectiveId: 'objective_1',
+      title: 'Review the thing',
+      brief: '',
+      acceptanceCriteria: ['first check'],
+    },
+    run: { id: 'run_review', kind: 'review' },
+    deliveryId: 'effect_deliver_run_review',
+  })
+  assert.equal(review.expectedToolProtocol, 'matrix_review')
+  const plan = buildWorkOrder({
+    project: { id: 'project_1' },
+    workItem: {
+      id: 'item_1',
+      objectiveId: 'objective_1',
+      title: 'Plan the thing',
+      brief: '',
+      acceptanceCriteria: ['first check'],
+    },
+    run: { id: 'run_plan', kind: 'plan' },
+    deliveryId: 'effect_deliver_run_plan',
+  })
+  assert.equal(plan.expectedToolProtocol, 'matrix_plan')
 })

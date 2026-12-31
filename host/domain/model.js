@@ -74,6 +74,20 @@ export const PLAN_LIMITS = Object.freeze({
   maxCapabilityLength: 80,
 })
 
+export const REPORT_CHECK_STATUSES = Object.freeze(['pass', 'fail', 'skipped'])
+
+export const REPORT_LIMITS = Object.freeze({
+  maxSummaryLength: 4000,
+  maxArtifacts: 20,
+  maxArtifactPathLength: 500,
+  maxArtifactDescriptionLength: 500,
+  maxChecks: 20,
+  maxCheckNameLength: 120,
+  maxCheckDetailLength: 1000,
+  maxBlockedReasonLength: 2000,
+  maxIdempotencyKeyLength: 200,
+})
+
 const PLAN_FIELDS = new Set(['planId', 'objectiveId', 'items'])
 const PLAN_ITEM_FIELDS = new Set([
   'key',
@@ -88,6 +102,17 @@ const PLAN_ITEM_FIELDS = new Set([
 ])
 const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 const ROLE_FIELDS = new Set(['id', 'capabilities'])
+const REPORT_FIELDS = new Set([
+  'status',
+  'summary',
+  'artifacts',
+  'checks',
+  'blockedReason',
+  'idempotencyKey',
+])
+const REPORT_ARTIFACT_FIELDS = new Set(['path', 'description'])
+const REPORT_CHECK_FIELDS = new Set(['name', 'status', 'detail'])
+const REPORT_CHECK_STATUS_SET = new Set(REPORT_CHECK_STATUSES)
 
 const WORK_ITEM_STATE_SET = new Set(WORK_ITEM_STATES)
 const TERMINAL_WORK_ITEM_STATE_SET = new Set(TERMINAL_WORK_ITEM_STATES)
@@ -839,25 +864,207 @@ function normalizeFailedError(error) {
   return { code: 'run_failed', message: '运行失败。' }
 }
 
-function normalizeReport(payload) {
+function normalizeReportArtifact(raw, index) {
+  const label = '汇报成果引用[' + index + ']'
+  assert(
+    isPlainObject(raw),
+    'invalid_report_artifact',
+    label + ' 必须是对象，结构为 { path, description? }。',
+  )
+  for (const field of Object.keys(raw)) {
+    assert(
+      REPORT_ARTIFACT_FIELDS.has(field),
+      'invalid_report_artifact',
+      label + ' 包含不支持的字段：' + field,
+    )
+  }
+  assert(
+    typeof raw.path === 'string' && raw.path.trim().length > 0,
+    'invalid_report_artifact',
+    label + '.path 必须是非空字符串。',
+  )
+  const path = raw.path.trim()
+  assert(
+    path.length <= REPORT_LIMITS.maxArtifactPathLength,
+    'invalid_report_artifact',
+    label + '.path 不能超过 ' + REPORT_LIMITS.maxArtifactPathLength + ' 个字符。',
+  )
+  assert(
+    !path.includes('\u0000'),
+    'invalid_report_artifact',
+    label + '.path 不能包含空字符。',
+  )
+  assert(
+    !path.startsWith('/') && !path.startsWith('\\') && !/^[A-Za-z]:/.test(path),
+    'invalid_report_artifact',
+    label + '.path 必须是项目目录内的相对路径：' + path,
+  )
+  assert(
+    !path.split(/[\\/]+/).includes('..'),
+    'invalid_report_artifact',
+    label + '.path 不能包含上级目录：' + path,
+  )
+  let description = ''
+  if (raw.description !== undefined && raw.description !== null) {
+    assert(
+      typeof raw.description === 'string',
+      'invalid_report_artifact',
+      label + '.description 必须是字符串。',
+    )
+    assert(
+      raw.description.length <= REPORT_LIMITS.maxArtifactDescriptionLength,
+      'invalid_report_artifact',
+      label + '.description 不能超过 ' + REPORT_LIMITS.maxArtifactDescriptionLength + ' 个字符。',
+    )
+    description = raw.description
+  }
+  return { path, description }
+}
+
+function normalizeReportCheck(raw, index) {
+  const label = '汇报检查项[' + index + ']'
+  assert(
+    isPlainObject(raw),
+    'invalid_report_check',
+    label + ' 必须是对象，结构为 { name, status, detail? }。',
+  )
+  for (const field of Object.keys(raw)) {
+    assert(
+      REPORT_CHECK_FIELDS.has(field),
+      'invalid_report_check',
+      label + ' 包含不支持的字段：' + field,
+    )
+  }
+  assert(
+    typeof raw.name === 'string' && raw.name.trim().length > 0,
+    'invalid_report_check',
+    label + '.name 必须是非空字符串。',
+  )
+  const name = raw.name.trim()
+  assert(
+    name.length <= REPORT_LIMITS.maxCheckNameLength,
+    'invalid_report_check',
+    label + '.name 不能超过 ' + REPORT_LIMITS.maxCheckNameLength + ' 个字符。',
+  )
+  assert(
+    REPORT_CHECK_STATUS_SET.has(raw.status),
+    'invalid_report_check',
+    label + '.status 必须是 ' + REPORT_CHECK_STATUSES.join(' / ') + '。',
+  )
+  let detail = ''
+  if (raw.detail !== undefined && raw.detail !== null) {
+    assert(
+      typeof raw.detail === 'string',
+      'invalid_report_check',
+      label + '.detail 必须是字符串。',
+    )
+    assert(
+      raw.detail.length <= REPORT_LIMITS.maxCheckDetailLength,
+      'invalid_report_check',
+      label + '.detail 不能超过 ' + REPORT_LIMITS.maxCheckDetailLength + ' 个字符。',
+    )
+    detail = raw.detail
+  }
+  return { name, status: raw.status, detail }
+}
+
+/**
+ * Normalize and validate a structured report. M1 requires a completed report
+ * to carry both evidence references and explicit checks; a blocked report must
+ * explain what input is missing.
+ */
+export function normalizeReport(payload) {
   assertPlainObject(payload, '汇报')
+  for (const field of Object.keys(payload)) {
+    assert(REPORT_FIELDS.has(field), 'invalid_payload', '汇报包含不支持的字段：' + field)
+  }
   assert(payload.status === 'done' || payload.status === 'blocked', 'invalid_payload', '汇报状态必须是 done 或 blocked。')
   assertNonEmptyString(payload.summary, '汇报摘要')
+  assert(
+    payload.summary.length <= REPORT_LIMITS.maxSummaryLength,
+    'invalid_payload',
+    '汇报摘要不能超过 ' + REPORT_LIMITS.maxSummaryLength + ' 个字符。',
+  )
   assertNonEmptyString(payload.idempotencyKey, '汇报幂等键')
-  const artifacts = payload.artifacts ?? []
-  assert(Array.isArray(artifacts), 'invalid_payload', '汇报的 artifacts 必须是数组。')
+  assert(
+    payload.idempotencyKey.length <= REPORT_LIMITS.maxIdempotencyKeyLength,
+    'invalid_payload',
+    '汇报幂等键不能超过 ' + REPORT_LIMITS.maxIdempotencyKeyLength + ' 个字符。',
+  )
+
+  const rawArtifacts = payload.artifacts ?? []
+  assert(Array.isArray(rawArtifacts), 'invalid_payload', '汇报的 artifacts 必须是数组。')
+  assert(
+    rawArtifacts.length <= REPORT_LIMITS.maxArtifacts,
+    'invalid_payload',
+    '汇报成果引用最多允许 ' + REPORT_LIMITS.maxArtifacts + ' 条。',
+  )
+  const artifacts = rawArtifacts.map((artifact, index) => normalizeReportArtifact(artifact, index))
+  const artifactPaths = new Set()
+  for (const artifact of artifacts) {
+    assert(
+      !artifactPaths.has(artifact.path),
+      'duplicate_report_artifact',
+      '汇报成果引用路径重复：' + artifact.path,
+    )
+    artifactPaths.add(artifact.path)
+  }
+
+  const rawChecks = payload.checks ?? []
+  assert(Array.isArray(rawChecks), 'invalid_payload', '汇报的 checks 必须是数组。')
+  assert(
+    rawChecks.length <= REPORT_LIMITS.maxChecks,
+    'invalid_payload',
+    '汇报检查项最多允许 ' + REPORT_LIMITS.maxChecks + ' 条。',
+  )
+  const checks = rawChecks.map((check, index) => normalizeReportCheck(check, index))
+  const checkNames = new Set()
+  for (const check of checks) {
+    assert(
+      !checkNames.has(check.name),
+      'duplicate_report_check',
+      '汇报检查项名称重复：' + check.name,
+    )
+    checkNames.add(check.name)
+  }
+
   let blockedReason = null
   if (payload.status === 'blocked') {
-    assertNonEmptyString(payload.blockedReason, '阻塞原因')
+    assert(
+      typeof payload.blockedReason === 'string' && payload.blockedReason.trim().length > 0,
+      'report_blocked_reason_required',
+      '阻塞汇报必须填写 blockedReason。',
+    )
+    assert(
+      payload.blockedReason.length <= REPORT_LIMITS.maxBlockedReasonLength,
+      'invalid_payload',
+      '阻塞原因不能超过 ' + REPORT_LIMITS.maxBlockedReasonLength + ' 个字符。',
+    )
     blockedReason = payload.blockedReason
   } else if (payload.blockedReason !== undefined && payload.blockedReason !== null) {
-    assertString(payload.blockedReason, '阻塞原因')
+    assert(
+      typeof payload.blockedReason === 'string',
+      'invalid_payload',
+      '阻塞原因必须是字符串。',
+    )
+    assert(
+      payload.blockedReason.length <= REPORT_LIMITS.maxBlockedReasonLength,
+      'invalid_payload',
+      '阻塞原因不能超过 ' + REPORT_LIMITS.maxBlockedReasonLength + ' 个字符。',
+    )
     blockedReason = payload.blockedReason || null
   }
+
+  if (payload.status === 'done') {
+    assert(artifacts.length > 0, 'report_artifacts_required', '完成汇报必须至少包含 1 条成果引用 artifacts。')
+    assert(checks.length > 0, 'report_checks_required', '完成汇报必须至少包含 1 条检查项 checks。')
+  }
+
   return {
     status: payload.status,
     summary: payload.summary,
-    artifacts: [...artifacts],
+    artifacts,
+    checks,
     blockedReason,
     idempotencyKey: payload.idempotencyKey,
   }
@@ -1662,6 +1869,20 @@ export function assertProjectInvariants(state) {
     assert(run.kind === 'execute', 'invariant_violation', '只有执行运行可以有报告：' + runId)
     assert(report.runId === runId, 'invariant_violation', '报告 runId 不一致：' + runId)
     assert(run.state === 'reported' || run.state === 'settled', 'invariant_violation', '报告对应运行状态无效：' + runId)
+    assert(report.status === 'done' || report.status === 'blocked', 'invariant_violation', '报告状态无效：' + runId)
+    assert(typeof report.summary === 'string' && report.summary.trim().length > 0, 'invariant_violation', '报告缺少摘要：' + runId)
+    assert(Array.isArray(report.artifacts), 'invariant_violation', '报告 artifacts 必须是数组：' + runId)
+    assert(Array.isArray(report.checks), 'invariant_violation', '报告 checks 必须是数组：' + runId)
+    if (report.status === 'done') {
+      assert(report.artifacts.length > 0, 'invariant_violation', '完成报告缺少成果引用：' + runId)
+      assert(report.checks.length > 0, 'invariant_violation', '完成报告缺少检查项：' + runId)
+    } else {
+      assert(
+        typeof report.blockedReason === 'string' && report.blockedReason.trim().length > 0,
+        'invariant_violation',
+        '阻塞报告缺少阻塞原因：' + runId,
+      )
+    }
   }
 
   for (const [runId, verdict] of Object.entries(state.verdicts)) {

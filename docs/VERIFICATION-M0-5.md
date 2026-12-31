@@ -104,7 +104,7 @@ pnpm test       # 41 项通过，0 失败
 ## 尚未完成
 
 - 分派只产生 `run.deliver` 待投递项，尚未向会话投递工作单（M1-3）。
-- 自动分派已由 M1-2 完成，工作单投递与回执已由 M1-3 完成，见 [VERIFICATION-M1-2.md](VERIFICATION-M1-2.md) 与 [VERIFICATION-M1-3.md](VERIFICATION-M1-3.md)；结构化汇报、评审、门禁与依赖解锁尚未实现（M1/M2）。
+- 自动分派已由 M1-2 完成，工作单投递与回执已由 M1-3 完成，结构化工作单/汇报与报告必填已由 M1-4 完成，见 [VERIFICATION-M1-2.md](VERIFICATION-M1-2.md)、[VERIFICATION-M1-3.md](VERIFICATION-M1-3.md) 与 [VERIFICATION-M1-4.md](VERIFICATION-M1-4.md)；独立评审、门禁与依赖解锁尚未实现（M1/M2）。
 - 真实存储后端上的崩溃注入未在 M0-5 执行；M0-6 已用与 DSH JSON 后端相同原子写入形态的文件存储和真实 `SIGKILL` 补做验证，见 [VERIFICATION-M0-6.md](VERIFICATION-M0-6.md)。
 - 安装、卸载、热更新与生命周期验证已由 M0-7 完成，见 [VERIFICATION-M0-7.md](VERIFICATION-M0-7.md)。
 - 隔离 profile 的更新横幅仅用于说明本地 `link:` 安装限制，不作为 GitHub 一键升级的回归结果；`package.json` 版本仍为 0.1.1，未创建新的 Release。
