@@ -63,3 +63,7 @@ M3-5 已完成：单 Host/单 owner 内可创建、切换、隔离运行多个�
 ## 后续复跑（2027-01-01，四页签与全部项目选项）
 
 原型对齐后页头选择器增加仅工作台可用的“全部项目”选项，工作台改为 v3，项目目标在“待安排”状态页签下查看。`tests-e2e/m3-5/run.mjs` 已更新选择器与断言并在最终 `main` `c635f46`（含会话自动轮换）上重跑：隔离 profile `next-m35`，**21/21 检查通过**，无 pageerror/console error；证据与三张截图已刷新。M3-5 原有的单项目切换与隔离语义保持不变。
+
+## 后续复跑（2027-01-01，席位生命周期工作区改动期间）
+
+在席位生命周期工作区改动期间再次运行 `node tests-e2e/m3-5/run.mjs`（当前工作树 link，隔离 profile `next-m35`）：**21/21 检查通过**，无 pageerror/console error，证据已刷新。本轮未修改 M3-5 的多项目隔离、跨项目绑定拒绝与页头选择器断言；该复跑用于确认 `.listSessions()` 的 `matrixBinding`/`archived` 补充与 `seat.unbind`/`seat.create` 没有破坏跨项目绑定目录和 session-work 路由。

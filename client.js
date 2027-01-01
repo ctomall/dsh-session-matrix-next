@@ -2073,11 +2073,12 @@ window.__ModuleLoader__.load({
       const project = core.project ?? snapshot.project ?? null
       const objectives = sortByCreatedAt(Object.values(snapshot.objectives ?? {}))
       const workItems = sortByCreatedAt(Object.values(snapshot.workItems ?? {}))
-      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const allSeats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const seats = allSeats.filter(seat => seat.state !== 'removed')
       const runs = Object.values(snapshot.runs ?? {})
       const runsById = new Map(runs.map(run => [run.id, run]))
       const verdicts = snapshot.verdicts ?? {}
-      const seatsById = new Map(seats.map(seat => [seat.id, seat]))
+      const seatsById = new Map(allSeats.map(seat => [seat.id, seat]))
       const workItemsById = new Map(workItems.map(item => [item.id, item]))
       const openExceptions = Object.values(snapshot.exceptions ?? {}).filter(exception => exception.state === 'open')
       const schedule = project?.schedule === 'paused' ? 'paused' : 'running'
@@ -2353,6 +2354,8 @@ window.__ModuleLoader__.load({
       onBindSeat,
       onUpdateSeat,
       onRotateSeat,
+      onCreateSeat,
+      onUnbindSeat,
       onRefresh,
     }) {
       const [search, setSearch] = useState('')
@@ -2366,6 +2369,10 @@ window.__ModuleLoader__.load({
       const [editRolesText, setEditRolesText] = useState('')
       const [editCapacity, setEditCapacity] = useState('1')
       const [rotateConfirm, setRotateConfirm] = useState(false)
+      const [unbindConfirm, setUnbindConfirm] = useState(false)
+      const [createOpen, setCreateOpen] = useState(false)
+      const [createLabel, setCreateLabel] = useState('')
+      const [createRolesText, setCreateRolesText] = useState('member')
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       if (!core) {
         return h('div', { className: 'smn-v3-team-page' },
@@ -2374,11 +2381,39 @@ window.__ModuleLoader__.load({
           !loading && !error ? h('div', { className: 'smn-v3-empty' }, '还没有可用的项目数据。') : null)
       }
       const snapshot = core.snapshot ?? {}
-      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const allSeats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const seats = allSeats.filter(seat => seat.state !== 'removed')
+      const currentProjectId = snapshot.project?.id ?? null
       const objectivesById = new Map(Object.values(snapshot.objectives ?? {}).map(objective => [objective.id, objective]))
       const sessionItems = sessions?.items ?? []
+      const availableSessionItems = sessionItems.filter(session => !session.archived)
       const sessionById = new Map(sessionItems.map(session => [session.sessionId, session]))
       const boundSessionIds = new Set(seats.map(seat => seat.sessionId))
+      function sessionBindingInfo(session) {
+        const binding = session.matrixBinding
+        if (binding?.status === 'conflict') {
+          return {
+            unavailable: '跨项目绑定冲突',
+            tag: '冲突',
+            note: '跨项目绑定冲突（' + (binding.projects?.length ?? 0) + ' 个项目）',
+          }
+        }
+        if (binding?.status === 'bound') {
+          if (binding.projectId === currentProjectId) {
+            return { unavailable: '已在本项目绑定', tag: '已绑定', note: '已在本项目绑定' }
+          }
+          const projectName = binding.projectName || binding.projectId
+          return {
+            unavailable: '已绑定到其他项目',
+            tag: '其他项目',
+            note: '已绑定到其他项目：' + projectName,
+          }
+        }
+        if (boundSessionIds.has(session.sessionId)) {
+          return { unavailable: '已在本项目绑定', tag: '已绑定', note: '已在本项目绑定' }
+        }
+        return { unavailable: null, tag: '选择', note: '' }
+      }
       const activeRuns = Object.values(snapshot.runs ?? {}).filter(run => ACTIVE_RUN_STATES.has(run.state))
       const activeRunsBySeat = new Map()
       for (const run of activeRuns) activeRunsBySeat.set(run.seatId, (activeRunsBySeat.get(run.seatId) ?? 0) + 1)
@@ -2393,7 +2428,7 @@ window.__ModuleLoader__.load({
         const sessionTitle = session?.projections?.values?.title ?? ''
         return [seat.label, seat.sessionId, sessionTitle, ...(seat.roles ?? [])].join(' ').toLowerCase().includes(normalizedSearch)
       })
-      const candidates = sessionItems.filter(session => !session.parentSessionId && !session.origin)
+      const candidates = availableSessionItems.filter(session => !session.parentSessionId && !session.origin)
       const normalizedPicker = pickerSearch.trim().toLowerCase()
       const filteredCandidates = candidates.filter(session => {
         if (!normalizedPicker) return true
@@ -2402,6 +2437,12 @@ window.__ModuleLoader__.load({
       })
       const selectedSeatRuns = selectedSeat
         ? activeRuns.filter(run => run.seatId === selectedSeat.id)
+        : []
+      const selectedSeatBlockingItems = selectedSeat
+        ? Object.values(snapshot.workItems ?? {}).filter(item => (
+            !MOBILE_FINISHED_STATES.has(item.state)
+            && (item.assigneeSeatId === selectedSeat.id || item.reviewerSeatId === selectedSeat.id)
+          ))
         : []
       const sessionTitle = session => session?.projections?.values?.title ?? ''
 
@@ -2417,7 +2458,7 @@ window.__ModuleLoader__.load({
       }
 
       function selectSession(session) {
-        if (boundSessionIds.has(session.sessionId)) return
+        if (sessionBindingInfo(session).unavailable !== null) return
         setSelectedSessionId(session.sessionId)
         setPickerOpen(false)
         setPickerSearch('')
@@ -2429,6 +2470,7 @@ window.__ModuleLoader__.load({
         setEditRolesText((seat.roles ?? []).join(', '))
         setEditCapacity(String(seat.capacity?.maxRuns ?? 1))
         setRotateConfirm(false)
+        setUnbindConfirm(false)
       }
 
       async function saveSeat(event) {
@@ -2446,6 +2488,8 @@ window.__ModuleLoader__.load({
         setPickerOpen(false)
         setPickerSearch('')
         setRotateConfirm(false)
+        setUnbindConfirm(false)
+        setCreateOpen(false)
         setSelectedSeatId(null)
       }
 
@@ -2455,14 +2499,43 @@ window.__ModuleLoader__.load({
         if (ok) setRotateConfirm(false)
       }
 
+      function openCreate() {
+        setCreateLabel('')
+        setCreateRolesText('member')
+        setCreateOpen(true)
+      }
+
+      async function createSeat(event) {
+        event.preventDefault()
+        const label = createLabel.trim()
+        const roles = parseList(createRolesText)
+        if (!label || roles.length === 0 || busy) return
+        const ok = await onCreateSeat({ label, roles })
+        if (ok) {
+          setCreateOpen(false)
+          setCreateLabel('')
+          setCreateRolesText('member')
+        }
+      }
+
+      async function unbindSelectedSeat() {
+        if (!selectedSeat || busy || selectedSeatRuns.length > 0 || selectedSeatBlockingItems.length > 0) return
+        const ok = await onUnbindSeat({ seatId: selectedSeat.id, sessionId: selectedSeat.sessionId })
+        if (ok) {
+          setUnbindConfirm(false)
+          setSelectedSeatId(null)
+        }
+      }
+
       return h('div', { className: 'smn-v3-team-page' },
         h('section', { className: 'smn-v3-card' },
           h('div', { className: 'smn-v3-card-head' },
             h('div', {},
               h('h2', { className: 'smn-v3-section-title', style: { margin: 0, fontSize: '16px' } }, '团队'),
-              h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '选择普通 DSH 会话并绑定为席位；角色与容量在席位详情中维护。')),
+              h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '选择或新建普通 DSH 会话绑定为席位；角色与容量在席位详情中维护。解绑保留席位记录与会话历史。')),
             h('div', { className: 'smn-v3-card-actions' },
               h('button', { type: 'button', className: 'smn-btn primary', disabled: busy, onClick: () => setPickerOpen(true) }, '选择会话'),
+              h('button', { type: 'button', className: 'smn-btn', disabled: busy, onClick: openCreate }, '新建会话'),
               h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy || loading, onClick: onRefresh }, loading ? '刷新中…' : '刷新'))),
           h('form', { className: 'smn-v3-team-bind', onSubmit: bindSeat },
             h('div', { className: 'smn-v3-team-session' },
@@ -2483,7 +2556,7 @@ window.__ModuleLoader__.load({
               h('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-end' } },
                 h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !selectedSessionId || !seatLabel.trim() || parseList(rolesText).length === 0 }, '绑定席位'))),
             sessionsLoading ? h('p', { className: 'smn-v3-empty' }, '正在读取 DSH 会话…') : null,
-            !sessionsLoading && !sessionsError && sessionItems.length === 0
+            !sessionsLoading && !sessionsError && candidates.length === 0
               ? h('p', { className: 'smn-v3-empty' }, '当前没有可绑定的普通 DSH 会话。')
               : null)),
         h('section', { className: 'smn-v3-card' },
@@ -2496,7 +2569,7 @@ window.__ModuleLoader__.load({
               h('option', { value: 'all' }, '全部角色'),
               roleChoices.map(role => h('option', { key: role, value: role }, role)))),
           filteredSeats.length === 0
-            ? h('p', { className: 'smn-v3-empty' }, seats.length === 0 ? '还没有席位。点击“选择会话”绑定第一个席位。' : '没有符合筛选条件的席位。')
+            ? h('p', { className: 'smn-v3-empty' }, seats.length === 0 ? '还没有席位。点击“选择会话”或“新建会话”创建第一个席位。' : '没有符合筛选条件的席位。')
             : filteredSeats.map(seat => {
                 const session = sessionById.get(seat.sessionId)
                 return h('button', {
@@ -2526,7 +2599,7 @@ window.__ModuleLoader__.load({
                 h('div', { style: { minWidth: 0 } },
                   h('div', { className: 'smn-v3-card-hint' }, '团队 / 选择会话'),
                   h('h2', { id: 'smn-team-picker-title', className: 'smn-v3-drawer-title' }, '选择普通 DSH 会话'),
-                  h('p', { className: 'smn-v3-drawer-sub' }, '只列出普通会话；已被本项目绑定的会话不能重复选择，父级/来源会话不会出现在列表。')),
+                  h('p', { className: 'smn-v3-drawer-sub' }, '只列出普通会话；已在本项目或其他项目绑定的会话会标注并禁止选择，父级/来源会话不会出现在列表。')),
                 h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, autoFocus: true, onClick: closeOverlay }, '关闭')),
               h('div', { className: 'smn-v3-drawer-body' },
                 h('input', { className: 'smn-input', style: { width: '100%', minHeight: '36px' }, type: 'search', value: pickerSearch, placeholder: '搜索会话标题或 ID', 'aria-label': '搜索会话', onChange: event => setPickerSearch(event.target.value) }),
@@ -2535,22 +2608,49 @@ window.__ModuleLoader__.load({
                   : filteredCandidates.length === 0
                     ? h('p', { className: 'smn-v3-empty' }, candidates.length === 0 ? '当前 DSH 中没有可绑定的普通会话。先在 DSH 中新建一个会话，再回到这里刷新。' : '没有匹配的会话。')
                     : h('div', { className: 'smn-v3-picker-list' }, filteredCandidates.map(session => {
-                        const bound = boundSessionIds.has(session.sessionId)
+                        const bindingInfo = sessionBindingInfo(session)
                         return h('button', {
                           key: session.sessionId,
                           type: 'button',
                           className: 'smn-v3-drawer-item',
-                          disabled: bound || busy,
+                          disabled: bindingInfo.unavailable !== null || busy,
                           onClick: () => selectSession(session),
                         },
-                        h('span', { className: 'smn-v3-drawer-item-tag' }, bound ? '已绑定' : '选择'),
+                        h('span', { className: 'smn-v3-drawer-item-tag' }, bindingInfo.tag),
                         h('span', { className: 'smn-v3-drawer-item-main' },
                           h('span', { className: 'smn-v3-drawer-item-title' }, sessionTitle(session) || '未命名会话'),
                           h('span', { className: 'smn-v3-drawer-item-meta' },
                             shortSessionId(session.sessionId)
                             + (session.running ? ' · 运行中' : '')
-                            + (bound ? ' · 已在本项目绑定' : ''))))
+                            + (bindingInfo.note ? ' · ' + bindingInfo.note : ''))))
                       })))))
+          : null,
+        createOpen
+          ? h('div', { className: 'smn-v3-drawer-backdrop smn-team-drawer-backdrop', onClick: closeOverlay },
+              h('aside', {
+                className: 'smn-v3-drawer smn-team-drawer',
+                role: 'dialog',
+                'aria-modal': 'true',
+                'aria-labelledby': 'smn-team-create-title',
+                onClick: event => event.stopPropagation(),
+              },
+              h('div', { className: 'smn-v3-drawer-head' },
+                h('div', { style: { minWidth: 0 } },
+                  h('div', { className: 'smn-v3-card-hint' }, '团队 / 新建会话'),
+                  h('h2', { id: 'smn-team-create-title', className: 'smn-v3-drawer-title' }, '新建普通 DSH 会话'),
+                  h('p', { className: 'smn-v3-drawer-sub' }, '在项目工作区创建一个新的普通顶层会话（使用 DSH 默认预设），成功后立即绑定为席位；不是 Fork 或子 Agent。绑定失败时新会话会被自动归档清理。')),
+                h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, autoFocus: true, onClick: closeOverlay }, '关闭')),
+              h('div', { className: 'smn-v3-drawer-body' },
+                h('form', { className: 'smn-v3-form-card', onSubmit: createSeat },
+                  h('div', { className: 'smn-v3-form-grid' },
+                    h('label', { className: 'smn-project-field' },
+                      h('span', { className: 'smn-project-field-label' }, '席位名称'),
+                      h('input', { className: 'smn-input', value: createLabel, maxLength: 80, disabled: busy, placeholder: '例如：后端 3', 'aria-label': '新会话席位名称', onChange: event => setCreateLabel(event.target.value) })),
+                    h('label', { className: 'smn-project-field' },
+                      h('span', { className: 'smn-project-field-label' }, '角色（逗号分隔）'),
+                      h('input', { className: 'smn-input', value: createRolesText, maxLength: 200, disabled: busy, placeholder: 'backend, review', 'aria-label': '新会话席位角色', onChange: event => setCreateRolesText(event.target.value) })),
+                    h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !createLabel.trim() || parseList(createRolesText).length === 0 }, '创建并绑定'))),
+                h('p', { className: 'smn-v3-empty' }, '新会话使用项目工作区与 DSH 默认预设；创建后可在席位详情中继续调整角色和容量。'))))
           : null,
         selectedSeat
           ? h('div', { className: 'smn-v3-drawer-backdrop smn-team-drawer-backdrop', onClick: closeOverlay },
@@ -2618,6 +2718,32 @@ window.__ModuleLoader__.load({
                         }, '换新会话继续'),
                         selectedSeatRuns.length > 0
                           ? h('span', { className: 'smn-muted' }, '当前有活动 Run，需等待结束后才能换新。')
+                          : null)),
+                h('div', { className: 'smn-v3-drawer-section' },
+                  h('div', { className: 'smn-v3-drawer-section-head' },
+                    h('span', null, '解绑席位'),
+                    h('span', null, '保留记录')),
+                  h('p', { className: 'smn-v3-empty' }, '解绑后该席位不再接收新工作，会话的矩阵工具会注销；席位记录、会话与历史任务保留用于审计。当前有活动 Run 或未完成工作项引用时不能解绑。'),
+                  selectedSeatBlockingItems.length > 0
+                    ? h('p', { className: 'smn-muted' }, '仍有关联的未完成工作项 ' + selectedSeatBlockingItems.length + ' 项，请先完成、取消或重新分派。')
+                    : null,
+                  unbindConfirm
+                    ? h('div', { className: 'smn-wb-inbox-confirm', role: 'group', 'aria-label': '确认解绑席位' },
+                        h('span', { className: 'smn-wb-hint' }, '确认解绑席位「' + selectedSeat.label + '」？会话与历史保留，矩阵工具会注销。'),
+                        h('button', { type: 'button', className: 'smn-btn', disabled: busy, onClick: () => { void unbindSelectedSeat() } }, '确认解绑'),
+                        h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, onClick: () => setUnbindConfirm(false) }, '取消'))
+                    : h('div', { className: 'smn-v3-card-actions' },
+                        h('button', {
+                          type: 'button',
+                          className: 'smn-btn',
+                          disabled: busy || selectedSeatRuns.length > 0 || selectedSeatBlockingItems.length > 0,
+                          title: selectedSeatRuns.length > 0
+                            ? '请等待当前运行结束后再解绑'
+                            : (selectedSeatBlockingItems.length > 0 ? '请先处理关联的未完成工作项' : undefined),
+                          onClick: () => setUnbindConfirm(true),
+                        }, '解绑席位'),
+                        selectedSeatRuns.length > 0
+                          ? h('span', { className: 'smn-muted' }, '当前有活动 Run，需等待结束后才能解绑。')
                           : null)),
                 (selectedSeat.sessionHistory ?? []).length > 0
                   ? h('div', { className: 'smn-v3-drawer-section' },
@@ -4539,12 +4665,13 @@ window.__ModuleLoader__.load({
       const page = core.page ?? null
       const objectives = sortByCreatedAt(Object.values(snapshot.objectives ?? {}))
       const workItems = sortByCreatedAt(Object.values(snapshot.workItems ?? {}))
-      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const allSeats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const seats = allSeats.filter(seat => seat.state !== 'removed')
       const runs = sortByCreatedAt(Object.values(snapshot.runs ?? {}))
       const outbox = core.outbox ?? []
       const workItemsById = new Map(Object.entries(snapshot.relatedWorkItems ?? {}))
       for (const item of workItems) workItemsById.set(item.id, item)
-      const seatsById = new Map(seats.map(seat => [seat.id, seat]))
+      const seatsById = new Map(allSeats.map(seat => [seat.id, seat]))
       const runsById = new Map(runs.map(run => [run.id, run]))
       const verdicts = snapshot.verdicts ?? {}
       const exceptions = sortByCreatedAt(Object.values(snapshot.exceptions ?? {}))
@@ -4903,7 +5030,8 @@ window.__ModuleLoader__.load({
       const project = core.project ?? snapshot.project ?? null
       const schedule = project?.schedule === 'paused' ? 'paused' : 'running'
       const constraints = snapshot.project?.constraints ?? []
-      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const allSeats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const seats = allSeats.filter(seat => seat.state !== 'removed')
       const controlsBusy = busy || loading
       const policyPanel = h(PolicyPanel, {
         policy: snapshot.policy ?? {},
@@ -5425,6 +5553,22 @@ window.__ModuleLoader__.load({
           roles: data.roles,
           capacity: { maxRuns: 1 },
         }, '席位已绑定。')
+      }
+
+      async function createSeat(data) {
+        return submitCore('seat.create', {
+          label: data.label,
+          roles: data.roles,
+          capacity: { maxRuns: 1 },
+        }, '已创建新会话并绑定席位。')
+      }
+
+      async function unbindSeat(data) {
+        return submitCore('seat.unbind', {
+          seatId: data.seatId,
+          sessionId: data.sessionId,
+          reason: 'owner',
+        }, '席位已解绑；会话与历史记录保留。')
       }
 
       async function assignWorkItem(itemId, seatId) {
@@ -5965,6 +6109,8 @@ window.__ModuleLoader__.load({
                     onBindSeat: bindSeat,
                     onUpdateSeat: updateSeat,
                     onRotateSeat: rotateSeat,
+                    onCreateSeat: createSeat,
+                    onUnbindSeat: unbindSeat,
                     onRefresh: refreshCore,
                   }))
               : h('div', { id: 'smn-panel-settings', role: 'tabpanel', 'aria-labelledby': 'smn-tab-settings' },

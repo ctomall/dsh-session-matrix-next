@@ -439,3 +439,44 @@ test('DshSessionAdapter reads passive projections and tolerates a controller wit
   const older = new DshSessionAdapter(makeController())
   assert.equal(await older.projections({ sessionId: 'session_1' }), null)
 })
+
+test('DshSessionAdapter archives sessions through the optional workspace service', async () => {
+  const noop = async () => ({})
+  const controller = {
+    create: noop,
+    prompt: noop,
+    resumeQueue: noop,
+    state: noop,
+    wait: noop,
+    cancel: noop,
+    list: noop,
+    events: noop,
+  }
+  const calls = []
+  const registry = {
+    archivedSessionIds: ['session_archived'],
+    async archiveSession(sessionId, options) {
+      calls.push({ sessionId, options })
+      if (sessionId === 'session_missing') {
+        const error = new Error('missing session')
+        error.name = 'WorkspaceUnknownSessionError'
+        throw error
+      }
+    },
+  }
+  const adapter = new DshSessionAdapter(controller, { workspaceRegistry: registry })
+  assert.deepEqual(await adapter.archivedSessionIds(), ['session_archived'])
+  const archived = await adapter.archiveSession('session_1', { stopActivity: true })
+  assert.deepEqual(archived, { archived: true, via: 'workspaceRegistry' })
+  assert.deepEqual(calls[0], { sessionId: 'session_1', options: { stopActivity: true } })
+  await assert.rejects(
+    () => adapter.archiveSession('session_missing'),
+    error => error.code === 'session_not_found',
+  )
+  const bare = new DshSessionAdapter(controller)
+  assert.deepEqual(await bare.archivedSessionIds(), [])
+  await assert.rejects(
+    () => bare.archiveSession('session_1'),
+    error => error.code === 'session_archive_unavailable',
+  )
+})

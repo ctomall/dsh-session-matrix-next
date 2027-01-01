@@ -15,6 +15,8 @@ const EVENT_TITLES = Object.freeze({
   'plan.rejected': '计划被拒绝',
   'seat.bound': '席位已绑定',
   'seat.rolesUpdated': '席位已更新',
+  'seat.rotated': '席位已换新会话',
+  'seat.unbound': '席位已解绑',
   'workItem.created': '工作项已创建',
   'workItem.ready': '工作项已就绪',
   'workItem.gateRequired': '等待人工门禁',
@@ -229,6 +231,14 @@ function summarizeEvent(snapshot, event) {
       const roles = Array.isArray(rolesValue) ? '角色 ' + rolesValue.join(', ') : ''
       return [seat?.label ?? asText(payload.seatId), roles].filter(Boolean).join(' · ')
     }
+    case 'seat.rotated': {
+      const seat = snapshot.seats?.[payload.seatId]
+      return [seat?.label ?? asText(payload.seatId), '已换新会话'].filter(Boolean).join(' · ')
+    }
+    case 'seat.unbound': {
+      const seat = snapshot.seats?.[payload.seatId]
+      return [seat?.label ?? asText(payload.seatId), '已解绑'].filter(Boolean).join(' · ')
+    }
     case 'workItem.created':
     case 'workItem.ready':
     case 'workItem.gateRequired':
@@ -377,7 +387,7 @@ function scheduleView(snapshot) {
     pausedAt: project.pausedAt ?? null,
     pauseReason: project.pauseReason ?? null,
     assignmentMode: snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto',
-    quarantinedSeats: seats.filter(seat => seat.quarantined === true).length,
+    quarantinedSeats: seats.filter(seat => seat.state === 'bound' && seat.quarantined === true).length,
   }
 }
 

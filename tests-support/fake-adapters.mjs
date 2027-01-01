@@ -45,6 +45,7 @@ export class FakeStorageDomain {
 export class FakeSessionAdapter {
   constructor() {
     this.sessions = new Map()
+    this.archivedIds = new Set()
     this.calls = []
     this.nextSessionId = 1
     this.nextPromptId = 1
@@ -118,6 +119,29 @@ export class FakeSessionAdapter {
         ...(session.cwd === undefined ? {} : { cwd: session.cwd }),
       })),
     }
+  }
+
+  async archiveSession(sessionId, { stopActivity = false } = {}) {
+    this.calls.push({ method: 'archiveSession', sessionId, stopActivity })
+    const session = this.sessions.get(sessionId)
+    if (session === undefined) {
+      const error = new Error('session not found: ' + sessionId)
+      error.code = 'session_not_found'
+      throw error
+    }
+    if (!stopActivity && session.state.running) {
+      const error = new Error('session is active: ' + sessionId)
+      error.code = 'workspace/session-active'
+      throw error
+    }
+    this.archivedIds.add(sessionId)
+    if (stopActivity) session.state = { ...session.state, running: false }
+    return { archived: true }
+  }
+
+  async archivedSessionIds() {
+    this.calls.push({ method: 'archivedSessionIds' })
+    return [...this.archivedIds]
   }
 
   async projections({ sessionId } = {}) {

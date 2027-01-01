@@ -14,8 +14,10 @@ import { planAutoSeatCreation } from '../domain/model.js'
 
 export const PROJECT_REGISTRY_FORMAT = 'smn-project-registry/1'
 export const SESSION_DIRECTORY_FORMAT = 'smn-session-directory/1'
+export const SESSION_CREATIONS_FORMAT = 'smn-session-creations/1'
 export const PROJECT_REGISTRY_KEY = 'registry/projects'
 export const SESSION_DIRECTORY_KEY = 'registry/session-bindings'
+export const SESSION_CREATIONS_KEY = 'registry/session-creations'
 export const DEFAULT_MAX_PROJECTS = 20
 export const MAX_PROJECT_NAME_LENGTH = 120
 
@@ -46,6 +48,116 @@ function summarizeDirectory(directory) {
     bound: bindings.filter(binding => binding.status === 'bound').length,
     conflicts: bindings.filter(binding => binding.status === 'conflict').length,
   }
+}
+
+function operationEventPayload(record, eventType) {
+  const event = record?.events?.find(item => item.type === eventType)
+  return event?.payload ?? null
+}
+
+function operationConflict(command, record, detail) {
+  return new CommandError('operation_conflict', 'operationId 已被另一条不同的席位命令使用。', {
+    operationId: command.operationId,
+    type: record?.publicResult?.type ?? null,
+    ...detail,
+  })
+}
+
+function replaySeatCreate(command, record) {
+  if (record.publicResult.type !== 'seat.create') {
+    throw operationConflict(command, record)
+  }
+  const payload = operationEventPayload(record, 'seat.bound')
+  if (payload !== null) {
+    const input = command.payload ?? {}
+    const label = typeof input.label === 'string' ? input.label.trim() : input.label
+    const roles = Array.isArray(input.roles)
+      ? input.roles.map(role => typeof role === 'string' ? role.trim() : role)
+      : input.roles
+    const maxRuns = input.capacity?.maxRuns ?? 1
+    const seatId = typeof input.seatId === 'string' ? input.seatId.trim() : input.seatId
+    if (
+      payload.label !== label
+      || stableStringify(payload.roles) !== stableStringify(roles)
+      || (payload.capacity?.maxRuns ?? 1) !== maxRuns
+      || (seatId !== undefined && seatId !== payload.seatId)
+    ) {
+      throw operationConflict(command, record, { seatId: payload.seatId ?? null })
+    }
+  }
+  return record.publicResult
+}
+
+function replaySeatRotate(command, record) {
+  if (record.publicResult.type !== 'seat.rotate') {
+    throw operationConflict(command, record)
+  }
+  const payload = operationEventPayload(record, 'seat.rotated')
+  if (payload !== null) {
+    const input = command.payload ?? {}
+    const seatId = typeof input.seatId === 'string' ? input.seatId.trim() : input.seatId
+    const expectedSessionId = typeof input.expectedSessionId === 'string' && input.expectedSessionId.length > 0
+      ? input.expectedSessionId
+      : null
+    const reason = typeof input.reason === 'string' && input.reason.trim().length > 0
+      ? input.reason.trim()
+      : 'manual'
+    if (
+      payload.seatId !== seatId
+      || (expectedSessionId !== null && payload.fromSessionId !== expectedSessionId)
+      || (payload.reason ?? 'manual') !== reason
+    ) {
+      throw operationConflict(command, record, { seatId: payload.seatId ?? null })
+    }
+  }
+  return record.publicResult
+}
+
+function replaySeatUnbind(command, record) {
+  if (record.publicResult.type !== 'seat.unbind') {
+    throw operationConflict(command, record)
+  }
+  const payload = operationEventPayload(record, 'seat.unbound')
+  const input = command.payload ?? {}
+  const seatId = typeof input.seatId === 'string' ? input.seatId.trim() : input.seatId
+  if (payload !== null && payload.seatId !== seatId) {
+    throw operationConflict(command, record, { seatId: payload.seatId ?? null })
+  }
+  return record.publicResult
+}
+
+function normalizeSeatCreateInput(snapshot, payload) {
+  assert(isPlainObject(payload), 'invalid_payload', 'seat.create 参数必须是对象。')
+  assert(payload.sessionId === undefined, 'invalid_payload', 'seat.create 的会话 ID 由 Host 生成，不能由调用方指定。')
+  const label = typeof payload.label === 'string' ? payload.label.trim() : ''
+  assert(label.length > 0, 'invalid_payload', '席位标签必须是非空字符串。')
+  assert(Array.isArray(payload.roles), 'invalid_payload', '席位角色必须是数组。')
+  const roles = payload.roles.map(role => typeof role === 'string' ? role.trim() : role)
+  assert(roles.length > 0, 'invalid_payload', '席位至少需要一个角色。')
+  assert(roles.every(role => typeof role === 'string' && role.length > 0), 'invalid_payload', '席位角色必须是非空字符串。')
+  assert(new Set(roles).size === roles.length, 'invalid_payload', '席位角色不能重复。')
+  const catalog = new Set((snapshot.project?.roleCatalog ?? []).map(role => role.id))
+  for (const role of roles) {
+    assert(catalog.has(role), 'role_not_found', '角色不在项目角色目录中：' + role)
+  }
+  const capacity = payload.capacity ?? { maxRuns: 1 }
+  assert(isPlainObject(capacity), 'invalid_payload', '席位容量必须是对象。')
+  const maxRuns = capacity.maxRuns ?? 1
+  assert(Number.isSafeInteger(maxRuns) && maxRuns > 0, 'invalid_payload', '席位容量 maxRuns 必须是正整数。')
+  let seatId = null
+  if (payload.seatId !== undefined) {
+    assert(
+      typeof payload.seatId === 'string' && payload.seatId.trim().length > 0,
+      'invalid_payload',
+      '席位 ID 必须是非空字符串。',
+    )
+    seatId = payload.seatId.trim()
+  }
+  return { label, roles, capacity: { maxRuns }, seatId }
+}
+
+function newSeatId() {
+  return 'seat_' + randomUUID().replaceAll('-', '').slice(0, 20)
 }
 
 /**
@@ -111,6 +223,7 @@ export class ProjectHub {
     this.runtimes = new Map()
     this.registry = null
     this.directory = { format: SESSION_DIRECTORY_FORMAT, schemaVersion: 1, bindings: {}, updatedAt: null }
+    this.creationJournal = { format: SESSION_CREATIONS_FORMAT, schemaVersion: 1, entries: {}, updatedAt: null }
     this.registryQueue = Promise.resolve()
     this.bindQueue = Promise.resolve()
     this.provisioning = new Set()
@@ -147,6 +260,8 @@ export class ProjectHub {
       if (registry.changed || this.registryDirty) await this.persistRegistry()
       this.registryDirty = false
       await this.reconcileDirectory()
+      this.creationJournal = await this.readExistingCreationJournal()
+      await this.reconcileSessionCreations()
     } catch (error) {
       await this.close().catch(() => {})
       throw error
@@ -369,6 +484,233 @@ export class ProjectHub {
   async persistDirectory() {
     assert(this.storage !== null, 'core_unavailable', '项目 Hub 尚未打开。')
     await this.storage.write(SESSION_DIRECTORY_KEY, structuredClone(this.directory))
+  }
+
+  async readExistingCreationJournal() {
+    const raw = await this.storage.read(SESSION_CREATIONS_KEY)
+    if (raw === undefined || raw === null) {
+      return { format: SESSION_CREATIONS_FORMAT, schemaVersion: 1, entries: {}, updatedAt: this.clock() }
+    }
+    assert(isPlainObject(raw), 'invalid_session_creations', '会话创建日志必须是对象。')
+    assert(
+      raw.format === SESSION_CREATIONS_FORMAT && raw.schemaVersion <= 1,
+      'schema_too_new',
+      '会话创建日志由更高版本或未知格式写入，当前仅支持 ' + SESSION_CREATIONS_FORMAT + '。',
+    )
+    assert(raw.schemaVersion === 1 && isPlainObject(raw.entries), 'invalid_session_creations', '会话创建日志格式无效。')
+    return {
+      format: SESSION_CREATIONS_FORMAT,
+      schemaVersion: 1,
+      entries: structuredClone(raw.entries),
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+    }
+  }
+
+  async persistCreationJournal() {
+    assert(this.storage !== null, 'core_unavailable', '项目 Hub 尚未打开。')
+    this.creationJournal.updatedAt = this.clock()
+    await this.storage.write(SESSION_CREATIONS_KEY, structuredClone(this.creationJournal))
+  }
+
+  async writeCreationEntry(entry) {
+    const previous = this.creationJournal.entries[entry.operationId]
+    this.creationJournal.entries[entry.operationId] = { ...entry, updatedAt: this.clock() }
+    try {
+      await this.persistCreationJournal()
+    } catch (error) {
+      if (previous === undefined) delete this.creationJournal.entries[entry.operationId]
+      else this.creationJournal.entries[entry.operationId] = previous
+      throw new CommandError('session_create_failed', '无法记录会话创建意图：' + (error?.message ?? error), {
+        operationId: entry.operationId,
+        seatId: entry.seatId ?? null,
+      })
+    }
+  }
+
+  async removeCreationEntry(operationId, { persist = true } = {}) {
+    if (this.creationJournal.entries[operationId] === undefined) return
+    delete this.creationJournal.entries[operationId]
+    if (!persist) return
+    try {
+      await this.persistCreationJournal()
+    } catch (error) {
+      this.structuredLogger?.warn?.('hub', 'session.creation_journal_persist_failed', {
+        operationId,
+        code: error?.code ?? null,
+      })
+    }
+  }
+
+  creationJournalSummary() {
+    const entries = Object.values(this.creationJournal?.entries ?? {})
+    return {
+      total: entries.length,
+      cleanupFailed: entries.filter(entry => (
+        entry?.cleanupFailedAt !== undefined && entry?.cleanupFailedAt !== null
+      )).length,
+    }
+  }
+
+  /**
+   * Remove a session this host created for a seat but could not bind. DSH has
+   * no hard delete, so the orphan is archived (stopping any accidental work)
+   * and its creation journal entry is kept until archiving succeeds.
+   */
+  async cleanupCreatedSession(entry) {
+    if (typeof entry?.sessionId !== 'string' || entry.sessionId.length === 0) return true
+    if (typeof this.sessions.archiveSession !== 'function') {
+      this.structuredLogger?.warn?.('hub', 'session.creation_cleanup_unavailable', {
+        projectId: entry.projectId ?? null,
+        seatId: entry.seatId ?? null,
+      })
+      return false
+    }
+    try {
+      await this.sessions.archiveSession(entry.sessionId, { stopActivity: true })
+    } catch (error) {
+      if (error?.code === 'session_not_found') {
+        this.structuredLogger?.info?.('hub', 'session.creation_missing', {
+          projectId: entry.projectId ?? null,
+          seatId: entry.seatId ?? null,
+          sessionId: entry.sessionId,
+        })
+        return true
+      }
+      this.structuredLogger?.warn?.('hub', 'session.creation_cleanup_failed', {
+        projectId: entry.projectId ?? null,
+        seatId: entry.seatId ?? null,
+        sessionId: entry.sessionId,
+        code: error?.code ?? null,
+        message: error?.message ?? String(error),
+      })
+      return false
+    }
+    this.structuredLogger?.info?.('hub', 'session.creation_cleaned', {
+      projectId: entry.projectId ?? null,
+      seatId: entry.seatId ?? null,
+      sessionId: entry.sessionId,
+      origin: entry.origin ?? null,
+    })
+    return true
+  }
+
+  async cleanupCreationEntry(operationId) {
+    const entry = this.creationJournal.entries[operationId]
+    if (entry === undefined) return true
+    const cleaned = await this.cleanupCreatedSession(entry)
+    if (!cleaned) {
+      this.creationJournal.entries[operationId] = { ...entry, cleanupFailedAt: this.clock() }
+      try { await this.persistCreationJournal() } catch {}
+      return false
+    }
+    await this.removeCreationEntry(operationId)
+    return true
+  }
+
+  /**
+   * Recover creation intents left by a crash. A committed seat.create or
+   * seat.rotate operation owns its session and the intent is dropped; every
+   * other intent is an orphan and is archived. Runs during open() before
+   * project workers start.
+   */
+  async reconcileSessionCreations() {
+    const entries = Object.values(this.creationJournal.entries)
+    if (entries.length === 0) return
+    let changed = false
+    for (const entry of entries) {
+      const runtime = this.runtimes.get(entry.projectId)
+      const record = runtime === undefined ? null : runtime.core.operationRecord(entry.operationId)
+      const expectedEventType = entry.operationType === 'seat.rotate' ? 'seat.rotated' : 'seat.bound'
+      const event = record?.events?.find(item => item.type === expectedEventType)
+      const committed = record !== null
+        && record.publicResult.type === entry.operationType
+        && (event === undefined || event.payload?.sessionId === entry.sessionId)
+      if (committed) {
+        delete this.creationJournal.entries[entry.operationId]
+        changed = true
+        continue
+      }
+      const cleaned = await this.cleanupCreatedSession(entry)
+      if (cleaned) {
+        delete this.creationJournal.entries[entry.operationId]
+        changed = true
+      } else if (entry.cleanupFailedAt === undefined || entry.cleanupFailedAt === null) {
+        this.creationJournal.entries[entry.operationId] = { ...entry, cleanupFailedAt: this.clock() }
+        changed = true
+      }
+    }
+    if (changed) {
+      try {
+        await this.persistCreationJournal()
+      } catch (error) {
+        this.structuredLogger?.warn?.('hub', 'session.creation_reconcile_persist_failed', {
+          code: error?.code ?? null,
+        })
+      }
+    }
+  }
+
+  /**
+   * Make the cross-project session directory match the seat's current bound
+   * session. Older bindings of the same seat are removed; a conflicting or
+   * other-project binding is never overwritten.
+   */
+  async syncSeatBinding(projectId, seatId) {
+    if (typeof seatId !== 'string' || seatId.length === 0) return null
+    const runtime = this.runtimes.get(projectId)
+    if (runtime === undefined) return null
+    const boot = await runtime.core.bootstrap()
+    const seat = boot.snapshot.seats?.[seatId]
+    let changed = false
+    for (const [sessionId, binding] of Object.entries(this.directory.bindings)) {
+      if (
+        binding?.status === 'bound'
+        && binding.projectId === projectId
+        && binding.seatId === seatId
+        && !(seat?.state === 'bound' && seat.sessionId === sessionId)
+      ) {
+        delete this.directory.bindings[sessionId]
+        changed = true
+      }
+    }
+    if (seat?.state === 'bound' && typeof seat.sessionId === 'string' && seat.sessionId.length > 0) {
+      const existing = this.directory.bindings[seat.sessionId]
+      const same = existing?.status === 'bound'
+        && existing.projectId === projectId
+        && existing.seatId === seatId
+      if (!same) {
+        if (existing === undefined) {
+          this.directory.bindings[seat.sessionId] = {
+            status: 'bound',
+            projectId,
+            seatId,
+            updatedAt: this.clock(),
+          }
+          changed = true
+        } else {
+          this.structuredLogger?.warn?.('hub', 'directory.sync_skipped', {
+            projectId,
+            seatId,
+            sessionId: seat.sessionId,
+            existingStatus: existing.status,
+            existingProjectId: existing.projectId ?? null,
+          })
+        }
+      }
+    }
+    if (changed) {
+      this.directory.updatedAt = this.clock()
+      try {
+        await this.persistDirectory()
+      } catch (error) {
+        this.structuredLogger?.warn?.('hub', 'directory.persist_failed', {
+          projectId,
+          seatId,
+          code: error?.code ?? null,
+        })
+      }
+    }
+    return seat ?? null
   }
 
   getRuntime(projectId) {
@@ -613,7 +955,46 @@ export class ProjectHub {
   }
 
   async listSessions() {
-    return this.sessions.listSessions()
+    const raw = await this.sessions.listSessions()
+    let archivedIds = []
+    if (typeof this.sessions.archivedSessionIds === 'function') {
+      try {
+        archivedIds = await this.sessions.archivedSessionIds()
+      } catch (error) {
+        this.structuredLogger?.warn?.('hub', 'session.archived_ids_failed', {
+          code: error?.code ?? null,
+        })
+      }
+    }
+    const archived = new Set(Array.isArray(archivedIds) ? archivedIds : [])
+    const projectNames = new Map(this.registry.projects.map(project => [project.id, project.name]))
+    const items = (Array.isArray(raw?.items) ? raw.items : []).map(session => {
+      const binding = this.directory.bindings?.[session?.sessionId]
+      let matrixBinding = null
+      if (binding?.status === 'bound') {
+        matrixBinding = {
+          status: 'bound',
+          projectId: binding.projectId,
+          projectName: projectNames.get(binding.projectId) ?? binding.projectId,
+          seatId: binding.seatId,
+        }
+      } else if (binding?.status === 'conflict') {
+        matrixBinding = {
+          status: 'conflict',
+          projects: (binding.projects ?? []).map(item => ({
+            projectId: item.projectId,
+            projectName: projectNames.get(item.projectId) ?? item.projectId,
+            seatId: item.seatId,
+          })),
+        }
+      }
+      return {
+        ...session,
+        archived: archived.has(session.sessionId),
+        matrixBinding,
+      }
+    })
+    return { ...(raw ?? {}), items }
   }
 
   async sessionWork(sessionId, projectId) {
@@ -642,6 +1023,7 @@ export class ProjectHub {
         projectCount: this.registry.projects.length,
         maxProjects: this.maxProjects,
         sessionDirectory: summarizeDirectory(this.directory),
+        sessionCreations: this.creationJournalSummary(),
       },
     }
   }
@@ -652,6 +1034,12 @@ export class ProjectHub {
     }
     if (command !== null && typeof command === 'object' && command.type === 'seat.rotate') {
       return this.submitSeatRotate(command, projectId)
+    }
+    if (command !== null && typeof command === 'object' && command.type === 'seat.create') {
+      return this.submitSeatCreate(command, projectId)
+    }
+    if (command !== null && typeof command === 'object' && command.type === 'seat.unbind') {
+      return this.submitSeatUnbind(command, projectId)
     }
     const runtime = this.getRuntime(projectId)
     const result = await runtime.core.submitCommand(command)
@@ -720,8 +1108,8 @@ export class ProjectHub {
    * Create ordinary top-level sessions as seats only when the opt-in
    * sessions.autoCreateSeats policy allows it and a ready item has no capable
    * member at all (role shortage, not capacity exhaustion). Each created seat
-   * goes through the normal seat.bind path so the cross-project session
-   * directory and auto-assignment stay authoritative.
+   * goes through the seat.create path so the creation journal, archive
+   * compensation, cross-project directory and auto-assignment stay consistent.
    */
   async provisionAutoSeats(projectId) {
     if (this.provisioning.has(projectId)) return
@@ -732,25 +1120,6 @@ export class ProjectHub {
         const boot = await runtime.core.bootstrap()
         const [plan] = planAutoSeatCreation(boot.snapshot)
         if (plan === undefined) break
-        const request = {}
-        if (typeof runtime.entry.rootPath === 'string' && runtime.entry.rootPath.trim().length > 0) {
-          request.cwd = runtime.entry.rootPath
-        }
-        let created
-        try {
-          created = await this.sessions.createSession(request)
-        } catch (error) {
-          this.structuredLogger?.warn?.('hub', 'auto_seat.session_create_failed', {
-            projectId,
-            roleId: plan.roleId,
-            code: error?.code ?? null,
-          })
-          break
-        }
-        if (typeof created?.sessionId !== 'string' || created.sessionId.length === 0) {
-          this.structuredLogger?.warn?.('hub', 'auto_seat.invalid_session', { projectId, roleId: plan.roleId })
-          break
-        }
         const existingLabels = new Set(Object.values(boot.snapshot.seats ?? {}).map(seat => seat.label))
         let label = '自动 · ' + plan.roleId
         let suffix = 2
@@ -760,13 +1129,12 @@ export class ProjectHub {
         }
         const seatId = 'seat_auto_' + randomUUID().replaceAll('-', '').slice(0, 20)
         try {
-          await this.submitSeatBind({
-            type: 'seat.bind',
+          await this.submitSeatCreate({
+            type: 'seat.create',
             operationId: 'auto-seat:' + randomUUID(),
             expectedRevision: boot.revision,
             payload: {
               seatId,
-              sessionId: created.sessionId,
               label,
               roles: [plan.roleId],
               capacity: { maxRuns: 1 },
@@ -779,7 +1147,7 @@ export class ProjectHub {
             workItemId: plan.workItemId,
           })
         } catch (error) {
-          this.structuredLogger?.warn?.('hub', 'auto_seat.bind_failed', {
+          this.structuredLogger?.warn?.('hub', 'auto_seat.create_failed', {
             projectId,
             seatId,
             code: error?.code ?? null,
@@ -796,7 +1164,12 @@ export class ProjectHub {
     const run = this.bindQueue.then(async () => {
       const runtime = this.getRuntime(projectId)
       const sessionId = typeof command?.payload?.sessionId === 'string' ? command.payload.sessionId.trim() : ''
-      if (sessionId.length > 0) {
+      // A replay of an already committed bind must not fail because the
+      // directory moved on (for example after a later rotate/unbind).
+      const committed = typeof command?.operationId === 'string'
+        ? runtime.core.operationRecord(command.operationId)
+        : null
+      if (committed === null && sessionId.length > 0) {
         const existing = this.directory.bindings[sessionId]
         if (existing?.status === 'conflict') {
           throw new CommandError('session_conflict', '该会话存在跨项目绑定冲突，请先修复会话目录。', {
@@ -814,22 +1187,8 @@ export class ProjectHub {
       }
       const result = await runtime.core.submitCommand(command)
       const seatId = result?.data?.seatId
-      if (sessionId.length > 0 && typeof seatId === 'string' && seatId.length > 0) {
-        this.directory.bindings[sessionId] = {
-          status: 'bound',
-          projectId: runtime.projectId,
-          seatId,
-          updatedAt: this.clock(),
-        }
-        try {
-          await this.persistDirectory()
-        } catch (error) {
-          this.structuredLogger?.warn?.('hub', 'directory.persist_failed', {
-            projectId: runtime.projectId,
-            seatId,
-            code: error?.code ?? null,
-          })
-        }
+      if (typeof seatId === 'string' && seatId.length > 0) {
+        await this.syncSeatBinding(runtime.projectId, seatId)
       }
       // CoreService already notified seat listeners before the directory was
       // updated. Notify again so tool installation resolves the new binding.
@@ -843,13 +1202,30 @@ export class ProjectHub {
   submitSeatRotate(command, projectId) {
     const run = this.bindQueue.then(async () => {
       const runtime = this.getRuntime(projectId)
-      const seatId = typeof command?.payload?.seatId === 'string' ? command.payload.seatId.trim() : ''
-      assert(seatId.length > 0, 'invalid_command', '换新会话需要非空 seatId。')
       assert(
         typeof command.operationId === 'string' && command.operationId.trim().length > 0,
         'invalid_command',
         '换新会话需要 operationId。',
       )
+      const committed = runtime.core.operationRecord(command.operationId)
+      if (committed !== null) {
+        const result = replaySeatRotate(command, committed)
+        await this.syncSeatBinding(runtime.projectId, result.data?.seatId)
+        await this.notifySeatChange()
+        return result
+      }
+      if (this.creationJournal.entries[command.operationId] !== undefined) {
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        if (!cleaned) {
+          throw new CommandError(
+            'session_creation_pending',
+            '上一轮换新会话创建的会话尚未清理完成，请稍后重试。',
+            { seatId: command.payload?.seatId ?? null },
+          )
+        }
+      }
+      const seatId = typeof command?.payload?.seatId === 'string' ? command.payload.seatId.trim() : ''
+      assert(seatId.length > 0, 'invalid_command', '换新会话需要非空 seatId。')
       assert(
         Number.isSafeInteger(command.expectedRevision) && command.expectedRevision >= 0,
         'invalid_command',
@@ -881,27 +1257,64 @@ export class ProjectHub {
       ))
       assert(!hasActiveRun(boot.snapshot), 'active_run_exists', '席位仍有活动 Run，不能换新会话。', { seatId })
       const previousSessionId = seat.sessionId
+      const reason = typeof command.payload?.reason === 'string' && command.payload.reason.trim().length > 0
+        ? command.payload.reason.trim()
+        : 'manual'
       const request = {}
       if (typeof runtime.entry.rootPath === 'string' && runtime.entry.rootPath.trim().length > 0) {
         request.cwd = runtime.entry.rootPath
       }
+      const reservedSessionId = randomUUID()
+      const journalEntry = {
+        operationId: command.operationId,
+        projectId: runtime.projectId,
+        operationType: 'seat.rotate',
+        origin: 'rotate',
+        seatId,
+        sessionId: reservedSessionId,
+        previousSessionId,
+        requestKey: stableStringify({ seatId, expectedSessionId, reason }),
+        createdAt: this.clock(),
+      }
+      await this.writeCreationEntry(journalEntry)
       let created
       try {
-        created = await this.sessions.createSession(request)
+        created = await this.sessions.createSession({ ...request, sessionId: reservedSessionId })
       } catch (error) {
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        this.structuredLogger?.warn?.('hub', 'seat.rotate.session_create_failed', {
+          projectId: runtime.projectId,
+          seatId,
+          cleaned,
+          code: error?.code ?? null,
+        })
         throw new CommandError('session_create_failed', '创建新会话失败：' + (error?.message ?? error), { seatId })
       }
-      assert(
-        typeof created?.sessionId === 'string' && created.sessionId.length > 0,
-        'session_create_failed',
-        '创建新会话失败：DSH 未返回会话 ID。',
-        { seatId },
-      )
-      const newSessionId = created.sessionId
-      assert(newSessionId !== previousSessionId, 'session_create_failed', '创建新会话失败：返回了当前会话 ID。', { seatId })
-      const reason = typeof command.payload?.reason === 'string' && command.payload.reason.trim().length > 0
-        ? command.payload.reason.trim()
-        : 'manual'
+      if (typeof created?.sessionId !== 'string' || created.sessionId.length === 0) {
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        throw new CommandError('session_create_failed', '创建新会话失败：DSH 未返回会话 ID。', {
+          seatId,
+          cleaned,
+        })
+      }
+      let newSessionId = created.sessionId
+      if (newSessionId === previousSessionId) {
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        throw new CommandError('session_create_failed', '创建新会话失败：返回了当前会话 ID。', {
+          seatId,
+          cleaned,
+        })
+      }
+      if (newSessionId !== reservedSessionId) {
+        try {
+          await this.writeCreationEntry({ ...journalEntry, sessionId: newSessionId })
+          journalEntry.sessionId = newSessionId
+        } catch (error) {
+          await this.cleanupCreatedSession({ ...journalEntry, sessionId: newSessionId })
+          await this.removeCreationEntry(command.operationId)
+          throw error
+        }
+      }
       let expectedRevision = boot.revision
       let result
       try {
@@ -926,43 +1339,256 @@ export class ProjectHub {
           }
         }
       } catch (error) {
-        this.structuredLogger?.warn?.('hub', 'seat.rotate.unbound_session', {
+        const record = runtime.core.operationRecord(command.operationId)
+        if (record !== null && record.publicResult.type === 'seat.rotate') {
+          const event = operationEventPayload(record, 'seat.rotated')
+          if (event === null || event.sessionId === newSessionId) {
+            await this.removeCreationEntry(command.operationId)
+            await this.syncSeatBinding(runtime.projectId, seatId)
+            await this.notifySeatChange()
+            return record.publicResult
+          }
+        }
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        this.structuredLogger?.warn?.('hub', 'seat.rotate.unbound_session_cleaned', {
           projectId: runtime.projectId,
           seatId,
           sessionId: newSessionId,
+          cleaned,
           code: error?.code ?? null,
         })
         throw error
       }
-      const oldBinding = this.directory.bindings[previousSessionId]
-      if (
-        oldBinding?.status === 'bound'
-        && oldBinding.projectId === runtime.projectId
-        && oldBinding.seatId === seatId
-      ) {
-        delete this.directory.bindings[previousSessionId]
-      }
-      this.directory.bindings[newSessionId] = {
-        status: 'bound',
-        projectId: runtime.projectId,
-        seatId,
-        updatedAt: this.clock(),
-      }
-      try {
-        await this.persistDirectory()
-      } catch (error) {
-        this.structuredLogger?.warn?.('hub', 'directory.persist_failed', {
-          projectId: runtime.projectId,
-          seatId,
-          code: error?.code ?? null,
-        })
-      }
+      await this.removeCreationEntry(command.operationId)
+      await this.syncSeatBinding(runtime.projectId, seatId)
       await this.notifySeatChange()
       this.structuredLogger?.info?.('hub', 'seat.rotated', {
         projectId: runtime.projectId,
         seatId,
         previousSessionId,
         sessionId: newSessionId,
+      })
+      return result
+    })
+    this.bindQueue = run.catch(() => {})
+    return run
+  }
+
+  /**
+   * Create an ordinary DSH Session for a new seat and bind it in one owner
+   * command. The Host generates the Session id and journals the intent before
+   * calling DSH so a failed bind or process crash can archive the orphan.
+   */
+  submitSeatCreate(command, projectId) {
+    const run = this.bindQueue.then(async () => {
+      const runtime = this.getRuntime(projectId)
+      assert(
+        typeof command.operationId === 'string' && command.operationId.trim().length > 0,
+        'invalid_command',
+        '新建会话需要 operationId。',
+      )
+      assert(
+        Number.isSafeInteger(command.expectedRevision) && command.expectedRevision >= 0,
+        'invalid_command',
+        '新建会话需要 expectedRevision。',
+      )
+      const committed = runtime.core.operationRecord(command.operationId)
+      if (committed !== null) {
+        const result = replaySeatCreate(command, committed)
+        await this.syncSeatBinding(runtime.projectId, result.data?.seatId)
+        await this.notifySeatChange()
+        return result
+      }
+      if (this.creationJournal.entries[command.operationId] !== undefined) {
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        if (!cleaned) {
+          throw new CommandError(
+            'session_creation_pending',
+            '上一轮新建会话创建的会话尚未清理完成，请稍后重试。',
+            { seatId: command.payload?.seatId ?? null },
+          )
+        }
+      }
+      const boot = await runtime.core.bootstrap()
+      assert(
+        command.expectedRevision === boot.revision,
+        'stale_revision',
+        '项目版本已变化，请刷新后重试。',
+        { expectedRevision: command.expectedRevision, actualRevision: boot.revision },
+      )
+      const input = normalizeSeatCreateInput(boot.snapshot, command.payload)
+      const seatId = input.seatId ?? newSeatId()
+      assert(boot.snapshot.seats?.[seatId] === undefined, 'duplicate', '席位已存在：' + seatId, { seatId })
+      const request = {}
+      if (typeof runtime.entry.rootPath === 'string' && runtime.entry.rootPath.trim().length > 0) {
+        request.cwd = runtime.entry.rootPath
+      }
+      const reservedSessionId = randomUUID()
+      const journalEntry = {
+        operationId: command.operationId,
+        projectId: runtime.projectId,
+        operationType: 'seat.create',
+        origin: 'seat.create',
+        seatId,
+        sessionId: reservedSessionId,
+        requestKey: stableStringify({
+          seatId: input.seatId ?? null,
+          label: input.label,
+          roles: input.roles,
+          capacity: input.capacity,
+        }),
+        createdAt: this.clock(),
+      }
+      await this.writeCreationEntry(journalEntry)
+      let created
+      try {
+        created = await this.sessions.createSession({ ...request, sessionId: reservedSessionId })
+      } catch (error) {
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        this.structuredLogger?.warn?.('hub', 'seat.create.session_create_failed', {
+          projectId: runtime.projectId,
+          seatId,
+          cleaned,
+          code: error?.code ?? null,
+        })
+        throw new CommandError('session_create_failed', '创建新会话失败：' + (error?.message ?? error), { seatId })
+      }
+      if (typeof created?.sessionId !== 'string' || created.sessionId.length === 0) {
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        throw new CommandError('session_create_failed', '创建新会话失败：DSH 未返回会话 ID。', {
+          seatId,
+          cleaned,
+        })
+      }
+      let newSessionId = created.sessionId
+      if (newSessionId !== reservedSessionId) {
+        try {
+          await this.writeCreationEntry({ ...journalEntry, sessionId: newSessionId })
+          journalEntry.sessionId = newSessionId
+        } catch (error) {
+          await this.cleanupCreatedSession({ ...journalEntry, sessionId: newSessionId })
+          await this.removeCreationEntry(command.operationId)
+          throw error
+        }
+      }
+      const payload = {
+        seatId,
+        sessionId: newSessionId,
+        label: input.label,
+        roles: input.roles,
+        capacity: input.capacity,
+      }
+      let expectedRevision = boot.revision
+      let result
+      try {
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            result = await runtime.core.submitCommand({
+              type: 'seat.create',
+              operationId: command.operationId,
+              expectedRevision,
+              payload,
+            })
+            break
+          } catch (error) {
+            if (error?.code !== 'stale_revision' || attempt >= 2) throw error
+            const fresh = await runtime.core.bootstrap()
+            assert(fresh.snapshot.seats?.[seatId] === undefined, 'duplicate', '席位已存在：' + seatId, { seatId })
+            expectedRevision = fresh.revision
+          }
+        }
+      } catch (error) {
+        const record = runtime.core.operationRecord(command.operationId)
+        if (record !== null && record.publicResult.type === 'seat.create') {
+          const event = operationEventPayload(record, 'seat.bound')
+          if (event === null || event.sessionId === newSessionId) {
+            await this.removeCreationEntry(command.operationId)
+            await this.syncSeatBinding(runtime.projectId, seatId)
+            await this.notifySeatChange()
+            return record.publicResult
+          }
+        }
+        const cleaned = await this.cleanupCreationEntry(command.operationId)
+        this.structuredLogger?.warn?.('hub', 'seat.create.unbound_session_cleaned', {
+          projectId: runtime.projectId,
+          seatId,
+          sessionId: newSessionId,
+          cleaned,
+          code: error?.code ?? null,
+        })
+        throw error
+      }
+      await this.removeCreationEntry(command.operationId)
+      await this.syncSeatBinding(runtime.projectId, seatId)
+      await this.notifySeatChange()
+      this.structuredLogger?.info?.('hub', 'seat.created', {
+        projectId: runtime.projectId,
+        seatId,
+        sessionId: newSessionId,
+      })
+      return result
+    })
+    this.bindQueue = run.catch(() => {})
+    return run
+  }
+
+  submitSeatUnbind(command, projectId) {
+    const run = this.bindQueue.then(async () => {
+      const runtime = this.getRuntime(projectId)
+      assert(
+        typeof command.operationId === 'string' && command.operationId.trim().length > 0,
+        'invalid_command',
+        '解绑席位需要 operationId。',
+      )
+      assert(
+        Number.isSafeInteger(command.expectedRevision) && command.expectedRevision >= 0,
+        'invalid_command',
+        '解绑席位需要 expectedRevision。',
+      )
+      const committed = runtime.core.operationRecord(command.operationId)
+      if (committed !== null) {
+        const result = replaySeatUnbind(command, committed)
+        await this.syncSeatBinding(runtime.projectId, result.data?.seatId)
+        await this.notifySeatChange()
+        return result
+      }
+      const seatId = typeof command?.payload?.seatId === 'string' ? command.payload.seatId.trim() : ''
+      assert(seatId.length > 0, 'invalid_command', '解绑席位需要非空 seatId。')
+      const boot = await runtime.core.bootstrap()
+      assert(
+        command.expectedRevision === boot.revision,
+        'stale_revision',
+        '项目版本已变化，请刷新后重试。',
+        { expectedRevision: command.expectedRevision, actualRevision: boot.revision },
+      )
+      const seat = boot.snapshot.seats?.[seatId]
+      assert(seat !== undefined, 'not_found', '席位不存在：' + seatId, { seatId })
+      assert(seat.state === 'bound', 'invalid_transition', '只有已绑定席位可以解绑。', { seatId })
+      const expectedSessionId = typeof command.payload?.sessionId === 'string'
+        && command.payload.sessionId.length > 0
+        ? command.payload.sessionId
+        : null
+      assert(
+        expectedSessionId === null || seat.sessionId === expectedSessionId,
+        'session_conflict',
+        '席位当前会话已变化，请刷新后重试。',
+        { seatId },
+      )
+      const reason = typeof command.payload?.reason === 'string' && command.payload.reason.trim().length > 0
+        ? command.payload.reason.trim()
+        : null
+      const result = await runtime.core.submitCommand({
+        type: 'seat.unbind',
+        operationId: command.operationId,
+        expectedRevision: command.expectedRevision,
+        payload: { seatId, sessionId: seat.sessionId, reason },
+      })
+      await this.syncSeatBinding(runtime.projectId, seatId)
+      await this.notifySeatChange()
+      this.structuredLogger?.info?.('hub', 'seat.unbound', {
+        projectId: runtime.projectId,
+        seatId,
+        sessionId: seat.sessionId,
       })
       return result
     })

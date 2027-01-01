@@ -566,6 +566,17 @@ async function main() {
   evidence.stages.seed = seeded
   check('原型验证数据已写入：目标/工作项/席位', seeded.itemCount === 7 && seeded.seatCount === 5, seeded)
   const secondProject = await seedSecondProject(api)
+  const crossProjectSeat = await api.command('seat.create', 'proto2-cross-seat', {
+    label: '跨项目真实席位',
+    roles: ['qa'],
+    capacity: { maxRuns: 1 },
+  }, secondProject.projectId)
+  evidence.stages.crossProjectSeat = {
+    projectId: secondProject.projectId,
+    projectName: secondProject.name,
+    seatId: crossProjectSeat.data.seatId,
+    sessionId: crossProjectSeat.data.sessionId,
+  }
   let allProjectsApi = null
   try {
     allProjectsApi = await waitFor('全部项目聚合接口包含两个项目的收件箱', async () => {
@@ -724,8 +735,16 @@ async function main() {
     await screenshot(page, 'proto-team-desktop.png')
     await page.getByRole('button', { name: '选择会话', exact: true }).click()
     await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
-    check('选择会话打开会话抽屉（无可选会话时显示空态）', await page.locator('.smn-team-drawer').isVisible()
+    check('选择会话打开会话抽屉并显示搜索', await page.locator('.smn-team-drawer').isVisible()
       && await page.locator('.smn-team-drawer input[type="search"]').count() === 1)
+    const otherProjectItem = page.locator('.smn-v3-drawer-item')
+      .filter({ hasText: '已绑定到其他项目：' + secondProject.name }).first()
+    await otherProjectItem.waitFor({ state: 'visible', timeout: 30000 })
+    check('会话选择器标出并禁用已绑定到其他项目的会话', await otherProjectItem.isDisabled()
+      && (await otherProjectItem.innerText()).includes('其他项目'), {
+      projectName: secondProject.name,
+      sessionId: evidence.stages.crossProjectSeat.sessionId,
+    })
     await screenshot(page, 'proto-team-session-picker.png')
     await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
     await page.locator('.smn-v3-team-row').first().click()
@@ -735,13 +754,73 @@ async function main() {
       && await page.locator('.smn-team-drawer').getByRole('button', { name: '保存席位', exact: true }).count() === 1)
     await screenshot(page, 'proto-team-seat-detail.png')
     await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
+    await page.locator('.smn-v3-team-page').getByRole('button', { name: '新建会话', exact: true }).click()
+    await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    check('新建会话抽屉显示创建并绑定表单', await page.locator('.smn-team-drawer')
+      .getByRole('button', { name: '创建并绑定', exact: true }).count() === 1)
+    await page.locator('.smn-team-drawer').getByLabel('新会话席位名称').fill('新建会话席')
+    await page.locator('.smn-team-drawer').getByLabel('新会话席位角色').fill('qa')
+    await screenshot(page, 'proto-team-create-session.png')
+    await page.locator('.smn-team-drawer').getByRole('button', { name: '创建并绑定', exact: true }).click()
+    const createdSeat = await waitFor('新建会话并绑定席位', async () => {
+      const currentBoot = await api.request('/core/bootstrap')
+      const seat = Object.values(currentBoot.snapshot.seats ?? {})
+        .find(entry => entry.label === '新建会话席' && entry.state === 'bound')
+      if (seat === undefined) return null
+      const currentSessions = await api.request('/core/sessions')
+      const session = currentSessions.items.find(item => item.sessionId === seat.sessionId)
+      if (!session || session.archived) return null
+      return { seat, session }
+    }, 30000, 300)
+    await page.waitForFunction(() => document.querySelector('.smn-team-drawer') === null, null, { timeout: 30000 })
+    await page.waitForFunction(label => (
+      Array.from(document.querySelectorAll('.smn-v3-team-row .smn-v3-team-row-title'))
+        .some(node => node.textContent === label)
+    ), '新建会话席', { timeout: 30000 })
+    check('团队页可新建普通 DSH 会话并立即绑定为席位', createdSeat.seat.state === 'bound'
+      && createdSeat.session.matrixBinding?.status === 'bound'
+      && createdSeat.session.matrixBinding?.seatId === createdSeat.seat.id
+      && createdSeat.session.archived === false, {
+      seatId: createdSeat.seat.id,
+      sessionId: createdSeat.seat.sessionId,
+    })
+    await page.locator('.smn-v3-team-row').filter({ hasText: '新建会话席' }).first().click()
+    await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    const unbindButton = page.locator('.smn-team-drawer').getByRole('button', { name: '解绑席位', exact: true })
+    check('新建席位详情提供解绑入口', await unbindButton.count() === 1 && !(await unbindButton.isDisabled()))
+    await unbindButton.click()
+    await page.waitForFunction(() => (
+      document.querySelector('.smn-team-drawer')?.textContent?.includes('确认解绑')
+    ), null, { timeout: 30000 })
+    await screenshot(page, 'proto-team-unbind-confirm.png')
+    await page.locator('.smn-team-drawer').getByRole('button', { name: '确认解绑', exact: true }).click()
+    const unboundSeat = await waitFor('席位解绑并保留记录', async () => {
+      const currentBoot = await api.request('/core/bootstrap')
+      const seat = currentBoot.snapshot.seats?.[createdSeat.seat.id]
+      if (!seat || seat.state !== 'removed') return null
+      const currentSessions = await api.request('/core/sessions')
+      const session = currentSessions.items.find(item => item.sessionId === createdSeat.seat.sessionId)
+      return { seat, session: session ?? null }
+    }, 30000, 300)
+    await page.waitForFunction(() => document.querySelector('.smn-team-drawer') === null, null, { timeout: 30000 })
+    const teamRowsAfterUnbind = await page.locator('.smn-v3-team-row').allTextContents()
+    check('解绑保留席位与会话记录并注销活动绑定', unboundSeat.seat.bindingEpoch === 2
+      && typeof unboundSeat.seat.unboundAt === 'string'
+      && unboundSeat.session !== null
+      && unboundSeat.session.archived === false
+      && (unboundSeat.session.matrixBinding ?? null) === null
+      && !teamRowsAfterUnbind.some(text => text.includes('新建会话席')), {
+      seat: unboundSeat.seat,
+      session: unboundSeat.session,
+    })
     const bootBeforeRotate = await api.request('/core/bootstrap')
     const activeRunSeatIds = new Set(
       Object.values(bootBeforeRotate.snapshot.runs ?? {})
         .filter(run => ['queued', 'dispatching', 'delivered', 'active', 'reported'].includes(run.state))
         .map(run => run.seatId),
     )
-    const idleSeat = Object.values(bootBeforeRotate.snapshot.seats ?? {}).find(seat => !activeRunSeatIds.has(seat.id))
+    const idleSeat = Object.values(bootBeforeRotate.snapshot.seats ?? {})
+      .find(seat => seat.state === 'bound' && !activeRunSeatIds.has(seat.id))
     await page.locator('.smn-v3-team-row').filter({ hasText: idleSeat.label }).first().click()
     await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
     await page.locator('.smn-team-drawer').getByRole('button', { name: '换新会话继续', exact: true }).click()

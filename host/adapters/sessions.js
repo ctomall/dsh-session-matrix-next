@@ -57,7 +57,7 @@ function promptReceiptFromEvent(event, requestId) {
  * branded ids and AbortSignal handling in one place for the application layer.
  */
 export class DshSessionAdapter {
-  constructor(sessionController) {
+  constructor(sessionController, { workspaceRegistry = null, workspaceController = null } = {}) {
     if (sessionController === null || typeof sessionController !== 'object') {
       throw new TypeError('DshSessionAdapter 需要 sessionController 服务。')
     }
@@ -67,6 +67,26 @@ export class DshSessionAdapter {
       }
     }
     this.sessionController = sessionController
+    if (
+      workspaceRegistry !== null
+      && typeof workspaceRegistry !== 'object'
+      && typeof workspaceRegistry !== 'function'
+    ) {
+      throw new TypeError('workspaceRegistry 必须是对象、函数或 null。')
+    }
+    if (
+      workspaceController !== null
+      && typeof workspaceController !== 'object'
+      && typeof workspaceController !== 'function'
+    ) {
+      throw new TypeError('workspaceController 必须是对象、函数或 null。')
+    }
+    this.resolveWorkspaceRegistry = typeof workspaceRegistry === 'function'
+      ? workspaceRegistry
+      : () => workspaceRegistry
+    this.resolveWorkspaceController = typeof workspaceController === 'function'
+      ? workspaceController
+      : () => workspaceController
   }
 
   async createSession(request = {}) {
@@ -139,6 +159,59 @@ export class DshSessionAdapter {
 
   async listSessions({ signal } = {}) {
     return this.sessionController.list({}, normalizeSignal(signal))
+  }
+
+  /**
+   * Archive a Session created by this plugin when binding fails or a stale
+   * creation is recovered. DSH has no hard-delete API; archiving hides the
+   * Session from grouping and blocks model steps, while leaving its history
+   * available. The Workspace registry is the preferred host service because
+   * it also exposes the archived id set.
+   */
+  async archiveSession(sessionId, { stopActivity = false } = {}) {
+    requireNonEmptyString(sessionId, 'sessionId')
+    const registry = this.resolveWorkspaceRegistry()
+    if (registry !== null && registry !== undefined && typeof registry.archiveSession === 'function') {
+      try {
+        await registry.archiveSession(sessionId, stopActivity === true ? { stopActivity: true } : {})
+        return { archived: true, via: 'workspaceRegistry' }
+      } catch (error) {
+        if (error?.name === 'WorkspaceUnknownSessionError' || error?.code === 'session/not-found') {
+          const missing = new Error('会话不存在：' + sessionId)
+          missing.code = 'session_not_found'
+          throw missing
+        }
+        throw error
+      }
+    }
+    const controller = this.resolveWorkspaceController()
+    if (controller !== null && controller !== undefined && typeof controller.archiveSession === 'function') {
+      try {
+        await controller.archiveSession({
+          sessionId,
+          ...(stopActivity === true ? { stopActivity: true } : {}),
+        })
+        return { archived: true, via: 'workspaceController' }
+      } catch (error) {
+        if (error?.name === 'WorkspaceUnknownSessionError' || error?.code === 'session/not-found') {
+          const missing = new Error('会话不存在：' + sessionId)
+          missing.code = 'session_not_found'
+          throw missing
+        }
+        throw error
+      }
+    }
+    const error = new Error('当前 DSH 版本未提供会话归档能力。')
+    error.code = 'session_archive_unavailable'
+    throw error
+  }
+
+  /** Archived Session ids when the Workspace registry exposes them. */
+  async archivedSessionIds() {
+    const registry = this.resolveWorkspaceRegistry()
+    if (registry === null || registry === undefined) return []
+    const ids = registry.archivedSessionIds
+    return Array.isArray(ids) ? [...ids] : []
   }
 
   /**

@@ -119,3 +119,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 ## 后续复跑（2027-01-01，四页签界面）
 
 原型对齐后 `tests-e2e/m3-6/run.mjs` 更新为当前版本的四页签界面：`openPluginPage` 接受 `.smn-v3-workbench`，重装当前 `main` 后切回项目并在“目标”页签确认目标保留。已在最终 `main` `c635f466e90f78d6af46eb2dd2239337544d6ec0`（含会话自动轮换、全部项目聚合与约束作用域）上重跑：候选 commit 为 `b8a02b0baa5cb99aa036306326de5dcc42edc3a0`，项目 ID 为 `project_3eaa6a8ef63d4a7880b9`；**22/22 检查通过**，无 pageerror/console error，证据与三张截图已刷新。公开 Release/tag 仍只有 `v0.1.0`、`v0.1.1`；生产 profile 未改动，候选分支与 worktree 已清理。上文详细记录中的旧 commit/项目 ID 属于首次演练，最新数字以本次复跑证据和本节为准。
+
+## 后续复跑（2027-01-01，席位生命周期工作区改动期间）
+
+在 M3-6 脚本固定安装的当前 `main` 基线 `b0903a1bbacf2b40e1aeffa9de2300b3857fd043`（不含随后工作区的席位生命周期改动）上再次运行 `node tests-e2e/m3-6/run.mjs`：候选 commit 为 `758d47e6b59691ab397c53dbab43979de172e243`，项目 ID 为 `project_d0b354274445407296b7`；**22/22 检查通过**，pageerror 为 0。浏览器 console 记录到 1 次 `Failed to load resource: the server responded with a status of 404 (Not Found)`，证据的 `expectedConsoleNote` 已注明插件替换/回滚期间路由可能短暂移除；该 404 出现在旧版本面板切换阶段，检查项均通过，不是功能失败。公开 Release/tag 仍只有 `v0.1.0`、`v0.1.1`；生产 profile 未改动；候选分支与 worktree 已清理。席位生命周期改动提交后的发布链路由后续发布任务复跑。

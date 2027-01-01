@@ -104,7 +104,10 @@ export async function apply(ctx) {
   let sessions = null
   try {
     await store.open()
-    sessions = new DshSessionAdapter(ctx.sessionController)
+    sessions = new DshSessionAdapter(ctx.sessionController, {
+      workspaceRegistry: () => (typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') ?? null : null),
+      workspaceController: () => (typeof ctx.get === 'function' ? ctx.get('workspaceController') ?? null : null),
+    })
     hub = new ProjectHub({
       storageDomain: ctx.storageDomain,
       sessions,

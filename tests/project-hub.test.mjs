@@ -833,3 +833,322 @@ test('agent plan submission routes to the project bound to the coordinator sessi
     await hub.close()
   }
 })
+
+test('ProjectHub creates and unbinds a seat session while keeping audit history and cross-project listing', async () => {
+  const domain = new PersistentDomain()
+  const { hub, sessions } = makeHub(domain)
+  await hub.open()
+  try {
+    const created = await hub.createProject({ name: '生命周期项目', rootPath: '/tmp/seat-life' })
+    const projectId = created.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const boot = await hub.bootstrap({ projectId })
+    const createdCallsBefore = sessions.calls.filter(call => call.method === 'createSession').length
+    const result = await hub.submitCommand({
+      type: 'seat.create',
+      operationId: 'seat_create_life_1',
+      expectedRevision: boot.revision,
+      payload: { label: '新建席位', roles: ['member'], capacity: { maxRuns: 1 } },
+    }, projectId)
+    assert.equal(result.type, 'seat.create')
+    const seatId = result.data.seatId
+    const sessionId = result.data.sessionId
+    assert.equal(typeof seatId, 'string')
+    assert.equal(typeof sessionId, 'string')
+    assert.equal(sessions.calls.filter(call => call.method === 'createSession').length, createdCallsBefore + 1)
+    const after = await hub.bootstrap({ projectId })
+    assert.equal(after.snapshot.seats[seatId].state, 'bound')
+    assert.equal(after.snapshot.seats[seatId].sessionId, sessionId)
+    assert.equal(after.snapshot.seats[seatId].bindingEpoch, 1)
+    assert.equal(hub.sessionDirectory().bindings[sessionId].seatId, seatId)
+    assert.equal(hub.creationJournalSummary().total, 0)
+    const listed = await hub.listSessions()
+    const item = listed.items.find(session => session.sessionId === sessionId)
+    assert.ok(item)
+    assert.equal(item.archived, false)
+    assert.equal(item.matrixBinding.status, 'bound')
+    assert.equal(item.matrixBinding.projectId, projectId)
+    assert.equal(item.matrixBinding.projectName, '生命周期项目')
+    assert.equal(item.matrixBinding.seatId, seatId)
+
+    const replay = await hub.submitCommand({
+      type: 'seat.create',
+      operationId: 'seat_create_life_1',
+      expectedRevision: 0,
+      payload: { label: '新建席位', roles: ['member'], capacity: { maxRuns: 1 } },
+    }, projectId)
+    assert.equal(replay.replayed, true)
+    assert.equal(replay.data.seatId, seatId)
+    assert.equal(replay.data.sessionId, sessionId)
+    assert.equal(sessions.calls.filter(call => call.method === 'createSession').length, createdCallsBefore + 1)
+    await assert.rejects(
+      () => hub.submitCommand({
+        type: 'seat.create',
+        operationId: 'seat_create_life_1',
+        expectedRevision: after.revision,
+        payload: { label: '不同标签', roles: ['member'], capacity: { maxRuns: 1 } },
+      }, projectId),
+      error => error.code === 'operation_conflict',
+    )
+    assert.equal(sessions.calls.filter(call => call.method === 'createSession').length, createdCallsBefore + 1)
+
+    const unbindBoot = await hub.bootstrap({ projectId })
+    const unbound = await hub.submitCommand({
+      type: 'seat.unbind',
+      operationId: 'seat_unbind_life_1',
+      expectedRevision: unbindBoot.revision,
+      payload: { seatId, sessionId, reason: '生命周期测试' },
+    }, projectId)
+    assert.equal(unbound.data.seatId, seatId)
+    const afterUnbind = await hub.bootstrap({ projectId })
+    const removedSeat = afterUnbind.snapshot.seats[seatId]
+    assert.equal(removedSeat.state, 'removed')
+    assert.equal(removedSeat.bindingEpoch, 2)
+    assert.equal(removedSeat.unboundReason, '生命周期测试')
+    assert.equal(removedSeat.sessionId, sessionId)
+    assert.equal(hub.sessionDirectory().bindings[sessionId], undefined)
+    assert.equal(hub.boundSeatForSession(sessionId), null)
+    assert.equal(sessions.archivedIds.has(sessionId), false)
+    assert.equal(sessions.sessions.has(sessionId), true)
+    const listedAfter = await hub.listSessions()
+    assert.equal(listedAfter.items.find(session => session.sessionId === sessionId).matrixBinding, null)
+    const sessionWork = await hub.sessionWork(sessionId, projectId)
+    assert.equal(sessionWork.bound, false)
+
+    const unbindReplay = await hub.submitCommand({
+      type: 'seat.unbind',
+      operationId: 'seat_unbind_life_1',
+      expectedRevision: 0,
+      payload: { seatId },
+    }, projectId)
+    assert.equal(unbindReplay.replayed, true)
+    assert.equal(unbindReplay.data.seatId, seatId)
+
+    const rebound = await command(hub, projectId, 'seat.bind', {
+      sessionId,
+      label: '重新绑定席位',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    assert.notEqual(rebound.result.data.seatId, seatId)
+    assert.equal(hub.boundSeatForSession(sessionId).id, rebound.result.data.seatId)
+    assert.equal(hub.sessionDirectory().bindings[sessionId].seatId, rebound.result.data.seatId)
+  } finally {
+    await hub.close()
+  }
+})
+
+test('ProjectHub archives a newly created seat session when the bind command fails', async () => {
+  const domain = new PersistentDomain()
+  const { hub, sessions } = makeHub(domain)
+  await hub.open()
+  try {
+    const created = await hub.createProject({ name: '创建失败清理', rootPath: '/tmp/create-cleanup' })
+    const projectId = created.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const boot = await hub.bootstrap({ projectId })
+    const runtime = hub.runtimes.get(projectId)
+    const original = runtime.core.submitCommand.bind(runtime.core)
+    runtime.core.submitCommand = async command => {
+      if (command.type === 'seat.create') {
+        throw Object.assign(new Error('forced seat create failure'), { code: 'invalid_transition' })
+      }
+      return original(command)
+    }
+    const before = new Set(sessions.sessions.keys())
+    try {
+      await assert.rejects(
+        () => hub.submitCommand({
+          type: 'seat.create',
+          operationId: 'seat_create_fail_1',
+          expectedRevision: boot.revision,
+          payload: { label: '失败席位', roles: ['member'], capacity: { maxRuns: 1 } },
+        }, projectId),
+        error => error.code === 'invalid_transition',
+      )
+    } finally {
+      runtime.core.submitCommand = original
+    }
+    const added = [...sessions.sessions.keys()].filter(id => !before.has(id))
+    assert.equal(added.length, 1)
+    assert.equal(sessions.archivedIds.has(added[0]), true)
+    assert.equal(hub.creationJournalSummary().total, 0)
+    const after = await hub.bootstrap({ projectId })
+    assert.equal(Object.values(after.snapshot.seats).some(seat => seat.label === '失败席位'), false)
+    assert.equal(Object.values(hub.sessionDirectory().bindings).some(binding => binding.projectId === projectId), false)
+    const listed = await hub.listSessions()
+    assert.equal(listed.items.find(session => session.sessionId === added[0]).archived, true)
+  } finally {
+    await hub.close()
+  }
+})
+
+test('ProjectHub archives the replacement session when seat.rotate fails after creating it', async () => {
+  const domain = new PersistentDomain()
+  const { hub, sessions } = makeHub(domain)
+  await hub.open()
+  try {
+    const created = await hub.createProject({ name: '轮换失败清理', rootPath: '/tmp/rotate-cleanup' })
+    const projectId = created.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const seatResult = await command(hub, projectId, 'seat.create', {
+      label: '轮换清理席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    const seatId = seatResult.result.data.seatId
+    const oldSessionId = seatResult.result.data.sessionId
+    const boot = await hub.bootstrap({ projectId })
+    const runtime = hub.runtimes.get(projectId)
+    const original = runtime.core.submitCommand.bind(runtime.core)
+    runtime.core.submitCommand = async command => {
+      if (command.type === 'seat.rotate') {
+        throw Object.assign(new Error('forced seat rotate failure'), { code: 'invalid_transition' })
+      }
+      return original(command)
+    }
+    const before = new Set(sessions.sessions.keys())
+    try {
+      await assert.rejects(
+        () => hub.submitCommand({
+          type: 'seat.rotate',
+          operationId: 'rotate_fail_cleanup_1',
+          expectedRevision: boot.revision,
+          payload: { seatId },
+        }, projectId),
+        error => error.code === 'invalid_transition',
+      )
+    } finally {
+      runtime.core.submitCommand = original
+    }
+    const added = [...sessions.sessions.keys()].filter(id => !before.has(id))
+    assert.equal(added.length, 1)
+    assert.equal(sessions.archivedIds.has(added[0]), true)
+    assert.equal(hub.creationJournalSummary().total, 0)
+    const after = await hub.bootstrap({ projectId })
+    assert.equal(after.snapshot.seats[seatId].sessionId, oldSessionId)
+    assert.equal(hub.sessionDirectory().bindings[oldSessionId].seatId, seatId)
+    const listed = await hub.listSessions()
+    assert.equal(listed.items.find(session => session.sessionId === oldSessionId).archived, false)
+  } finally {
+    await hub.close()
+  }
+})
+
+test('ProjectHub startup archives orphan creation intents but keeps committed seat sessions', async () => {
+  const domain = new PersistentDomain()
+  const sessions = new FakeSessionAdapter()
+  const hub = new ProjectHub({ storageDomain: domain, sessions, clock: () => NOW })
+  await hub.open()
+  const created = await hub.createProject({ name: '孤儿清理', rootPath: '/tmp/orphan-cleanup' })
+  const projectId = created.project.id
+  await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+  const boot = await hub.bootstrap({ projectId })
+  const seatResult = await hub.submitCommand({
+    type: 'seat.create',
+    operationId: 'seat_create_orphan_committed_1',
+    expectedRevision: boot.revision,
+    payload: { label: '正式席位', roles: ['member'], capacity: { maxRuns: 1 } },
+  }, projectId)
+  const seatId = seatResult.data.seatId
+  const committedSessionId = seatResult.data.sessionId
+  const orphan = await sessions.createSession({ sessionId: 'orphan_crash_session', cwd: '/tmp/orphan-cleanup' })
+  await hub.writeCreationEntry({
+    operationId: 'orphan_create_crash_1',
+    projectId,
+    operationType: 'seat.create',
+    origin: 'seat.create',
+    seatId: 'seat_orphan',
+    sessionId: orphan.sessionId,
+    createdAt: NOW,
+  })
+  await hub.writeCreationEntry({
+    operationId: 'seat_create_orphan_committed_1',
+    projectId,
+    operationType: 'seat.create',
+    origin: 'seat.create',
+    seatId,
+    sessionId: committedSessionId,
+    createdAt: NOW,
+  })
+  await hub.close()
+
+  const restarted = new ProjectHub({ storageDomain: domain, sessions, clock: () => NOW })
+  await restarted.open()
+  try {
+    assert.equal(sessions.archivedIds.has('orphan_crash_session'), true)
+    assert.equal(sessions.archivedIds.has(committedSessionId), false)
+    assert.equal(restarted.creationJournalSummary().total, 0)
+    const after = await restarted.bootstrap({ projectId })
+    assert.equal(after.snapshot.seats[seatId].state, 'bound')
+    assert.equal(after.snapshot.seats[seatId].sessionId, committedSessionId)
+    assert.equal(restarted.sessionDirectory().bindings[committedSessionId].seatId, seatId)
+  } finally {
+    await restarted.close()
+  }
+})
+
+test('ProjectHub rejects unbinding active seats and releases role-catalog use after unbind', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  try {
+    const created = await hub.createProject({ name: '解绑安全', rootPath: '/tmp/unbind-safe' })
+    const projectId = created.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const seatResult = await command(hub, projectId, 'seat.create', {
+      label: '安全席位',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    const seatId = seatResult.result.data.seatId
+    const sessionId = seatResult.result.data.sessionId
+    await assert.rejects(
+      () => command(hub, projectId, 'project.update', { roles: [{ id: 'backend', capabilities: ['execute'] }] }),
+      error => error.code === 'role_in_use',
+    )
+    const objective = await command(hub, projectId, 'objective.create', {
+      title: '安全目标',
+      brief: '',
+      risk: 'low',
+    })
+    const item = await command(hub, projectId, 'workItem.create', {
+      objectiveId: objective.result.data.objectiveId,
+      title: '安全项',
+      brief: '',
+      acceptanceCriteria: ['acceptance'],
+      requiredRole: null,
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'low',
+      requiresApproval: false,
+    })
+    const itemId = item.result.data.workItemId
+    await command(hub, projectId, 'workItem.assign', { id: itemId, seatId })
+    const busyBoot = await hub.bootstrap({ projectId })
+    await assert.rejects(
+      () => hub.submitCommand({
+        type: 'seat.unbind',
+        operationId: 'unbind_active_seat_1',
+        expectedRevision: busyBoot.revision,
+        payload: { seatId, sessionId },
+      }, projectId),
+      error => error.code === 'active_run_exists',
+    )
+    await command(hub, projectId, 'workItem.cancel', { id: itemId, reason: '测试解绑' })
+    const idleBoot = await hub.bootstrap({ projectId })
+    await hub.submitCommand({
+      type: 'seat.unbind',
+      operationId: 'unbind_active_seat_1',
+      expectedRevision: idleBoot.revision,
+      payload: { seatId, sessionId },
+    }, projectId)
+    const after = await hub.bootstrap({ projectId })
+    assert.equal(after.snapshot.seats[seatId].state, 'removed')
+    await command(hub, projectId, 'project.update', { roles: [{ id: 'backend', capabilities: ['execute'] }] })
+    const rolesBoot = await hub.bootstrap({ projectId })
+    assert.deepEqual(rolesBoot.snapshot.project.roleCatalog.map(role => role.id), ['backend'])
+  } finally {
+    await hub.close()
+  }
+})

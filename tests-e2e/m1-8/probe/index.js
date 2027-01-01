@@ -242,6 +242,29 @@ async function auditSession(ctx, sessionId) {
 function startAudit(ctx, sessions) {
   let running = false
   let auditTimer = null
+  const liveMatrixTools = () => {
+    const service = ctx.agents
+    if (service === undefined || service === null || typeof service.list !== 'function') return null
+    const result = {}
+    for (const agent of service.list() ?? []) {
+      if (typeof agent?.id !== 'string') continue
+      const tools = agent.ctx?.tools
+      const has = name => {
+        if (tools === undefined || tools === null || typeof tools.get !== 'function') return false
+        try {
+          return tools.get(name, agent) !== undefined
+        } catch {
+          return false
+        }
+      }
+      result[agent.id] = {
+        matrix_work: has('matrix_work'),
+        matrix_review: has('matrix_review'),
+        matrix_plan: has('matrix_plan'),
+      }
+    }
+    return result
+  }
   const run = async () => {
     if (running) return
     running = true
@@ -253,7 +276,11 @@ function startAudit(ctx, sessions) {
       }
       writeFileSync(
         AUDIT_FILE,
-        JSON.stringify({ at: new Date().toISOString(), sessions: sessionsAudit }, null, 2),
+        JSON.stringify({
+          at: new Date().toISOString(),
+          sessions: sessionsAudit,
+          liveMatrixTools: liveMatrixTools(),
+        }, null, 2),
       )
     } catch (error) {
       log({

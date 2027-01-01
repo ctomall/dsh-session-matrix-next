@@ -171,6 +171,34 @@ const COMMANDS = {
       return { payload: { ...payload, seatId }, result: { seatId } }
     },
   },
+  'seat.create': {
+    eventType: 'seat.bound',
+    prepare(payload) {
+      const input = requireObject(payload, 'seat.create 参数')
+      const seatId = input.seatId ?? generateId('seat')
+      return {
+        payload: { ...input, seatId },
+        result: { seatId, sessionId: input.sessionId ?? null },
+      }
+    },
+  },
+  'seat.unbind': {
+    eventType: 'seat.unbound',
+    prepare(payload) {
+      const input = requireObject(payload, 'seat.unbind 参数')
+      return {
+        payload: {
+          seatId: input.seatId ?? null,
+          sessionId: input.sessionId ?? null,
+          reason: input.reason ?? null,
+        },
+        result: {
+          seatId: input.seatId ?? null,
+          sessionId: input.sessionId ?? null,
+        },
+      }
+    },
+  },
   'seat.roles': simple('seat.rolesUpdated', payload => ({
     seatId: payload.seatId ?? null,
     roles: payload.roles ?? null,

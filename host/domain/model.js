@@ -464,6 +464,10 @@ function compareStrings(left, right) {
 function assertRoleCatalogUpdateSafe(state, nextCatalog) {
   const nextRoles = new Set(nextCatalog.map(role => role.id))
   for (const seat of Object.values(state.seats)) {
+    // Unbound seats remain as audit records but no longer participate in
+    // assignment or capability checks, so their historical roles must not
+    // block catalog maintenance.
+    if (seat.state !== 'bound') continue
     for (const roleId of seat.roles) {
       assert(nextRoles.has(roleId), 'role_in_use', '角色仍被席位使用，不能移除：' + roleId)
     }
@@ -1091,7 +1095,7 @@ export function planAutoSeatCreation(state) {
   if (state.policy?.assignment?.mode !== 'auto') return []
   if (state.project?.schedule === 'paused') return []
   const catalog = roleCatalogOf(state)
-  const seats = Object.values(state.seats ?? {})
+  const seats = Object.values(state.seats ?? {}).filter(seat => seat.state === 'bound')
   const readyItems = Object.values(state.workItems ?? {})
     .filter(item => (
       item.state === 'ready'
@@ -1292,6 +1296,7 @@ export function budgetStatus(state) {
   record('project', undefined, 'tokens', usage.project.tokens, budgets.project.dailyTokens)
   record('project', undefined, 'wakeups', usage.project.wakeups, budgets.project.dailyWakeups)
   for (const seat of Object.values(state.seats ?? {})) {
+    if (seat.state !== 'bound') continue
     const seatUsage = usage.seats[seat.id]
     if (seatUsage === undefined) continue
     record('seat', seat.id, 'tokens', seatUsage.tokens, budgets.seat.dailyTokens)
@@ -3099,6 +3104,7 @@ function applyPreparedEvent(draft, event) {
       assert(draft.seats[payload.seatId] === undefined, 'duplicate', '席位已存在：' + payload.seatId)
       assertNonEmptyString(payload.sessionId, '会话 ID')
       for (const seat of Object.values(draft.seats)) {
+        if (seat.state !== 'bound') continue
         assert(seat.sessionId !== payload.sessionId, 'seat_conflict', '一个会话不能同时绑定多个席位。')
       }
       const label = payload.label ?? payload.seatId
@@ -3199,6 +3205,7 @@ function applyPreparedEvent(draft, event) {
       assert(payload.sessionId !== seat.sessionId, 'invalid_transition', '新会话不能与当前会话相同。')
       for (const other of Object.values(draft.seats)) {
         if (other.id === seat.id) continue
+        if (other.state !== 'bound') continue
         assert(
           other.sessionId !== payload.sessionId,
           'seat_conflict',
@@ -3235,6 +3242,60 @@ function applyPreparedEvent(draft, event) {
       const budgetSeat = draft.budgetUsage?.seats?.[seat.id]
       if (isPlainObject(budgetSeat)) budgetSeat.pressureTokens = 0
       seat.rotatedAt = event.at
+      seat.updatedAt = event.at
+      break
+    }
+
+    case 'seat.unbound': {
+      for (const field of Object.keys(payload)) {
+        assert(
+          field === 'seatId' || field === 'sessionId' || field === 'reason',
+          'invalid_payload',
+          'seat.unbound 包含不支持的字段：' + field,
+        )
+      }
+      const seat = requireSeat(draft, payload.seatId)
+      assert(seat.state === 'bound', 'invalid_transition', '只有已绑定席位可以解绑。')
+      assertNonEmptyString(payload.sessionId, '当前会话 ID')
+      assert(payload.reason === null || payload.reason === undefined || typeof payload.reason === 'string', 'invalid_payload', '解绑原因必须是字符串。')
+      assert(
+        payload.sessionId === seat.sessionId,
+        'session_conflict',
+        '席位当前会话已变化，请刷新后重试。',
+      )
+      assert(
+        activeSeatRunCount(draft, seat.id) === 0,
+        'active_run_exists',
+        '席位仍有活动 Run，不能解绑。',
+      )
+      const unfinishedItems = Object.values(draft.workItems)
+        .filter(item => (
+          !TERMINAL_WORK_ITEM_STATE_SET.has(item.state)
+          && (item.assigneeSeatId === seat.id || item.reviewerSeatId === seat.id)
+        ))
+        .sort((left, right) => (
+          compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+          || compareStrings(left.id, right.id)
+        ))
+      if (unfinishedItems.length > 0) {
+        throw new DomainError(
+          'seat_in_use',
+          '席位仍有关联的未完成工作项，不能解绑：' + unfinishedItems.map(item => item.id).join(', '),
+          { seatId: seat.id, workItemIds: unfinishedItems.map(item => item.id) },
+        )
+      }
+      // Keep the seat record and its session history for audit. Historical
+      // runs retain their seat labels, while every active path ignores
+      // non-bound seats. Incrementing bindingEpoch mirrors bind/rotate.
+      seat.state = 'removed'
+      seat.bindingEpoch = (Number.isSafeInteger(seat.bindingEpoch) ? seat.bindingEpoch : 1) + 1
+      seat.sessionWorkItemId = null
+      seat.quarantined = false
+      seat.quarantineUntil = null
+      seat.unboundAt = event.at
+      seat.unboundReason = typeof payload.reason === 'string' && payload.reason.trim().length > 0
+        ? payload.reason.trim()
+        : null
       seat.updatedAt = event.at
       break
     }
@@ -4225,10 +4286,17 @@ export function assertProjectInvariants(state) {
 
   for (const [id, seat] of Object.entries(state.seats)) {
     assert(seat.id === id, 'invariant_violation', '席位键与 ID 不一致：' + id)
+    assert(
+      seat.state === 'bound' || seat.state === 'removed',
+      'invariant_violation',
+      '席位状态无效：' + id,
+    )
     assert(Array.isArray(seat.roles) && seat.roles.length > 0, 'invariant_violation', '席位 roles 无效：' + id)
     assert(new Set(seat.roles).size === seat.roles.length, 'invariant_violation', '席位角色重复：' + id)
-    for (const roleId of seat.roles) {
-      assert(catalogRoleIds.has(roleId), 'invariant_violation', '席位引用了不存在的角色：' + id + ':' + roleId)
+    if (seat.state === 'bound') {
+      for (const roleId of seat.roles) {
+        assert(catalogRoleIds.has(roleId), 'invariant_violation', '席位引用了不存在的角色：' + id + ':' + roleId)
+      }
     }
     assert(
       isPlainObject(seat.capacity) && Number.isSafeInteger(seat.capacity.maxRuns) && seat.capacity.maxRuns > 0,

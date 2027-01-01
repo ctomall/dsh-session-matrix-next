@@ -28,6 +28,8 @@ const CORE_CONFLICT_CODES = new Set([
   'rollback_unavailable',
   'session_bound_elsewhere',
   'session_conflict',
+  'session_creation_pending',
+  'seat_in_use',
   'project_name_conflict',
   'no_plan_seat',
   'plan_already_exists',

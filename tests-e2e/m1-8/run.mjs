@@ -690,6 +690,26 @@ function readAggregate() {
   return document.tables.projects['project/project_default']
 }
 
+function writeOrphanCreationIntent(entry) {
+  const path = join(homeDir, 'storages', 'dsh_session_matrix_next_core.json')
+  const document = JSON.parse(readFileSync(path, 'utf8'))
+  const journal = document.tables.projects['registry/session-creations']
+  assert.ok(
+    journal && journal.format === 'smn-session-creations/1' && journal.entries !== null
+      && typeof journal.entries === 'object',
+    'creation journal record is missing before orphan injection',
+  )
+  journal.entries[entry.operationId] = entry
+  journal.updatedAt = new Date().toISOString()
+  writeFileSync(path, JSON.stringify(document, null, 2) + '\n')
+}
+
+function readWorkspaceArchivedIds() {
+  const path = join(homeDir, 'storages', 'workspace.json')
+  const document = JSON.parse(readFileSync(path, 'utf8'))
+  return Array.isArray(document.global?.archivedSessionIds) ? document.global.archivedSessionIds : []
+}
+
 function byRunId(a, b) {
   if (a.runId < b.runId) return -1
   if (a.runId > b.runId) return 1
@@ -1508,6 +1528,185 @@ async function scenarioCoordinatorPlan() {
   }, checks)
 }
 
+async function scenarioSeatLifecycle() {
+  const scenarioId = 'seat-lifecycle'
+  line('scenario: ' + scenarioId)
+  await setModelMode('baseline')
+  await ensureSeats(scenarioId, 1)
+  await ensureCoordinatorSeat(scenarioId)
+  await submitCommand('policy.update', {
+    assignment: { mode: 'manual' },
+  }, operationId(scenarioId, 'manual'))
+  const before = await runtime.api.bootstrap()
+  const projectId = before.snapshot.project.id
+  const created = await submitCommand('seat.create', {
+    label: 'Lifecycle real seat',
+    roles: ['member'],
+    capacity: { maxRuns: 1 },
+  }, operationId(scenarioId, 'create'))
+  const seatId = created.data.seatId
+  const sessionId = created.data.sessionId
+  assert.ok(typeof seatId === 'string' && seatId.length > 0, 'seat.create did not return a seat id')
+  assert.ok(typeof sessionId === 'string' && sessionId.length > 0, 'seat.create did not return a session id')
+  const createdView = await runtime.api.bootstrap()
+  const createdSeat = createdView.snapshot.seats[seatId]
+  const sessionsBefore = await runtime.api.request('/session-matrix-next/api/core/sessions')
+  const sessionBefore = sessionsBefore.items.find(item => item.sessionId === sessionId) ?? null
+  const workBefore = await runtime.api.request(
+    '/session-matrix-next/api/core/session-work?sessionId=' + encodeURIComponent(sessionId)
+      + '&projectId=' + encodeURIComponent(projectId),
+  )
+  const toolStart = Date.now()
+  const toolsInstalled = await waitFor(`${scenarioId}: new seat session receives matrix tools`, () => {
+    const audit = readJsonFile(auditPath)
+    if (!audit || Date.parse(audit.at) < toolStart) return null
+    const tools = audit.liveMatrixTools?.[sessionId]
+    return tools && tools.matrix_work && tools.matrix_review && tools.matrix_plan ? tools : null
+  }, 30000, 300)
+  const unbound = await submitCommand('seat.unbind', {
+    seatId,
+    sessionId,
+    reason: 'm1-8 seat lifecycle',
+  }, operationId(scenarioId, 'unbind'))
+  const unboundView = await runtime.api.bootstrap()
+  const removedSeat = unboundView.snapshot.seats[seatId]
+  const sessionsAfter = await runtime.api.request('/session-matrix-next/api/core/sessions')
+  const sessionAfter = sessionsAfter.items.find(item => item.sessionId === sessionId) ?? null
+  const workAfter = await runtime.api.request(
+    '/session-matrix-next/api/core/session-work?sessionId=' + encodeURIComponent(sessionId)
+      + '&projectId=' + encodeURIComponent(projectId),
+  )
+  const toolRemovalStart = Date.now()
+  const toolsRemoved = await waitFor(`${scenarioId}: unbound session loses matrix tools`, () => {
+    const audit = readJsonFile(auditPath)
+    if (!audit || Date.parse(audit.at) < toolRemovalStart) return null
+    const tools = audit.liveMatrixTools?.[sessionId]
+    const remaining = tools === undefined
+      ? []
+      : Object.entries(tools).filter(([, present]) => present === true).map(([name]) => name)
+    if (remaining.length > 0) return null
+    return { liveAgent: tools !== undefined, remaining }
+  }, 30000, 300)
+  const checks = []
+  addCheck(checks, 'seat.create created a bound seat with a real session', {
+    state: createdSeat?.state ?? null,
+    sessionMatches: createdSeat?.sessionId === sessionId,
+    bindingEpoch: createdSeat?.bindingEpoch ?? null,
+  }, { state: 'bound', sessionMatches: true, bindingEpoch: 1 })
+  addCheck(checks, 'created session is listed and bound to the project seat', {
+    exists: sessionBefore !== null,
+    archived: sessionBefore?.archived ?? null,
+    status: sessionBefore?.matrixBinding?.status ?? null,
+    projectMatches: sessionBefore?.matrixBinding?.projectId === projectId,
+    seatMatches: sessionBefore?.matrixBinding?.seatId === seatId,
+  }, {
+    exists: true,
+    archived: false,
+    status: 'bound',
+    projectMatches: true,
+    seatMatches: true,
+  })
+  addCheck(checks, 'bound new session receives matrix_work, matrix_review and matrix_plan', toolsInstalled, {
+    matrix_work: true,
+    matrix_review: true,
+    matrix_plan: true,
+  })
+  addCheck(checks, 'session work view sees the new seat as bound', {
+    bound: workBefore?.bound ?? null,
+    seatId: workBefore?.seat?.id ?? null,
+  }, { bound: true, seatId })
+  addCheck(checks, 'seat.unbind keeps the seat record and archives the binding epoch', {
+    state: removedSeat?.state ?? null,
+    bindingEpoch: removedSeat?.bindingEpoch ?? null,
+    hasUnboundAt: typeof removedSeat?.unboundAt === 'string',
+    sessionMatches: removedSeat?.sessionId === sessionId,
+  }, { state: 'removed', bindingEpoch: 2, hasUnboundAt: true, sessionMatches: true })
+  addCheck(checks, 'unbound session remains in DSH but no longer has a project binding', {
+    exists: sessionAfter !== null,
+    archived: sessionAfter?.archived ?? null,
+    matrixBinding: sessionAfter?.matrixBinding ?? null,
+  }, { exists: true, archived: false, matrixBinding: null })
+  addCheck(checks, 'session work view returns to unbound after seat.unbind', workAfter?.bound ?? null, false)
+  addCheck(checks, 'unbound session has no matrix tools left', toolsRemoved.remaining, [])
+  finishScenario(scenarioId, '新建会话并绑定、矩阵工具安装与解绑注销', {
+    seatId,
+    sessionId,
+    projectId,
+    unboundOperation: unbound.operationId,
+    liveAgentAfterUnbind: toolsRemoved.liveAgent,
+  }, checks)
+}
+
+async function scenarioOrphanCleanup() {
+  const scenarioId = 'orphan-cleanup'
+  line('scenario: ' + scenarioId)
+  await setModelMode('baseline')
+  await ensureSeats(scenarioId, 1)
+  await ensureCoordinatorSeat(scenarioId)
+  await submitCommand('policy.update', {
+    assignment: { mode: 'manual' },
+  }, operationId(scenarioId, 'manual'))
+  const before = await runtime.api.bootstrap()
+  const projectId = before.snapshot.project.id
+  const created = await submitCommand('seat.create', {
+    label: 'Orphan cleanup seat',
+    roles: ['member'],
+    capacity: { maxRuns: 1 },
+  }, operationId(scenarioId, 'create'))
+  const seatId = created.data.seatId
+  const sessionId = created.data.sessionId
+  await submitCommand('seat.unbind', {
+    seatId,
+    sessionId,
+    reason: 'm1-8 orphan injection',
+  }, operationId(scenarioId, 'unbind'))
+  const sessionsBeforeStop = await runtime.api.request('/session-matrix-next/api/core/sessions')
+  const sessionBeforeStop = sessionsBeforeStop.items.find(item => item.sessionId === sessionId) ?? null
+  await stopDshGraceful()
+  writeOrphanCreationIntent({
+    operationId: 'm18_orphan_cleanup_intent_1',
+    projectId,
+    operationType: 'seat.create',
+    origin: 'seat.create',
+    seatId,
+    sessionId,
+    createdAt: new Date().toISOString(),
+  })
+  await startDshAndConnect('none')
+  const archivedIds = readWorkspaceArchivedIds()
+  const diagnostics = await runtime.api.request(
+    '/session-matrix-next/api/core/diagnostics?projectId=' + encodeURIComponent(projectId),
+  )
+  const sessionsAfterRestart = await runtime.api.request('/session-matrix-next/api/core/sessions')
+  const sessionAfterRestart = sessionsAfterRestart.items.find(item => item.sessionId === sessionId) ?? null
+  const afterRestart = await runtime.api.bootstrap()
+  const checks = []
+  addCheck(checks, 'target session was unbound before restart', {
+    exists: sessionBeforeStop !== null,
+    archived: sessionBeforeStop?.archived ?? null,
+    matrixBinding: sessionBeforeStop?.matrixBinding ?? null,
+  }, { exists: true, archived: false, matrixBinding: null })
+  addCheck(checks, 'startup reconciliation archived the orphaned session', archivedIds.includes(sessionId), true)
+  addCheck(checks, 'creation journal has no pending entry after cleanup', diagnostics.hub?.sessionCreations ?? null, {
+    total: 0,
+    cleanupFailed: 0,
+  })
+  addCheck(checks, 'archived session is no longer offered as an active binding', {
+    archived: sessionAfterRestart === null ? true : sessionAfterRestart.archived === true,
+    matrixBinding: sessionAfterRestart?.matrixBinding ?? null,
+  }, { archived: true, matrixBinding: null })
+  addCheck(checks, 'seat record remains removed after restart', {
+    state: afterRestart.snapshot.seats?.[seatId]?.state ?? null,
+    sessionMatches: afterRestart.snapshot.seats?.[seatId]?.sessionId === sessionId,
+  }, { state: 'removed', sessionMatches: true })
+  finishScenario(scenarioId, '崩溃遗留的未绑定会话在启动时归档清理', {
+    seatId,
+    sessionId,
+    projectId,
+    sessionListedAfterRestart: sessionAfterRestart !== null,
+  }, checks)
+}
+
 const SCENARIOS = [
   ['baseline', scenarioBaseline],
   ['crash-after-delivery', scenarioCrashAfterDelivery],
@@ -1515,6 +1714,8 @@ const SCENARIOS = [
   ['crash-before-delivery', scenarioCrashBeforeDelivery],
   ['crash-after-accepted-prompt', scenarioCrashAfterAcceptedPrompt],
   ['coordinator-plan', scenarioCoordinatorPlan],
+  ['seat-lifecycle', scenarioSeatLifecycle],
+  ['orphan-cleanup', scenarioOrphanCleanup],
 ]
 
 async function main() {

@@ -34,8 +34,10 @@ export const OWNER_COMMAND_TYPES = new Set([
   'plan.submit',
   'plan.retry',
   'seat.bind',
+  'seat.create',
   'seat.roles',
   'seat.rotate',
+  'seat.unbind',
   'workItem.create',
   'workItem.ready',
   'workItem.assign',
@@ -76,7 +78,7 @@ export const MAINTENANCE_COMMAND_TYPES = new Set([
   'data.rollback',
 ])
 
-const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles', 'seat.rotate'])
+const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.create', 'seat.roles', 'seat.rotate', 'seat.unbind'])
 const AGENT_VISIBLE_RUN_STATES = new Set([
   'delivered',
   'active',
@@ -468,6 +470,37 @@ export class CoreService {
       schedule: aggregate.snapshot.project?.schedule === 'paused' ? 'paused' : 'running',
       workItemCount: Object.keys(aggregate.snapshot.workItems ?? {}).length,
       project: this.projectMeta(),
+    }
+  }
+
+  /**
+   * Read one committed owner operation without submitting it again. The
+   * ProjectHub uses this for host-side idempotency: seat.create/seat.rotate
+   * generate a DSH session before the domain command is committed, so a retry
+   * must find the committed operation before creating another session.
+   * Exposes the operation's event payloads for deterministic replay checks.
+   */
+  operationRecord(operationId) {
+    if (this.actor === null || typeof operationId !== 'string' || operationId.length === 0) return null
+    const aggregate = this.actor.current()
+    const operation = (aggregate.operations ?? []).find(item => item.operationId === operationId)
+    if (operation === undefined) return null
+    const eventIds = new Set(Array.isArray(operation.eventIds) ? operation.eventIds : [])
+    const events = (aggregate.events ?? [])
+      .filter(event => eventIds.has(event.id))
+      .map(event => ({ type: event.type, payload: structuredClone(event.payload) }))
+    return {
+      publicResult: {
+        ok: true,
+        operationId: operation.operationId,
+        type: operation.type,
+        revision: operation.commitSeq,
+        lastSeq: operation.lastSeq,
+        eventIds: [...(operation.eventIds ?? [])],
+        data: structuredClone(operation.result),
+        replayed: true,
+      },
+      events,
     }
   }
 

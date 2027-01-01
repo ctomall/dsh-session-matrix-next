@@ -1,16 +1,16 @@
 # M1-8 脚本化模型端到端与崩溃恢复验证记录
 
-验证时间：2027-01-01（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-01T12:21:02Z`。<br>
+验证时间：2027-01-01（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-01T12:45:27Z`。<br>
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
-验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景，验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项。
+验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项；后续补齐目标又新增 `seat-lifecycle` 与 `orphan-cleanup` 场景，验证席位创建/解绑时的矩阵工具生命周期和启动时孤儿会话归档。
 
 ## 实现与验证范围
 
-- **本轮不新增宿主业务命令、领域状态或工作台 UI**。M1-8 把 M1-1 至 M1-7 的计划、自动分派、Outbox、`matrix_work`/`matrix_review`、依赖解锁、持久 Timer 与异常收件箱串在真实 DSH 和模型驱动的 Turn 上验证；既有实现未发现需要修改的业务逻辑。前端没有变更，因此本轮没有新的 `ui-motion` / `unslop` 界面实现或截图。
+- **M1-8 原始验证轮次不新增宿主业务命令、领域状态或工作台 UI**。M1-8 把 M1-1 至 M1-7 的计划、自动分派、Outbox、`matrix_work`/`matrix_review`、依赖解锁、持久 Timer 与异常收件箱串在真实 DSH 和模型驱动的 Turn 上验证。后续补齐目标在不改动既有 M1 断言的前提下，为 M1-8 增加 `coordinator-plan`、`seat-lifecycle` 与 `orphan-cleanup` 场景；其中前两个沿用模型/工具侧断言，后两个验证新增的 `seat.create`/`seat.unbind` 与启动归档对账。席位新建/解绑界面由原型对齐脚本验证，M1-8 自身不截图。
 - **新增可复现验证环境** `tests-e2e/m1-8/`：
   - `model-server.mjs`：只监听本机回环地址的 OpenAI Chat Completions 兼容脚本化模型，按请求中的工作单和工具列表确定性返回 `matrix_work read`、`matrix_work report`、`matrix_review pass` 或 `matrix_plan`；含 `/control` 接口用于在模型响应前暂停。
-  - `probe/index.js`：临时 DSH 插件，负责创建执行/评审/协调者三个会话、为它们选择 `scripted/scripted-model`、按场景包装 `sessionController.prompt` 注入“DSH 接受前阻塞”或“DSH 接受后阻塞”，并周期性审计会话历史。
-  - `run.mjs`：创建临时 `DSH_HOME` 与 profile、安装当前插件、启动脚本化模型与 DSH、通过 DSH Operator Connect + Owner API 设置目标/计划/席位、注入 `SIGKILL`、重启并断言结果，最后生成脱敏证据。
+  - `probe/index.js`：临时 DSH 插件，负责创建执行/评审/协调者三个会话、为它们选择 `scripted/scripted-model`、按场景包装 `sessionController.prompt` 注入“DSH 接受前阻塞”或“DSH 接受后阻塞”，并周期性审计会话历史与所有在线 Agent 的矩阵工具注册状态（`liveMatrixTools`）。
+  - `run.mjs`：创建临时 `DSH_HOME` 与 profile、安装当前插件、启动脚本化模型与 DSH、通过 DSH Operator Connect + Owner API 设置目标/计划/席位、注入 `SIGKILL`、正常重启或孤儿清理重启并断言结果，最后生成脱敏证据。
 - **脚本化模型配置**（写在临时 profile 的 `cordis.patch.yml`，不在插件默认配置中）：provider `scripted`，model `scripted-model`，`api: openai-completions`，`baseURL` 指向本机回环模型服务，`apiKeyEnv: SCRIPTED_API_KEY`（启动 DSH 时提供哑值），不需要真实模型 API key。
 - **自动续跑配置**：临时 profile 在 `dsh.profile.bundles` 中显式启用 DSH 自带的实验性 bundle `@deepseek-ai/dsh-session-auto-resume`，配置为 `policy: resume`、`unsettledPolicy: resume`、`settleMs: 1000`、`concurrency: 4`。
 - **真实 Agent loop**：`matrix_work`/`matrix_review` 的调用由真实 DSH 的 Agent loop 执行；探针只创建/选择会话、注入崩溃和审计，不代模型调用插件工具。Owner API 只用于建立目标、计划、席位和读取验证结果。
@@ -18,10 +18,10 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 
 ## 自动化与端到端结果
 
-- `pnpm test`：**198 项通过**，0 失败。
+- `pnpm test`：**204 项通过**，0 失败。
 - `pnpm run check`：通过（含 `tests-e2e/m1-8/run.mjs`、`model-server.mjs` 与探针的 `node --check`）。
-- `node tests-e2e/m1-8/run.mjs`：**6 个场景全部通过，共 156 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
-- 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。
+- `node tests-e2e/m1-8/run.mjs`：**8 个场景全部通过，共 169 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
+- 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。新增 `seat-lifecycle` 与 `orphan-cleanup` 分别断言矩阵工具安装/注销、会话跨项目绑定与归档、创建日志清理和已解绑席位记录保留。
 
 ### 场景结果总览
 
@@ -33,12 +33,34 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 | `crash-before-delivery` | 投递前/投递中（DSH 接受前） | 第一个效果 `inflight`（attempts 1）且 prompt 被阻塞；第二个效果 `pending`（attempts 0）；DSH 历史 0 条 | 2 项全部 `done`；2 执行 Run（attempt 1）、2 评审 Run、2 报告、2 个 `pass` | 第一个 2，第二个 1 | 2 → 2 / 0 |
 | `crash-after-accepted-prompt` | DSH 接受 prompt 后、回执写回前 | DSH 已记录消息（`user/message` 与 `agent/inbox/spliced` 各 1）；Run 仍 `dispatching`；效果仍 `inflight`（attempts 1）；报告不存在 | 1 项 `done`；1 执行 Run（attempt 1）、1 评审 Run、1 报告、1 个 `pass` | 1（不重投） | 2 → 3 / 0 |
 | `coordinator-plan` | 不崩溃 | 绑定协调者席位，空目标触发自动计划 Run；模型读取计划工作单 | 计划 Run `settled`、计划已接受、工作项 `ready`（手动分派不产生执行/评审 Run） | 1 | 0 / 0 |
+| `seat-lifecycle` | 不崩溃 | 手动分派下 `seat.create` 创建真实会话并绑定；不发送消息 | 新会话 `bound` 且安装三个矩阵工具；`seat.unbind` 后席位 `removed`、工具注销、会话保留未归档 | — | 0 / 0 |
+| `orphan-cleanup` | 正常停止后注入未提交创建日志并重启 | 创建并解绑真实会话，随后停止 DSH，向 `registry/session-creations` 写入孤儿意图 | 工作区归档集合包含该会话；创建日志清空；席位记录仍为 `removed` | — | 0 / 0 |
 
-所有崩溃场景的 DSH 退出信号均为 `SIGKILL`。每个 Run 最终都满足：执行 Run 的 `run.reported` 事件恰 1 条、评审 Run 的 `review.completed` 事件恰 1 条、两类 Run 的 `run.delivered` 事件各恰 1 条；每个投递在目标会话的 `user/message` 与 `agent/inbox/spliced` 都恰 1 次（三个会话合计也恰 1 次）；每个执行 Run 恰调用 `matrix_work read` 与 `matrix_work report` 各 1 次，每个评审 Run 恰调用 `matrix_work read` 与 `matrix_review` 各 1 次；所有场景 open 异常为 0。
+前五个崩溃场景的 DSH 退出信号均为 `SIGKILL`；`orphan-cleanup` 使用正常停止（`SIGTERM`）后注入创建日志并重启，`seat-lifecycle` 不重启。每个 Run 最终都满足：执行 Run 的 `run.reported` 事件恰 1 条、评审 Run 的 `review.completed` 事件恰 1 条、两类 Run 的 `run.delivered` 事件各恰 1 条；每个投递在目标会话的 `user/message` 与 `agent/inbox/spliced` 都恰 1 次（三个会话合计也恰 1 次）；每个执行 Run 恰调用 `matrix_work read` 与 `matrix_work report` 各 1 次，每个评审 Run 恰调用 `matrix_work read` 与 `matrix_review` 各 1 次；所有场景 open 异常为 0。
 
 ### 协调者自动拆解（coordinator-plan）
 
-该场景在已有执行/评审席位之外绑定 `seat_coord`（角色 `coordinator`，会话 `session-smn-m18-coord`），将分派模式设为手动，然后创建空目标。`objective.create` 在同一提交中自动生成 `planRun`；Outbox 把 `[Session Matrix 计划工作单]` 投递给协调者会话。脚本化模型先调用 `matrix_work read` 读取计划工作单，再调用 `matrix_plan` 提交一个带验收标准的计划项。Host 校验通过后创建 `plan` 和 `workItem`，计划 Run 自动结算；由于分派为手动，工作项保持 `ready`，不产生执行/评审模型调用。11 项场景断言覆盖计划 Run 类型与状态、计划条数、`plan.accepted` 事件、工作项角色与状态、无额外执行/评审 Run、无 open 异常、投递效果、投递消息次数、`matrix_work:read`/`matrix_plan` 工具调用，以及模型确实收到计划工作单。完整结果（26 + 28 + 29 + 33 + 29 + 11 = 156 项）通过，无 pageerror。
+该场景在已有执行/评审席位之外绑定 `seat_coord`（角色 `coordinator`，会话 `session-smn-m18-coord`），将分派模式设为手动，然后创建空目标。`objective.create` 在同一提交中自动生成 `planRun`；Outbox 把 `[Session Matrix 计划工作单]` 投递给协调者会话。脚本化模型先调用 `matrix_work read` 读取计划工作单，再调用 `matrix_plan` 提交一个带验收标准的计划项。Host 校验通过后创建 `plan` 和 `workItem`，计划 Run 自动结算；由于分派为手动，工作项保持 `ready`，不产生执行/评审模型调用。11 项场景断言覆盖计划 Run 类型与状态、计划条数、`plan.accepted` 事件、工作项角色与状态、无额外执行/评审 Run、无 open 异常、投递效果、投递消息次数、`matrix_work:read`/`matrix_plan` 工具调用，以及模型确实收到计划工作单。原有 6 个场景（26 + 28 + 29 + 33 + 29 + 11 = 156 项）通过；新增 `seat-lifecycle` 8 项与 `orphan-cleanup` 5 项后，完整结果为 169 项，无 pageerror。
+
+### 席位生命周期（seat-lifecycle）
+
+在手动分派模式下调用 `seat.create`（标签 `Lifecycle real seat`，角色 `member`），由 Host 预先创建 `registry/session-creations` 意图、调用真实 `sessionController.create` 并以同一 `operationId` 提交 `seat.create` 命令。探针的 `liveMatrixTools` 从真实 `ctx.agents` 与 `agent.ctx.tools` 读取在线 Agent 的工具注册。8 项断言验证：
+
+- 席位为 `bound`、`sessionId` 与创建结果一致、`bindingEpoch = 1`；
+- 会话列表中存在该真实会话，`archived = false`，`matrixBinding` 指向当前项目与席位；
+- `matrix_work`、`matrix_review`、`matrix_plan` 三个工具均已安装；
+- `session-work` 显示已绑定；
+- `seat.unbind` 后席位记录为 `removed`、`bindingEpoch = 2`、`unboundAt` 存在且会话 ID 保留；
+- 会话仍在 DSH 列表且未归档，`matrixBinding = null`；
+- `session-work` 返回未绑定加入表单；
+- 解绑后三个矩阵工具全部注销。
+
+该场景不发送 prompt，因此创建的新会话不会触发模型调用；它验证了“新建会话并绑定”与“解绑保留会话、注销工具”两条真实 DSH 路径。新建与解绑的界面交互由原型对齐脚本的 33/33 检查覆盖。
+
+### 孤儿会话清理（orphan-cleanup）
+
+先通过 `seat.create` 创建真实会话并 `seat.unbind` 得到未绑定会话；然后以 `SIGTERM` 正常停止 DSH，直接修改插件核心存储的 `registry/session-creations`，为不存在已提交操作的 `operationId` 写入一条创建意图，随后重启 DSH。Hub 的 `open()` 在 worker 启动前对账创建日志：未提交操作的意图被判定为孤儿，经由真实 `workspaceRegistry.archiveSession` 归档；DSH 没有硬删除 API，归档会隐藏会话、阻止模型步骤但保留其历史。5 项断言验证：重启前会话未归档且无绑定；重启后 DSH 工作区归档集合包含该会话；诊断 `hub.sessionCreations` 为 `{ total: 0, cleanupFailed: 0 }`；会话不再作为活动绑定提供；已解绑席位记录仍为 `removed` 并保留原会话 ID。真实归档日志与证据见 `tests-e2e/m1-8/evidence/m1-8-evidence.json`。
+
 
 ### 无崩溃基线
 
@@ -96,14 +118,14 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - **DSH 实验性 bundle 负责**：在 DSH Host 重启后继续被中断的普通会话 Turn。`@deepseek-ai/dsh-session-auto-resume` 默认关闭；本验证 profile 显式启用，`policy` 与 `unsettledPolicy` 均为 `resume`。
 - **如果没有启用该 bundle**：本插件仍会按 M1-7 的持久 Timer/异常路径处理已投递但未汇报的运行（执行 Run 默认 10 分钟 `run.sla`；会话空闲且无报告时以 `no_report` 失败并进入重试退避/异常，活动会话只催办一次），但不会在 DSH 重启后立即续跑被中断的 Agent Turn。要做到“重启后马上继续原 Turn”，部署 profile 需要启用该实验性 bundle。
 - DSH 文档明确指出：在 Turn 刚开始、持久标记尚未写入的极短窗口内发生崩溃，下个进程可能不续跑该 Turn。本验证在杀进程前等待模型请求被挂起或 DSH 历史审计到消息，确保命中可恢复边界；这不等于对任意微秒级崩溃时机的保证。
-- 本验证的四个崩溃场景都由 `SIGKILL` 终止真实 DSH 进程；场景之间的正常重启使用 `SIGTERM`。未在本轮重复验证“插件升级期间运行中的模型 Turn”，升级/HMR 生命周期沿用 M0-7，Timer 与调度的持久性沿用 M1-7；M1-8 的崩溃恢复验证覆盖重启路径。
+- 本验证的前五个崩溃场景都由 `SIGKILL` 终止真实 DSH 进程；场景之间的正常重启使用 `SIGTERM`。`orphan-cleanup` 也使用 `SIGTERM`，用于验证普通重启时的启动归档对账；`seat-lifecycle` 不重启。未在本轮重复验证“插件升级期间运行中的模型 Turn”，升级/HMR 生命周期沿用 M0-7，Timer 与调度的持久性沿用 M1-7；M1-8 的崩溃恢复验证覆盖重启路径。
 
 ## 自动化与本地检查
 
 ```text
-pnpm test                    # 198 项通过，0 失败
+pnpm test                    # 204 项通过，0 失败
 pnpm run check               # 通过（含 e2e 脚本语法检查）
-node tests-e2e/m1-8/run.mjs  # 6 个场景全部通过，156 项断言
+node tests-e2e/m1-8/run.mjs  # 8 个场景全部通过，169 项断言
 git diff --check             # 通过
 ```
 
@@ -114,7 +136,7 @@ git diff --check             # 通过
 - 立即续跑被中断的 Agent Turn 依赖 DSH 实验性 bundle `@deepseek-ai/dsh-session-auto-resume`；它默认关闭，且行为可能随 DSH alpha 版本变化。未启用时只保证插件侧 Outbox/Timer/异常路径的最终处理，不保证重启后立即续跑。
 - 脚本化模型是确定性的控制流替身，只验证工具调用、状态机、投递/回执与恢复语义，不验证真实模型的推理质量、长上下文、Token 成本或外部 provider 延迟。
 - 验证限于本机回环网络和单 Host、单 owner 的隔离 profile；没有验证多 Host、多 owner、并发多项目或生产 profile 的升级。
-- M1-8 自身不验证 UI/截图；协调者计划失败/重试界面由原型对齐脚本（28/28）验证。工作台仍沿用既有界面。
+- M1-8 自身不验证 UI/截图；协调者计划失败/重试界面、席位新建/解绑表单与跨项目会话标识由原型对齐脚本（33/33）验证。工作台仍沿用既有界面。
 - 失败重试、门禁审批、约束分级与工具守卫的独立端到端验证属于后续 M2；M2-1 已通过真实 DSH 界面/API 验证风险门禁、暂停/恢复、`SIGKILL` 重启保持与席位隔离恢复（重试/退避/SLA 时序由 `tests/policy-flow.test.mjs` 覆盖），但未使用模型 Turn 驱动策略流程。本轮的崩溃演练集中在正常完成路径和投递/回执/汇报边界。坏计划拒绝由 M1-1、插件升级/HMR 生命周期由 M0-7、重启时 Timer 不重复由 M1-7 覆盖。
 - 验证脚本没有接入 CI，且要求 DSH CLI 与本机 `pnpm` 可用；在没有 DSH 的环境中不可运行。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。
@@ -128,3 +150,4 @@ git diff --check             # 通过
 - [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)
 - [M1-7 验证记录](VERIFICATION-M1-7.md)
 - [M0-6 崩溃注入与恢复验证记录](VERIFICATION-M0-6.md)
+- [席位生命周期补齐验证记录](VERIFICATION-SEAT-LIFECYCLE.md)

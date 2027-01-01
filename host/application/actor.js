@@ -229,6 +229,7 @@ function planTimers({ aggregate, finalState, now }) {
   const sortedSeats = Object.values(finalState.seats ?? {})
     .sort((left, right) => compareText(left.id, right.id))
   for (const seat of sortedSeats) {
+    if (seat.state !== 'bound') continue
     if (seat.quarantined !== true) continue
     const parsed = typeof seat.quarantineUntil === 'string' ? Date.parse(seat.quarantineUntil) : Number.NaN
     const dueAt = new Date(Number.isNaN(parsed) ? nowMs : parsed).toISOString()
@@ -384,6 +385,7 @@ function eventLogFields(projectId, event, aggregate, operationId, commandType) {
     case 'seat.bound':
     case 'seat.rolesUpdated':
     case 'seat.rotated':
+    case 'seat.unbound':
       if (typeof payload.seatId === 'string') fields.seatId = payload.seatId
       break
     case 'workItem.created':

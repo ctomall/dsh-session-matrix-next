@@ -14,6 +14,7 @@
 | 迁移前备份 | 表 `projects` 的 `data-migration-backup/<projectId>` | 格式 `smn-migration-backup/1` | 当前版本 | 不自动读取 |
 | 项目注册表（M3-5） | 表 `projects` 的 `registry/projects` | 格式 `smn-project-registry/1`，schemaVersion 1 | 当前版本；缺失时首次启动创建并纳管默认项目 | 启动失败（`schema_too_new`），不自动覆盖 |
 | 会话绑定目录（M3-5） | 表 `projects` 的 `registry/session-bindings` | 格式 `smn-session-directory/1`，schemaVersion 1 | 当前版本；启动时从各项目席位重建 | 启动失败（`schema_too_new`），不自动覆盖 |
+| 会话创建日志（后续 P0 任务 2） | 表 `projects` 的 `registry/session-creations` | 格式 `smn-session-creations/1`，schemaVersion 1 | 当前版本；缺失时初始化为空日志；启动时清理未提交的创建意图 | 启动失败（`schema_too_new`），不自动覆盖 |
 
 ### 聚合 v1 → v2 → v3
 
@@ -25,12 +26,13 @@
 
 该存储域继续使用 `schemaVersion: 1`，本轮不改变其字段，也不自动迁移到项目聚合。遇到更高版本时只读展示已有目标/任务，拒绝 `POST /goals`、`POST /tasks`、`POST /tasks/status` 以及任何 `StateStore` 写入。
 
-### 多项目辅助索引（M3-5）
+### 多项目辅助索引与席位创建日志
 
 - `registry/projects`：项目 ID、名称、项目目录、创建/更新时间；首次 M3-5 启动时创建并纳管默认项目，通过 `POST /session-matrix-next/api/projects` 创建新项目。项目聚合仍是项目状态的唯一事实来源。
 - `registry/session-bindings`：`sessionId → { status: bound|conflict, projectId, seatId, updatedAt }`。启动时从各项目实际绑定席位重建；`seat.bind` 由 `ProjectHub` 单写者绑定队列先查目录、再向项目 Actor 提交、成功后写目录。崩溃窗口由下次启动重建修复；本版不持久化预留状态。发现同一会话出现在多个项目时标记 `conflict` 并拒绝该会话的新绑定/工具调用。
-- 这两个键是辅助索引，不改变项目聚合 v3；旧版本插件会忽略它们。目录缺失时不会丢失席位（从聚合重建）。
-- **限制：** 两者目前只在格式为当前版本时打开；遇到更高 `schemaVersion` 或未知 `format` 会 fail-fast（`schema_too_new`），未实现聚合那样的只读加载，也不参与 `data.rollback`。恢复方式仍是按备份回退整个核心存储域。
+- `registry/session-creations`：`operationId → { projectId, operationType, origin, seatId, sessionId, requestKey, createdAt, cleanupFailedAt? }`。`seat.create`/`seat.rotate` 在调用 DSH 创建会话前写入意图，成功后删除；启动时对账，未提交意图对应的会话被归档（DSH 无删除 API），已提交操作则保留其会话。记录缺失时不能自动清理历史孤儿，但不影响正常席位绑定；崩溃后启动对账会再次尝试归档并删除日志。
+- 这些键不改变项目聚合 v3；旧版本插件会忽略它们。目录缺失时不会丢失席位（从聚合重建）；创建日志缺失不影响会话数据，只影响孤儿清理的自动恢复能力。
+- **限制：** 三个键目前只在格式为当前版本时打开；遇到更高 `schemaVersion` 或未知 `format` 会 fail-fast（`schema_too_new`），未实现聚合那样的只读加载，也不参与 `data.rollback`。恢复方式仍是按备份回退整个核心存储域。
 
 ## 2. 启动迁移流程
 

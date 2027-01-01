@@ -1,6 +1,6 @@
 # M1-8 真实 DSH + 脚本化模型端到端验证
 
-本目录是 M1-8 的可复现验证环境：在隔离的 `DSH_HOME` 中启动真实 DSH，用一个本地脚本化模型走完“目标 → 计划 → 执行 → 评审 → 完成”，并在投递前、投递中（DSH 接受 prompt 前 / 接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的恢复、无重复与无丢失。
+本目录是 M1-8 的可复现验证环境：在隔离的 `DSH_HOME` 中启动真实 DSH，用一个本地脚本化模型走完“目标 → 计划 → 执行 → 评审 → 完成”，并在投递前、投递中（DSH 接受 prompt 前 / 接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的恢复、无重复与无丢失。后续补齐目标还加入 `seat-lifecycle` 与 `orphan-cleanup` 场景，验证 `seat.create`/`seat.unbind` 的真实矩阵工具生命周期以及启动时对孤儿会话的归档清理；这两个场景不向新会话发送 prompt，不产生模型调用。
 
 `tests-e2e` 不属于 npm 包内容；`package.json` 的 `files` 不包含它，也不会进入 Release 资产。
 
@@ -45,8 +45,8 @@ node tests-e2e/m1-8/run.mjs --only baseline,crash-before-report
 4. 写入该 profile 的 `cordis.patch.yml`：
    - `llm-pi-ai` 注册 `scripted` provider，`api: openai-completions`，`baseURL` 指向脚本化模型的回环端口，`apiKeyEnv: SCRIPTED_API_KEY`（启动 DSH 时提供哑值）；
    - `session-auto-resume` 设置 `policy: resume`、`unsettledPolicy: resume`、`settleMs: 1000`、`concurrency: 4`。
-5. 启动 `model-server.mjs`，再以 `--patch` 加载 `probe/index.js` 启动 DSH。探针负责创建执行/评审/协调者三个会话、为它们选择 `scripted/scripted-model`、按崩溃模式包装 `sessionController.prompt`、周期性审计 DSH 会话历史。
-6. 通过 DSH 的 launch token 换取 Owner API Cookie，之后只使用 Owner API 设置目标、计划与席位，并读取项目聚合。
+5. 启动 `model-server.mjs`，再以 `--patch` 加载 `probe/index.js` 启动 DSH。探针负责创建执行/评审/协调者三个会话、为它们选择 `scripted/scripted-model`、按崩溃模式包装 `sessionController.prompt`、周期性审计 DSH 会话历史，并从真实 `ctx.agents`/`agent.ctx.tools` 记录在线 Agent 的矩阵工具注册（`liveMatrixTools`）。
+6. 通过 DSH 的 launch token 换取 Owner API Cookie，之后只使用 Owner API 设置目标、计划与席位、验证 `seat.create`/`seat.unbind`，并读取项目聚合、会话列表与诊断。
 
 模型端只根据请求里最新的 `[Session Matrix 工作单]` / `[Session Matrix 计划工作单]` 和可见工具做确定性决策：
 
@@ -66,10 +66,14 @@ node tests-e2e/m1-8/run.mjs --only baseline,crash-before-report
 | `crash-before-delivery` | 投递前/投递中（DSH 接受前） | 容量 2 使两个独立工作项都被分派：第一个效果 `inflight`、`attempts=1`，prompt 被阻塞在 DSH 接受前；第二个效果仍为 `pending`、`attempts=0`；DSH 历史中没有该消息 | 重启后重试第一个效果（`attempts=2`）并投递第二个效果（`attempts=1`）；两单各只有一次消息、一份报告、一次评审 |
 | `crash-after-accepted-prompt` | DSH 接受 prompt 后、Worker 写回执前 | prompt 已被 DSH 接受并写入历史（`user/message` 与 `agent/inbox/spliced` 各一次），Run 仍为 `dispatching`、效果仍为 `inflight`、`attempts=1`，报告不存在 | 重启对账通过历史记录补写回执，不重复 prompt；自动续跑完成；效果 `attempts` 仍为 1 |
 | `coordinator-plan` | 不崩溃 | 绑定 `coordinator` 席位且目标没有工作项；`objective.create` 自动启动计划 Run，脚本化协调者读取计划工作单并调用 `matrix_plan` | 计划 Run `settled`、`plan` 已接受、工作项已创建；手动分派下不产生执行/评审 Run；模型工具调用为 `matrix_work:read` + `matrix_plan` |
+| `seat-lifecycle` | 不崩溃 | 手动分派下 `seat.create` 创建真实会话并绑定；探针审计在线 Agent 工具 | 新会话 `bound`、列表带 `matrixBinding`、安装三个矩阵工具；`seat.unbind` 后席位 `removed`、工具注销、会话未归档且无绑定 |
+| `orphan-cleanup` | 正常停止（`SIGTERM`）后注入未提交创建日志并重启 | 创建并解绑真实会话；停止 DSH 后向 `registry/session-creations` 写入一条未提交操作的创建意图 | 重启后真实工作区归档集合包含该会话；创建日志清空；已解绑席位记录仍为 `removed` |
 
-所有崩溃场景都用 `SIGKILL` 终止 DSH 进程（退出信号为 `SIGKILL`）。场景之间的 DSH 正常启停使用 `SIGTERM`；进入“投递前”和“接受后”场景时，需要分别以 `block-first-prompt` 与 `accept-then-block` 的崩溃模式重启 DSH，探针据此安装 prompt 注入钩子。
+前五个崩溃场景都用 `SIGKILL` 终止 DSH 进程（退出信号为 `SIGKILL`）。场景之间的 DSH 正常启停使用 `SIGTERM`；进入“投递前”和“接受后”场景时，需要分别以 `block-first-prompt` 与 `accept-then-block` 的崩溃模式重启 DSH，探针据此安装 prompt 注入钩子。`orphan-cleanup` 也使用 `SIGTERM` 正常重启，用于触发启动时的孤儿归档对账。
 
 `coordinator-plan` 不参与崩溃注入。它以手动分派模式创建空目标，因此计划接受后工作项保持 `ready`，不会产生额外的执行/评审模型调用；该场景专门验证目标自动启动计划 Run、计划工作单、`matrix_plan` 成功提交与计划接受事件。
+
+`seat-lifecycle` 与 `orphan-cleanup` 也不注入崩溃。前者在手动分派下调用 `seat.create`，检查真实会话安装/注销 `matrix_work`、`matrix_review`、`matrix_plan`，并检查解绑后会话仍保留；后者先创建并解绑真实会话，正常停止 DSH 后直接向插件存储的创建日志写入一条孤儿意图，重启后通过真实 Workspace 归档对账清理。两个场景的新会话都不会收到 prompt。
 
 ## 断言内容
 
@@ -87,6 +91,8 @@ node tests-e2e/m1-8/run.mjs --only baseline,crash-before-report
 - `session-auto-resume` 的续跑次数变化：投递后、汇报前、接受后三个场景的执行会话各 +1，评审会话不变；投递前场景没有 DSH 已接受的 Turn，不产生续跑。
 
 `coordinator-plan` 另检查：`objective.create` 自动回到计划运行、计划 Run 为 `plan` 且最终 `settled`、计划接受事件 1 条、计划项 1 个且手动分派下保持 `ready`、无执行/评审 Run、投递效果 `done` 且 attempts 为 1、协调者会话收到投递一次、工具调用为 `matrix_work:read` 与 `matrix_plan` 各 1 次、脚本化模型收到计划工作单。
+
+`seat-lifecycle` 检查：席位 `bound`、会话在 DSH 列表中且带正确 `matrixBinding`、三个矩阵工具安装、session-work 已绑定、解绑后 `removed`/`bindingEpoch=2`、会话未归档且无绑定、session-work 回到未绑定、三个矩阵工具注销。`orphan-cleanup` 检查：重启前会话未归档且无绑定、重启后真实工作区归档集合包含它、诊断创建日志归零、会话不再作为活动绑定、已解绑席位记录保留。
 
 证据文件还保留了杀进程前的项目快照（工作项/Run/投递效果/报告/工具调用）以及重启后的完整摘要。ID 与时间戳每次运行都会变化；检查项名称与期望值是稳定的。
 
@@ -107,6 +113,7 @@ node tests-e2e/m1-8/run.mjs --only baseline,crash-before-report
 
 - `run.mjs`：临时 profile、DSH 与模型进程、Owner API、场景、断言与证据生成。
 - `model-server.mjs`：OpenAI Chat Completions 兼容的回环脚本化模型，含 `/control` 故障注入控制。
-- `probe/index.js`、`probe/package.json`：DSH 临时探针插件；创建会话、选择模型、注入 prompt 崩溃、审计会话历史。
+- `probe/index.js`、`probe/package.json`：DSH 临时探针插件；创建会话、选择模型、注入 prompt 崩溃、审计会话历史与在线 Agent 的矩阵工具注册。
 - `evidence/m1-8-evidence.json`：一次完整运行的脱敏证据。
 - `../../docs/VERIFICATION-M1-8.md`：实现范围、证据摘要、限制与结论。
+- `../../docs/VERIFICATION-SEAT-LIFECYCLE.md`：席位生命周期实现与验证记录。

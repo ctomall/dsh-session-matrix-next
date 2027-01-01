@@ -48,7 +48,8 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 - 一个 DSH 会话同一时刻最多绑定一个项目的席位。`seat.bind` 经 `ProjectHub` 的全局绑定队列检查会话目录；若会话已属于其他项目，返回 `session_bound_elsewhere`（HTTP 409，带所属 `projectId` 与 `seatId`）。
 - 启动时从各项目已绑定席位重建 `registry/session-bindings` 目录；目录缺失或损坏不会丢席位数据。若发现同一会话出现在多个项目，目录条目标记为 `conflict`，相关会话的 `session-work` 返回 `session_conflict`，同一会话的新绑定也被拒绝；需要人工从备份/项目快照修复冲突。
 - Agent 工具（`matrix_work` / `matrix_review` / 工具守卫）按调用会话的目录归属路由到对应项目，不信任模型传入的项目或席位参数。
-- 当前版本不提供 `seat.unbind`、跨项目改绑、项目删除等操作；变更席位需在既有工作台/API 范围内进行。
+- 团队页可“新建会话”：`seat.create` 在项目工作目录创建普通 DSH 会话并绑定为席位；创建前写入 `registry/session-creations`，绑定失败或启动对账发现未提交操作时归档新会话。空闲席位可“解绑席位”：`seat.unbind` 保留 `state=removed` 记录与会话历史、递增 `bindingEpoch`、移除目录绑定并注销矩阵工具；有活动 Run 或未完成工作项引用时拒绝（`active_run_exists` / `seat_in_use`）。解绑不归档旧会话，会话选择器会标出已绑定到其他项目/冲突的会话并禁用选择。
+- 当前版本不提供直接跨项目改绑、项目删除等操作；如需更换项目，先解绑再在目标项目绑定该会话（或新建会话）。解绑后的 `seatId` 不复用，但同一个 DSH 会话可重新绑定到新席位。
 
 ### 3.3 启动对账与 revision
 
@@ -91,7 +92,7 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 
 - 备份：停止或低峰时复制 `DSH_HOME/sessions` 与 `DSH_HOME/storages`，并记录 DSH/插件版本、项目列表、每项目 revision/lastSeq、策略与暂停状态。
 - 升级：使用 [RELEASE.md](RELEASE.md) 中 M3-6 验证的固定 commit / GitHub Release 流程；启动后检查 `projects`、`diagnostics.dataVersion`、`hub` 目录摘要与异常收件箱。
-- 回滚：插件版本回滚（固定 commit 切换）与数据版本回滚（[DATA-VERSIONING.md](DATA-VERSIONING.md) 的 `data.rollback` / `DSH_HOME` 备份）按 [RELEASE.md](RELEASE.md) 区分处理；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 是辅助目录，旧版本插件忽略它们；回到 M3-5 时会按项目席位重新对账。
+- 回滚：插件版本回滚（固定 commit 切换）与数据版本回滚（[DATA-VERSIONING.md](DATA-VERSIONING.md) 的 `data.rollback` / `DSH_HOME` 备份）按 [RELEASE.md](RELEASE.md) 区分处理；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 以及后续席位生命周期新增的 `registry/session-creations` 是辅助目录/日志，旧版本插件忽略它们；回到含这些能力的版本时会按项目席位重新对账，创建日志缺失只影响孤儿清理的自动恢复能力。
 - 恢复后验证：项目列表、项目聚合 revision/lastSeq、策略/暂停、工作项/异常、会话绑定与工具路由。
 
 ## 8. 明确限制
