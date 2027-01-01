@@ -30,10 +30,10 @@ node tests-e2e/m3-6/run.mjs --out tests-e2e/m3-6/evidence/m3-6-release-rollback-
 
 1. 记录演练前 Release/tag 基线、当前 `main`、临时 DSH_HOME/profile 与生产 profile 哈希；
 2. 固定 commit 安装 v0.1.0，读取真实 GitHub 清单，创建旧目标/任务，点击“一键升级”到 v0.1.1；
-3. 固定 commit 安装当前 `main`，验证 `/projects`、诊断数据版本 v3 与旧数据，创建项目 `M3-6 回滚保留项目` 和目标 `M3-6 回滚保留目标`；
+3. 固定 commit 安装当前 `main`，验证四页签界面、`/projects`、诊断数据版本 v3 与旧数据，创建项目 `M3-6 回滚保留项目` 和目标 `M3-6 回滚保留目标`；
 4. 从当前 `main` 建临时分支，仅提升 `package.json` 版本到 `0.1.2-m36.1` 并推送；用本地清单 + `SESSION_MATRIX_NEXT_UPDATE_URL` 启动 DSH，点击“一键升级”到候选 commit；
 5. 固定 commit 安装公开 v0.1.1 做回滚，验证旧数据保留、旧插件无 `/projects`、核心 `project/<id>` 文件仍在；
-6. 重装当前 `main` 固定 commit，验证项目/目标/旧数据/数据版本与真实 GitHub 清单；
+6. 重装当前 `main` 固定 commit，验证项目/目标/旧数据/数据版本与真实 GitHub 清单；界面检查在切回项目后进入“目标”页签确认目标保留。
 7. 发布 dry-run：候选 Release 不存在、Release/tag 仍只有 v0.1.0/v0.1.1、既有 Release 工作流跳过日志、生产 profile 哈希不变；
 8. 删除临时分支、清理 worktree、关闭服务器并写入证据。
 

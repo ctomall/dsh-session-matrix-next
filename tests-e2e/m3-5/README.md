@@ -33,7 +33,7 @@ node tests-e2e/m3-5/run.mjs --out /tmp/m3-5-evidence.json
 2. 分别为甲/乙设置手动分派、策略、暂停/运行、目标、工作项和席位；跨项目绑定同一会话应返回 409 `session_bound_elsewhere`；不存在项目返回 404。
 3. 两个项目并行各执行 50 次 `objective.create`，校验 revision/lastSeq 各自 +50 且目标标题互不交叉。
 4. 诊断返回每项目 `hub` 摘要（项目数、会话绑定/冲突）。
-5. Playwright 验证页头项目选择器、设置页项目名与暂停状态、工作台只显示当前项目、新建项目并自动切换、390px 选择器 44px 与无横向溢出、无 pageerror/console error。
+5. Playwright 验证页头项目选择器（含仅工作台可用的“全部项目”选项）、设置页项目名与暂停状态、工作台在“待安排”状态页签下只显示当前项目、新建项目并自动切换、390px 选择器 44px 与无横向溢出、无 pageerror/console error。
 6. API 验证已绑定会话的 `session-work` 始终解析到所属项目，未绑定会话按 `projectId` 返回加入表单。
 7. 重启 DSH 后校验四个项目、甲/乙状态与数据、会话目录/路由、跨项目冲突仍被拒绝，以及 Hub 摘要。
 

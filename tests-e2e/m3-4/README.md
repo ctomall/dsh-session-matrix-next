@@ -34,7 +34,7 @@ node tests-e2e/m3-4/run.mjs --out /tmp/m3-4-evidence.json
 | 阶段 | 操作 | 主要断言 |
 |---|---|---|
 | 1 旧版本写入 | 旧插件创建手动分派策略、暂停、就绪项、门禁项与门禁异常 | 存储聚合为 v2、事件无 `schemaVersion`、无迁移记录/备份 |
-| 2 升级到当前版本 | link 到当前仓库并启动，打开迁移后的项目 | revision/lastSeq 不倒退、状态与策略/暂停/异常保持；聚合变 v3、`eventSchemaVersion: 1`；旧事件保留、新事件带 schemaVersion；迁移备份与完整记录存在；`diagnostics.dataVersion` 可读；桌面/390 诊断页显示数据版本与回滚入口，无新页签；无 pageerror/console error |
+| 2 升级到当前版本 | link 到当前仓库并启动，打开迁移后的项目 | revision/lastSeq 不倒退、状态与策略/暂停/异常保持；聚合变 v3、`eventSchemaVersion: 1`；旧事件保留、新事件带 schemaVersion；迁移备份与完整记录存在；`diagnostics.dataVersion` 可读；桌面/390 诊断页显示数据版本与回滚入口，一级页签为 工作台 / 目标 / 团队 / 设置 四个（设置分类仍为 3 个）；无 pageerror/console error |
 | 3 诊断页回滚 | 点击“回滚迁移”并二次确认 | 页面显示存储 v2、只读、移除回滚入口；诊断进入 `read_only/rolled_back`；owner 写入 409 `read_only`；存储恢复原 v2 记录 |
 | 4 旧版本继续使用 | link 回旧插件并重启 | 状态保持；旧插件写入成功，存储仍为 v2、新事件无 schemaVersion |
 | 5 再次升级 | link 回当前版本并重启 | 再次迁移 v2 → v3，新备份包含旧插件写入；当前版本写入使用显式 schemaVersion |

@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2027-01-01T07:08:09.590Z",
-  "startedAt": "2027-01-01T07:06:16.719Z",
+  "generatedAt": "2027-01-01T10:27:01.729Z",
+  "startedAt": "2027-01-01T10:25:10.998Z",
   "checks": [
     {
       "name": "演练前公开 Release 仍为 v0.1.0/v0.1.1",
@@ -10,7 +10,7 @@
     {
       "name": "发布演练生成的 latest.json 字段、版本与固定 commit 合法",
       "passed": true,
-      "detail": "{\"name\":\"dsh-session-matrix-next\",\"version\":\"0.1.2-m36.1\",\"commit\":\"6551dcb1e19a539447545c47003c48fce7c5cf76\",\"publishedAt\":\"2027-01-01T07:06:21.284Z\"}"
+      "detail": "{\"name\":\"dsh-session-matrix-next\",\"version\":\"0.1.2-m36.1\",\"commit\":\"87b84bc6edeba5f0f4262b7e027292bf2abd491a\",\"publishedAt\":\"2027-01-01T10:25:15.462Z\"}"
     },
     {
       "name": "从 GitHub 固定 commit 安装 v0.1.0",
@@ -25,7 +25,7 @@
     {
       "name": "真实 GitHub latest.json 报告 v0.1.1 可升级且来源为 Git",
       "passed": true,
-      "detail": "{\"currentVersion\":\"0.1.0\",\"latest\":{\"version\":\"0.1.1\",\"commit\":\"b595db8a80981c7fe5c4c2a88912f752a4d7d41b\",\"publishedAt\":\"2026-12-31T15:03:20Z\"},\"available\":true,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T07:06:30.795Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
+      "detail": "{\"currentVersion\":\"0.1.0\",\"latest\":{\"version\":\"0.1.1\",\"commit\":\"b595db8a80981c7fe5c4c2a88912f752a4d7d41b\",\"publishedAt\":\"2026-12-31T15:03:20Z\"},\"available\":true,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T10:25:24.592Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
     },
     {
       "name": "真实 GitHub 一键升级到 v0.1.1 且固定 commit、目标与任务保留",
@@ -35,7 +35,7 @@
     {
       "name": "从 GitHub 固定 commit 安装当前 main",
       "passed": true,
-      "detail": "{\"spec\":\"github:ctomall/dsh-session-matrix-next#103624013c08fd060d0b6d205d216fbbecabb0ce\",\"dependency\":\"github:ctomall/dsh-session-matrix-next#103624013c08fd060d0b6d205d216fbbecabb0ce\"}"
+      "detail": "{\"spec\":\"github:ctomall/dsh-session-matrix-next#241836c8937354da673538863ba1ae3c38e34700\",\"dependency\":\"github:ctomall/dsh-session-matrix-next#241836c8937354da673538863ba1ae3c38e34700\"}"
     },
     {
       "name": "当前 main 固定 commit 加载：多项目接口与数据版本 v3 存在",
@@ -45,22 +45,22 @@
     {
       "name": "当前 main 可创建项目与目标并保留旧目标/任务",
       "passed": true,
-      "detail": "{\"projectId\":\"project_8f07cb53d16648b59a29\",\"projectName\":\"M3-6 回滚保留项目\",\"objectiveTitles\":[\"M3-6 回滚保留目标\"]}"
+      "detail": "{\"projectId\":\"project_737cd12c27964d18baa4\",\"projectName\":\"M3-6 回滚保留项目\",\"objectiveTitles\":[\"M3-6 回滚保留目标\"]}"
     },
     {
       "name": "main 固定 commit 对真实 GitHub 清单显示已是最新（v0.1.1）",
       "passed": true,
-      "detail": "{\"currentVersion\":\"0.1.1\",\"latest\":{\"version\":\"0.1.1\",\"commit\":\"b595db8a80981c7fe5c4c2a88912f752a4d7d41b\",\"publishedAt\":\"2026-12-31T15:03:20Z\"},\"available\":false,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T07:07:23.362Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
+      "detail": "{\"currentVersion\":\"0.1.1\",\"latest\":{\"version\":\"0.1.1\",\"commit\":\"b595db8a80981c7fe5c4c2a88912f752a4d7d41b\",\"publishedAt\":\"2026-12-31T15:03:20Z\"},\"available\":false,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T10:26:17.759Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
     },
     {
       "name": "本地演练清单声明下一版本候选与固定 commit",
       "passed": true,
-      "detail": "{\"currentVersion\":\"0.1.1\",\"latest\":{\"version\":\"0.1.2-m36.1\",\"commit\":\"6551dcb1e19a539447545c47003c48fce7c5cf76\",\"publishedAt\":\"2027-01-01T07:06:21.284Z\"},\"available\":true,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T07:07:27.154Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
+      "detail": "{\"currentVersion\":\"0.1.1\",\"latest\":{\"version\":\"0.1.2-m36.1\",\"commit\":\"87b84bc6edeba5f0f4262b7e027292bf2abd491a\",\"publishedAt\":\"2027-01-01T10:25:15.462Z\"},\"available\":true,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T10:26:21.225Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
     },
     {
       "name": "当前 main 一键升级到候选版本且固定 commit、项目/目标/旧数据保留",
       "passed": true,
-      "detail": "{\"version\":\"0.1.2-m36.1\",\"dependency\":\"github:ctomall/dsh-session-matrix-next#6551dcb1e19a539447545c47003c48fce7c5cf76\",\"projects\":[\"默认项目\",\"M3-6 回滚保留项目\"],\"dataVersion\":{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":null,\"backupAvailable\":false,\"rollback\":{\"available\":false,\"reason\":\"no_migration_record\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}}"
+      "detail": "{\"version\":\"0.1.2-m36.1\",\"dependency\":\"github:ctomall/dsh-session-matrix-next#87b84bc6edeba5f0f4262b7e027292bf2abd491a\",\"projects\":[\"默认项目\",\"M3-6 回滚保留项目\"],\"dataVersion\":{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":null,\"backupAvailable\":false,\"rollback\":{\"available\":false,\"reason\":\"no_migration_record\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}}"
     },
     {
       "name": "回滚安装到公开 Release v0.1.1 的固定 commit",
@@ -75,12 +75,12 @@
     {
       "name": "重装当前 main 后项目、目标、旧目标/任务与数据版本保持",
       "passed": true,
-      "detail": "{\"version\":\"0.1.1\",\"project\":{\"id\":\"project_8f07cb53d16648b59a29\",\"name\":\"M3-6 回滚保留项目\",\"rootPath\":\"/tmp/m36-project\",\"createdAt\":\"2027-01-01T07:07:21.948Z\",\"updatedAt\":\"2027-01-01T07:07:21.948Z\",\"revision\":6,\"lastSeq\":6,\"schedule\":\"running\",\"workItemCount\":0},\"objectives\":[\"M3-6 回滚保留目标\"],\"goals\":[\"M3-6 升级保留目标\"],\"dataVersion\":{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":null,\"backupAvailable\":false,\"rollback\":{\"available\":false,\"reason\":\"no_migration_record\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1},\"hub\":{\"projectId\":\"project_default\",\"projectCount\":2,\"maxProjects\":20,\"sessionDirectory\":{\"bound\":0,\"conflicts\":0}}}"
+      "detail": "{\"version\":\"0.1.1\",\"project\":{\"id\":\"project_737cd12c27964d18baa4\",\"name\":\"M3-6 回滚保留项目\",\"rootPath\":\"/tmp/m36-project\",\"createdAt\":\"2027-01-01T10:26:16.513Z\",\"updatedAt\":\"2027-01-01T10:26:16.513Z\",\"revision\":6,\"lastSeq\":6,\"schedule\":\"running\",\"workItemCount\":0},\"objectives\":[\"M3-6 回滚保留目标\"],\"goals\":[\"M3-6 升级保留目标\"],\"dataVersion\":{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":null,\"backupAvailable\":false,\"rollback\":{\"available\":false,\"reason\":\"no_migration_record\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1},\"hub\":{\"projectId\":\"project_default\",\"projectCount\":2,\"maxProjects\":20,\"sessionDirectory\":{\"bound\":0,\"conflicts\":0}}}"
     },
     {
       "name": "重装当前 main 后真实 GitHub 清单仍为 v0.1.1（无新 Release）",
       "passed": true,
-      "detail": "{\"currentVersion\":\"0.1.1\",\"latest\":{\"version\":\"0.1.1\",\"commit\":\"b595db8a80981c7fe5c4c2a88912f752a4d7d41b\",\"publishedAt\":\"2026-12-31T15:03:20Z\"},\"available\":false,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T07:08:00.741Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
+      "detail": "{\"currentVersion\":\"0.1.1\",\"latest\":{\"version\":\"0.1.1\",\"commit\":\"b595db8a80981c7fe5c4c2a88912f752a4d7d41b\",\"publishedAt\":\"2026-12-31T15:03:20Z\"},\"available\":false,\"updateSupported\":true,\"source\":\"git\",\"checkedAt\":\"2027-01-01T10:26:52.182Z\",\"error\":null,\"inFlight\":null,\"lastUpdate\":null}"
     },
     {
       "name": "发布演练：v0.1.1 Release 存在、候选 tag 不存在（未执行 release create）",
@@ -95,7 +95,7 @@
     {
       "name": "发布工作流既有 Release 分支成功跳过（未创建新 Release）",
       "passed": true,
-      "detail": "{\"run\":{\"conclusion\":\"success\",\"databaseId\":53102346332,\"displayTitle\":\"Add multi-project hub, session directory and header project switching…\",\"headSha\":\"103624013c08fd060d0b6d205d216fbbecabb0ce\",\"status\":\"completed\"},\"log\":[\"publish\\tCheck existing release\\t2027-01-01T06:44:21.2469008Z   echo \\\"Release v0.1.1 already exists; nothing to publish.\\\"\",\"publish\\tCheck existing release\\t2027-01-01T06:44:21.8877968Z Release v0.1.1 already exists; nothing to publish.\"]}"
+      "detail": "{\"run\":{\"conclusion\":\"success\",\"databaseId\":53125082504,\"displayTitle\":\"Add all-projects workbench aggregate read model and handoff (task 38)\",\"headSha\":\"241836c8937354da673538863ba1ae3c38e34700\",\"status\":\"completed\"},\"log\":[\"publish\\tCheck existing release\\t2027-01-01T10:22:46.1293484Z   echo \\\"Release v0.1.1 already exists; nothing to publish.\\\"\",\"publish\\tCheck existing release\\t2027-01-01T10:22:46.9079310Z Release v0.1.1 already exists; nothing to publish.\"]}"
     },
     {
       "name": "生产 profile 未被改动",
@@ -123,8 +123,8 @@
     "dsh": "/data/dsh/bin/dsh",
     "repo": "/data/会话矩阵插件/dsh-session-matrix-next",
     "profile": "next-m36",
-    "origin": "http://127.0.0.1:41905",
-    "mainCommit": "103624013c08fd060d0b6d205d216fbbecabb0ce",
+    "origin": "http://127.0.0.1:44119",
+    "mainCommit": "241836c8937354da673538863ba1ae3c38e34700",
     "releaseV010": "3d0322f7ca950b453f037090f84697bf49ebb413",
     "releaseV011": "b595db8a80981c7fe5c4c2a88912f752a4d7d41b",
     "candidateVersion": "0.1.2-m36.1",
@@ -152,8 +152,8 @@
     },
     "mainInstall": {
       "version": "0.1.1",
-      "dependency": "github:ctomall/dsh-session-matrix-next#103624013c08fd060d0b6d205d216fbbecabb0ce",
-      "projectId": "project_8f07cb53d16648b59a29",
+      "dependency": "github:ctomall/dsh-session-matrix-next#241836c8937354da673538863ba1ae3c38e34700",
+      "projectId": "project_737cd12c27964d18baa4",
       "projectName": "M3-6 回滚保留项目",
       "dataVersion": {
         "aggregateSchemaVersion": 3,
@@ -194,14 +194,14 @@
     },
     "candidate": {
       "version": "0.1.2-m36.1",
-      "dependency": "github:ctomall/dsh-session-matrix-next#6551dcb1e19a539447545c47003c48fce7c5cf76",
+      "dependency": "github:ctomall/dsh-session-matrix-next#87b84bc6edeba5f0f4262b7e027292bf2abd491a",
       "projects": [
         {
           "id": "project_default",
           "name": "默认项目"
         },
         {
-          "id": "project_8f07cb53d16648b59a29",
+          "id": "project_737cd12c27964d18baa4",
           "name": "M3-6 回滚保留项目"
         }
       ],
@@ -243,8 +243,8 @@
     },
     "recovered": {
       "version": "0.1.1",
-      "dependency": "github:ctomall/dsh-session-matrix-next#103624013c08fd060d0b6d205d216fbbecabb0ce",
-      "projectId": "project_8f07cb53d16648b59a29",
+      "dependency": "github:ctomall/dsh-session-matrix-next#241836c8937354da673538863ba1ae3c38e34700",
+      "projectId": "project_737cd12c27964d18baa4",
       "projectName": "M3-6 回滚保留项目",
       "dataVersion": {
         "aggregateSchemaVersion": 3,
@@ -279,12 +279,12 @@
     "releaseRehearsal": {
       "candidateTag": "v0.1.2-m36.1",
       "candidateReleaseAbsent": true,
-      "manifestPath": "/tmp/smn-m36-Xk57gP/dist/latest.json",
+      "manifestPath": "/tmp/smn-m36-Oh2BW4/dist/latest.json",
       "manifest": {
         "name": "dsh-session-matrix-next",
         "version": "0.1.2-m36.1",
-        "commit": "6551dcb1e19a539447545c47003c48fce7c5cf76",
-        "publishedAt": "2027-01-01T07:06:21.284Z"
+        "commit": "87b84bc6edeba5f0f4262b7e027292bf2abd491a",
+        "publishedAt": "2027-01-01T10:25:15.462Z"
       },
       "releaseTags": [
         "v0.1.0",
@@ -327,12 +327,12 @@
     "v0.1.1"
   ],
   "candidate": {
-    "commit": "6551dcb1e19a539447545c47003c48fce7c5cf76",
+    "commit": "87b84bc6edeba5f0f4262b7e027292bf2abd491a",
     "branch": "m36-release-candidate",
     "version": "0.1.2-m36.1",
-    "remote": "6551dcb1e19a539447545c47003c48fce7c5cf76\trefs/heads/m36-release-candidate"
+    "remote": "87b84bc6edeba5f0f4262b7e027292bf2abd491a\trefs/heads/m36-release-candidate"
   },
-  "manifestUrl": "http://127.0.0.1:42903/latest.json",
+  "manifestUrl": "http://127.0.0.1:36471/latest.json",
   "releaseChecks": {
     "existingRelease": {
       "exitCode": 0,
@@ -372,21 +372,21 @@
     ],
     "latestReleaseWorkflowRun": {
       "conclusion": "success",
-      "databaseId": 53102346332,
-      "displayTitle": "Add multi-project hub, session directory and header project switching…",
-      "headSha": "103624013c08fd060d0b6d205d216fbbecabb0ce",
+      "databaseId": 53125082504,
+      "displayTitle": "Add all-projects workbench aggregate read model and handoff (task 38)",
+      "headSha": "241836c8937354da673538863ba1ae3c38e34700",
       "status": "completed"
     },
     "workflowSkipLog": [
-      "publish\tCheck existing release\t2027-01-01T06:44:21.2469008Z   echo \"Release v0.1.1 already exists; nothing to publish.\"",
-      "publish\tCheck existing release\t2027-01-01T06:44:21.8877968Z Release v0.1.1 already exists; nothing to publish."
+      "publish\tCheck existing release\t2027-01-01T10:22:46.1293484Z   echo \"Release v0.1.1 already exists; nothing to publish.\"",
+      "publish\tCheck existing release\t2027-01-01T10:22:46.9079310Z Release v0.1.1 already exists; nothing to publish."
     ],
     "workflowRunListExit": 0,
     "manifest": {
       "name": "dsh-session-matrix-next",
       "version": "0.1.2-m36.1",
-      "commit": "6551dcb1e19a539447545c47003c48fce7c5cf76",
-      "publishedAt": "2027-01-01T07:06:21.284Z"
+      "commit": "87b84bc6edeba5f0f4262b7e027292bf2abd491a",
+      "publishedAt": "2027-01-01T10:25:15.462Z"
     }
   },
   "productionProfile": {
@@ -396,5 +396,5 @@
     "unchanged": true
   },
   "expectedConsoleNote": "none",
-  "finishedAt": "2027-01-01T07:08:09.590Z"
+  "finishedAt": "2027-01-01T10:27:01.729Z"
 }

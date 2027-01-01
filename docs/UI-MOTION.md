@@ -740,4 +740,4 @@
 1. 真实 DSH 1440×1000：工作台可切到“全部项目”，显示 6 个聚合 KPI、2 个项目状态和带 2 个项目标签的收件箱；“稍后”隐藏后刷新恢复；“处理”切换到所属项目并打开对应处理抽屉。
 2. 真实 DSH 390×844：工作台与目标流程仍无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
 3. 页面无 pageerror/console error；`pnpm test` 179 项通过，`pnpm run check` 通过；原型对齐脚本 21/21 通过。
-4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。仍待继续：任务 36、37、39、40。
+4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并重跑通过；仍待继续：任务 36、37、40。

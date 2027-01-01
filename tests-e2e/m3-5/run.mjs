@@ -354,7 +354,7 @@ async function openPluginPage(page, token) {
   const pluginButton = page.getByRole('button', { name: '会话矩阵 Next', exact: true })
   await pluginButton.waitFor({ state: 'visible', timeout: 30000 })
   await pluginButton.click()
-  await page.waitForSelector('.smn-wb-overview', { timeout: 30000 })
+  await page.waitForSelector('.smn-v3-workbench, .smn-wb-overview', { timeout: 30000 })
   await page.waitForSelector('#smn-project-select', { timeout: 30000 })
   await page.waitForTimeout(800)
   await dismissDialogs(page)
@@ -597,7 +597,8 @@ async function main() {
     attachPageTracking(page)
     await openPluginPage(page, token)
     const options = await page.locator('#smn-project-select option').evaluateAll(nodes => nodes.map(node => ({ value: node.value, label: node.textContent.trim() })))
-    check('页头项目选择器列出默认项目、甲、乙', options.length === 3
+    check('页头项目选择器列出全部项目、默认项目、甲、乙', options.length === 4
+      && options.some(option => option.value === '__all__' && option.label === '全部项目')
       && options.some(option => option.value === defaultProjectId)
       && options.some(option => option.value === projectA && option.label === 'M3-5 项目甲')
       && options.some(option => option.value === projectB && option.label === 'M3-5 项目乙'), options)
@@ -615,7 +616,8 @@ async function main() {
     evidence.screenshots.push('settings-m3-5-projects.png')
 
     await page.getByRole('tab', { name: '工作台', exact: true }).click()
-    await page.waitForFunction(() => document.querySelector('.smn-wb-overview') !== null)
+    await page.waitForFunction(() => document.querySelector('.smn-v3-workbench, .smn-wb-overview') !== null)
+    await page.locator('.smn-v3-work-tab').filter({ hasText: '待安排' }).click()
     await page.waitForFunction(() => document.body.textContent.includes('M3-5 项目甲目标'))
     const workbenchA = await page.evaluate(() => ({
       hasA: document.body.textContent.includes('M3-5 项目甲目标'),
@@ -627,6 +629,8 @@ async function main() {
     evidence.screenshots.push('workbench-m3-5-projects.png')
 
     await page.locator('#smn-project-select').selectOption(projectB)
+    await page.waitForFunction(() => document.querySelector('.smn-v3-workbench, .smn-wb-overview') !== null)
+    await page.locator('.smn-v3-work-tab').filter({ hasText: '待安排' }).click()
     await page.waitForFunction(() => document.body.textContent.includes('M3-5 项目乙目标'))
     const workbenchB = await page.evaluate(() => ({
       hasA: document.body.textContent.includes('M3-5 项目甲目标'),
@@ -647,7 +651,7 @@ async function main() {
       return selected === found.id ? { listed, project: found } : null
     }, 30000, 300)
     uiProject = afterCreate.project
-    await page.waitForFunction(() => document.querySelector('.smn-wb-overview') !== null)
+    await page.waitForFunction(() => document.querySelector('.smn-v3-workbench, .smn-wb-overview') !== null)
     check('通过既有页头新建项目并自动切换到新项目', afterCreate.listed.projects.length === 4
       && uiProject.rootPath === '/tmp/m35-ui'
       && uiProject.revision >= 1, {

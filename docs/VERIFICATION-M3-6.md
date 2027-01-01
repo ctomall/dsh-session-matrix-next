@@ -114,3 +114,8 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - 脚本以当前公开 Release 基线 v0.1.0/v0.1.1 与版本 0.1.2-m36.1 作断言；未来真正发布新版本或提升 `package.json` 版本后，需要同步更新脚本中的版本与发布检查预期。
 
 下一步公开发布与回滚操作见 [RELEASE.md](RELEASE.md)；运行手册见 [OPERATIONS.md](OPERATIONS.md)。
+
+
+## 后续复跑（2027-01-01，四页签界面）
+
+原型对齐后 `tests-e2e/m3-6/run.mjs` 更新为当前版本的四页签界面：`openPluginPage` 接受 `.smn-v3-workbench`，重装当前 `main` 后切回项目并在“目标”页签确认目标保留。已用当前 `main` `241836c8937354da673538863ba1ae3c38e34700` 重跑，候选 commit 为 `87b84bc6edeba5f0f4262b7e027292bf2abd491a`，项目 ID 为 `project_737cd12c27964d18baa4`；**22/22 检查通过**，无 pageerror/console error，证据与三张截图已刷新。公开 Release/tag 仍只有 `v0.1.0`、`v0.1.1`；生产 profile 未改动，候选分支与 worktree 已清理。上文详细记录中的旧 commit/项目 ID 属于首次演练，最新数字以本次复跑证据和本节为准。

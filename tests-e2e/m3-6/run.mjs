@@ -514,7 +514,7 @@ async function openPluginPage(page, token, { legacy = false } = {}) {
   if (legacy) {
     await page.waitForSelector('.smn-root', { timeout: 30000 })
   } else {
-    await page.waitForSelector('.smn-wb-overview', { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-workbench, .smn-wb-overview', { timeout: 30000 })
     await page.waitForSelector('#smn-project-select', { timeout: 30000 })
   }
   await page.waitForTimeout(800)
@@ -916,6 +916,7 @@ async function main() {
     attachPageTracking(recoveredPage)
     await openPluginPage(recoveredPage, token)
     await recoveredPage.locator('#smn-project-select').selectOption(projectId)
+    await recoveredPage.getByRole('tab', { name: '目标', exact: true }).click()
     await recoveredPage.waitForFunction(() => document.body.textContent.includes('M3-6 回滚保留目标'), null, { timeout: 30000 })
     await recoveredPage.waitForFunction(() => {
       const title = document.querySelector('.smn-update-title')?.textContent ?? ''

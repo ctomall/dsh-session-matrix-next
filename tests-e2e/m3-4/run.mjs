@@ -411,7 +411,7 @@ async function openPluginPage(page, token) {
   const pluginButton = page.getByRole('button', { name: '会话矩阵 Next', exact: true })
   await pluginButton.waitFor({ state: 'visible', timeout: 30000 })
   await pluginButton.click()
-  await page.waitForSelector('.smn-wb-overview', { timeout: 30000 })
+  await page.waitForSelector('.smn-v3-workbench, .smn-wb-overview', { timeout: 30000 })
   await page.waitForTimeout(1200)
   await dismissDialogs(page)
 }
@@ -661,10 +661,11 @@ async function main() {
     await openPluginPage(desktop, newToken)
     await openDiagnostics(desktop)
     const desktopUi = await readDiagnosticsUi(desktop)
-    check('桌面诊断页显示数据版本 v3 与可回滚状态且未新增页签/页面', desktopUi.version?.includes('聚合 v3')
+    check('桌面诊断页显示数据版本 v3 与可回滚状态且一级页签为四个', desktopUi.version?.includes('聚合 v3')
       && desktopUi.version?.includes('读写')
       && desktopUi.actions.includes('执行：回滚迁移')
-      && desktopUi.tabs.length === 3
+      && desktopUi.tabs.length === 4
+      && desktopUi.tabs.join('|') === '工作台|目标|团队|设置'
       && desktopUi.settingsSegments.length === 3, desktopUi)
     const desktopShot = join(shotDir, 'settings-m3-4-data-version.png')
     await desktop.locator('.smn-diag-data-version').scrollIntoViewIfNeeded()

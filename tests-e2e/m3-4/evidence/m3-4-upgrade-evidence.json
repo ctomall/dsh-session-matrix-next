@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2027-01-01T06:32:00.181Z",
-  "startedAt": "2027-01-01T06:31:25.841Z",
+  "generatedAt": "2027-01-01T10:25:02.101Z",
+  "startedAt": "2027-01-01T10:24:27.113Z",
   "checks": [
     {
       "name": "旧版本插件建立了暂停、策略与门禁数据",
       "passed": true,
-      "detail": "{\"revision\":7,\"lastSeq\":8,\"schedule\":\"paused\",\"pauseReason\":\"M3-4 升级演练暂停\",\"policy\":{\"assignment\":{\"mode\":\"manual\"},\"review\":{\"maxCycles\":5},\"retry\":{\"maxAttempts\":4,\"backoffBaseMs\":2000,\"backoffMaxMs\":30000,\"quarantineAfterFailures\":4,\"quarantineMs\":60000},\"budgets\":{\"project\":{\"dailyTokens\":123456,\"dailyWakeups\":7,\"maxConcurrentRuns\":2},\"seat\":{\"dailyTokens\":111,\"dailyWakeups\":3},\"contextHighWaterPercent\":70},\"gates\":{\"executionRisks\":[\"high\",\"medium\"],\"completionRisks\":[\"high\"]},\"retention\":{\"eventMaxAgeDays\":14,\"eventMaxEvents\":500}},\"objectives\":[{\"id\":\"objective_ef01fd164f744d049da0\",\"title\":\"M3-4 升级验证目标\"}],\"items\":{\"workItem_48b55956a6fd4162b2b3\":{\"title\":\"M3-4 就绪工作项\",\"state\":\"ready\",\"requiresApproval\":false,\"risk\":\"low\"},\"workItem_955c4b62ac4c4de79fbc\":{\"title\":\"M3-4 门禁工作项\",\"state\":\"waiting_human\",\"requiresApproval\":true,\"risk\":\"low\"}},\"exceptions\":[{\"id\":\"exception_6f8edd9f35684a68af2c\",\"kind\":\"gate\",\"state\":\"open\",\"reason\":\"execution\",\"workItemId\":\"workItem_955c4b62ac4c4de79fbc\"}]}"
+      "detail": "{\"revision\":7,\"lastSeq\":8,\"schedule\":\"paused\",\"pauseReason\":\"M3-4 升级演练暂停\",\"policy\":{\"assignment\":{\"mode\":\"manual\"},\"review\":{\"maxCycles\":5},\"retry\":{\"maxAttempts\":4,\"backoffBaseMs\":2000,\"backoffMaxMs\":30000,\"quarantineAfterFailures\":4,\"quarantineMs\":60000},\"budgets\":{\"project\":{\"dailyTokens\":123456,\"dailyWakeups\":7,\"maxConcurrentRuns\":2},\"seat\":{\"dailyTokens\":111,\"dailyWakeups\":3},\"contextHighWaterPercent\":70},\"gates\":{\"executionRisks\":[\"high\",\"medium\"],\"completionRisks\":[\"high\"]},\"retention\":{\"eventMaxAgeDays\":14,\"eventMaxEvents\":500}},\"objectives\":[{\"id\":\"objective_4861b146fa3e43718e7e\",\"title\":\"M3-4 升级验证目标\"}],\"items\":{\"workItem_90ba6dd23aea446dabdc\":{\"title\":\"M3-4 就绪工作项\",\"state\":\"ready\",\"requiresApproval\":false,\"risk\":\"low\"},\"workItem_7ffcfb427bf14172b40b\":{\"title\":\"M3-4 门禁工作项\",\"state\":\"waiting_human\",\"requiresApproval\":true,\"risk\":\"low\"}},\"exceptions\":[{\"id\":\"exception_d78ba950dabd4150939c\",\"kind\":\"gate\",\"state\":\"open\",\"reason\":\"execution\",\"workItemId\":\"workItem_7ffcfb427bf14172b40b\"}]}"
     },
     {
       "name": "旧版本策略已写入（评审/重试/预算/门禁/保留）",
@@ -30,17 +30,17 @@
     {
       "name": "升级后 revision 与 lastSeq 不倒退",
       "passed": true,
-      "detail": "{\"old\":{\"revision\":7,\"lastSeq\":8},\"new\":{\"revision\":8,\"lastSeq\":9}}"
+      "detail": "{\"old\":{\"revision\":7,\"lastSeq\":8},\"new\":{\"revision\":7,\"lastSeq\":8}}"
     },
     {
       "name": "诊断返回迁移后的数据版本 v3",
       "passed": true,
-      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T06:31:35.626Z\",\"completedAt\":\"2027-01-01T06:31:35.649Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:78396d1631e47edf3724d7d5d1a25c1dd548ad2551168fbb7b867414a1a301ac\",\"bytes\":9209},\"fromCommitSeq\":7,\"fromLastSeq\":8,\"toCommitSeq\":7,\"toLastSeq\":8,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":true,\"reason\":null,\"fromVersion\":2,\"toVersion\":3},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
+      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T10:24:37.424Z\",\"completedAt\":\"2027-01-01T10:24:37.443Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:705a022804f55f2e52b1cc5db43f3f1dc3726898821a4434983288fda5814ff0\",\"bytes\":9209},\"fromCommitSeq\":7,\"fromLastSeq\":8,\"toCommitSeq\":7,\"toLastSeq\":8,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":true,\"reason\":null,\"fromVersion\":2,\"toVersion\":3},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
     },
     {
       "name": "诊断包含旧目标状态版本与投影版本",
       "passed": true,
-      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T06:31:35.626Z\",\"completedAt\":\"2027-01-01T06:31:35.649Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:78396d1631e47edf3724d7d5d1a25c1dd548ad2551168fbb7b867414a1a301ac\",\"bytes\":9209},\"fromCommitSeq\":7,\"fromLastSeq\":8,\"toCommitSeq\":7,\"toLastSeq\":8,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":true,\"reason\":null,\"fromVersion\":2,\"toVersion\":3},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
+      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T10:24:37.424Z\",\"completedAt\":\"2027-01-01T10:24:37.443Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:705a022804f55f2e52b1cc5db43f3f1dc3726898821a4434983288fda5814ff0\",\"bytes\":9209},\"fromCommitSeq\":7,\"fromLastSeq\":8,\"toCommitSeq\":7,\"toLastSeq\":8,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":true,\"reason\":null,\"fromVersion\":2,\"toVersion\":3},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
     },
     {
       "name": "存储聚合迁移到 v3，旧事件保留且新事件带 eventSchemaVersion",
@@ -58,19 +58,19 @@
       "detail": "{\"status\":\"complete\",\"steps\":[\"aggregate.v2-to-v3\"],\"digestMatches\":true}"
     },
     {
-      "name": "桌面诊断页显示数据版本 v3 与可回滚状态且未新增页签/页面",
+      "name": "桌面诊断页显示数据版本 v3 与可回滚状态且一级页签为四个",
       "passed": true,
-      "detail": "{\"version\":\"数据版本：聚合 v3 · 读写\",\"help\":\"迁移 v2 → v3 已完成。可在插件内回滚到迁移前备份（仅限迁移后只有启动对账审计事件）。迁移备份可用。\",\"actions\":[\"执行：对账在途投递\",\"执行：重建读模型\",\"执行：刷新保留策略\",\"执行：回滚迁移\"],\"tabs\":[\"工作台\",\"目标与任务\",\"设置\"],\"settingsSegments\":[\"策略与自动化\",\"项目规约\",\"诊断\"],\"overflow\":0}"
+      "detail": "{\"version\":\"数据版本：聚合 v3 · 读写\",\"help\":\"迁移 v2 → v3 已完成。可在插件内回滚到迁移前备份（仅限迁移后只有启动对账审计事件）。迁移备份可用。\",\"actions\":[\"执行：对账在途投递\",\"执行：重建读模型\",\"执行：刷新保留策略\",\"执行：回滚迁移\"],\"tabs\":[\"工作台\",\"目标\",\"团队\",\"设置\"],\"settingsSegments\":[\"策略与自动化\",\"项目规约\",\"诊断\"],\"overflow\":0}"
     },
     {
       "name": "390px 诊断页显示数据版本且无横向溢出",
       "passed": true,
-      "detail": "{\"version\":\"数据版本：聚合 v3 · 读写\",\"help\":\"迁移 v2 → v3 已完成。可在插件内回滚到迁移前备份（仅限迁移后只有启动对账审计事件）。迁移备份可用。\",\"actions\":[\"执行：对账在途投递\",\"执行：重建读模型\",\"执行：刷新保留策略\",\"执行：回滚迁移\"],\"tabs\":[\"工作台\",\"目标与任务\",\"设置\"],\"settingsSegments\":[\"策略与自动化\",\"项目规约\",\"诊断\"],\"overflow\":0}"
+      "detail": "{\"version\":\"数据版本：聚合 v3 · 读写\",\"help\":\"迁移 v2 → v3 已完成。可在插件内回滚到迁移前备份（仅限迁移后只有启动对账审计事件）。迁移备份可用。\",\"actions\":[\"执行：对账在途投递\",\"执行：重建读模型\",\"执行：刷新保留策略\",\"执行：回滚迁移\"],\"tabs\":[\"工作台\",\"目标\",\"团队\",\"设置\"],\"settingsSegments\":[\"策略与自动化\",\"项目规约\",\"诊断\"],\"overflow\":0}"
     },
     {
       "name": "诊断页回滚后显示存储 v2 与只读并移除回滚入口",
       "passed": true,
-      "detail": "{\"version\":\"数据版本：聚合 v3 · 存储 v2 · 只读\",\"help\":\"已回滚迁移，请切换到上一版本插件后重启。迁移 v2 → v3 已回滚。迁移备份可用。\",\"actions\":[\"执行：对账在途投递\",\"执行：重建读模型\",\"执行：刷新保留策略\"],\"tabs\":[\"工作台\",\"目标与任务\",\"设置\"],\"settingsSegments\":[\"策略与自动化\",\"项目规约\",\"诊断\"],\"overflow\":0}"
+      "detail": "{\"version\":\"数据版本：聚合 v3 · 存储 v2 · 只读\",\"help\":\"已回滚迁移，请切换到上一版本插件后重启。迁移 v2 → v3 已回滚。迁移备份可用。\",\"actions\":[\"执行：对账在途投递\",\"执行：重建读模型\",\"执行：刷新保留策略\"],\"tabs\":[\"工作台\",\"目标\",\"团队\",\"设置\"],\"settingsSegments\":[\"策略与自动化\",\"项目规约\",\"诊断\"],\"overflow\":0}"
     },
     {
       "name": "页面无 pageerror",
@@ -85,7 +85,7 @@
     {
       "name": "回滚后诊断进入只读并保留 v2 状态",
       "passed": true,
-      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":2,\"mode\":\"read_only\",\"readOnlyReason\":\"rolled_back\",\"migration\":{\"status\":\"rolled_back\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T06:31:35.626Z\",\"completedAt\":\"2027-01-01T06:31:35.649Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:78396d1631e47edf3724d7d5d1a25c1dd548ad2551168fbb7b867414a1a301ac\",\"bytes\":9209},\"fromCommitSeq\":7,\"fromLastSeq\":8,\"toCommitSeq\":7,\"toLastSeq\":8,\"rolledBackAt\":\"2027-01-01T06:31:45.751Z\",\"rollbackReason\":\"owner\"},\"backupAvailable\":true,\"rollback\":{\"available\":false,\"reason\":\"rolled_back\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
+      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":2,\"mode\":\"read_only\",\"readOnlyReason\":\"rolled_back\",\"migration\":{\"status\":\"rolled_back\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T10:24:37.424Z\",\"completedAt\":\"2027-01-01T10:24:37.443Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:705a022804f55f2e52b1cc5db43f3f1dc3726898821a4434983288fda5814ff0\",\"bytes\":9209},\"fromCommitSeq\":7,\"fromLastSeq\":8,\"toCommitSeq\":7,\"toLastSeq\":8,\"rolledBackAt\":\"2027-01-01T10:24:47.575Z\",\"rollbackReason\":\"owner\"},\"backupAvailable\":true,\"rollback\":{\"available\":false,\"reason\":\"rolled_back\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
     },
     {
       "name": "回滚后当前版本拒绝写入（HTTP 409 read_only）",
@@ -110,12 +110,12 @@
     {
       "name": "再次升级后回滚期间写入的目标保留",
       "passed": true,
-      "detail": "{\"objectives\":[{\"id\":\"objective_ef01fd164f744d049da0\",\"title\":\"M3-4 升级验证目标\"},{\"id\":\"objective_efddc8c7cd35479d8f2f\",\"title\":\"旧版本回滚后写入\"}],\"schedule\":\"paused\",\"exceptions\":1}"
+      "detail": "{\"objectives\":[{\"id\":\"objective_4861b146fa3e43718e7e\",\"title\":\"M3-4 升级验证目标\"},{\"id\":\"objective_decfda61bde04f019510\",\"title\":\"旧版本回滚后写入\"}],\"schedule\":\"paused\",\"exceptions\":1}"
     },
     {
       "name": "再次升级重新迁移 v2 → v3 并生成新备份",
       "passed": true,
-      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T06:31:54.689Z\",\"completedAt\":\"2027-01-01T06:31:54.700Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:04a3acfb55aa7d949060a9f432810ce896bdda87c3085f35eafaa45b5fad54ba\",\"bytes\":10577},\"fromCommitSeq\":9,\"fromLastSeq\":10,\"toCommitSeq\":9,\"toLastSeq\":10,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":true,\"reason\":null,\"fromVersion\":2,\"toVersion\":3},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
+      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":3,\"mode\":\"read_write\",\"readOnlyReason\":null,\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T10:24:56.671Z\",\"completedAt\":\"2027-01-01T10:24:56.682Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:e9dc5da6f8c2078a04674127c8095426ecb2ee3788276fc50252974e078754fd\",\"bytes\":10577},\"fromCommitSeq\":9,\"fromLastSeq\":10,\"toCommitSeq\":9,\"toLastSeq\":10,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":true,\"reason\":null,\"fromVersion\":2,\"toVersion\":3},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
     },
     {
       "name": "再次升级的备份包含旧版本插件写入",
@@ -130,7 +130,7 @@
     {
       "name": "更高版本数据（v4）以只读加载且可读取",
       "passed": true,
-      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":4,\"mode\":\"read_only\",\"readOnlyReason\":\"schema_too_new\",\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T06:31:54.689Z\",\"completedAt\":\"2027-01-01T06:31:54.700Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:04a3acfb55aa7d949060a9f432810ce896bdda87c3085f35eafaa45b5fad54ba\",\"bytes\":10577},\"fromCommitSeq\":9,\"fromLastSeq\":10,\"toCommitSeq\":9,\"toLastSeq\":10,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":false,\"reason\":\"schema_too_new\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
+      "detail": "{\"aggregateSchemaVersion\":3,\"supportedAggregateSchemaVersions\":[1,2,3],\"eventSchemaVersion\":1,\"storedAggregateVersion\":4,\"mode\":\"read_only\",\"readOnlyReason\":\"schema_too_new\",\"migration\":{\"status\":\"complete\",\"fromVersion\":2,\"toVersion\":3,\"steps\":[{\"from\":2,\"to\":3,\"step\":\"aggregate.v2-to-v3\",\"summary\":\"记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。\"}],\"startedAt\":\"2027-01-01T10:24:56.671Z\",\"completedAt\":\"2027-01-01T10:24:56.682Z\",\"pluginVersion\":\"0.1.1\",\"backup\":{\"digest\":\"sha256:e9dc5da6f8c2078a04674127c8095426ecb2ee3788276fc50252974e078754fd\",\"bytes\":10577},\"fromCommitSeq\":9,\"fromLastSeq\":10,\"toCommitSeq\":9,\"toLastSeq\":10,\"rolledBackAt\":null,\"rollbackReason\":null},\"backupAvailable\":true,\"rollback\":{\"available\":false,\"reason\":\"schema_too_new\"},\"legacyStateSchemaVersion\":1,\"projectionSchemaVersion\":1}"
     },
     {
       "name": "更高版本数据拒绝写入（HTTP 409 schema_too_new）且存储版本保持 v4",
@@ -159,7 +159,7 @@
     "oldCommit": "c2b52a9",
     "repo": "/data/会话矩阵插件/dsh-session-matrix-next",
     "profile": "next-m34",
-    "origin": "http://127.0.0.1:41567",
+    "origin": "http://127.0.0.1:40097",
     "isolation": "temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no launch tokens or cookies are written to evidence",
     "note": "Upgrade is simulated by relinking the profile plugin to the previous/current checkout and restarting DSH; GitHub release update is covered by M3-6."
   },
@@ -214,18 +214,18 @@
         },
         "objectives": [
           {
-            "id": "objective_ef01fd164f744d049da0",
+            "id": "objective_4861b146fa3e43718e7e",
             "title": "M3-4 升级验证目标"
           }
         ],
         "items": {
-          "workItem_48b55956a6fd4162b2b3": {
+          "workItem_90ba6dd23aea446dabdc": {
             "title": "M3-4 就绪工作项",
             "state": "ready",
             "requiresApproval": false,
             "risk": "low"
           },
-          "workItem_955c4b62ac4c4de79fbc": {
+          "workItem_7ffcfb427bf14172b40b": {
             "title": "M3-4 门禁工作项",
             "state": "waiting_human",
             "requiresApproval": true,
@@ -234,16 +234,16 @@
         },
         "exceptions": [
           {
-            "id": "exception_6f8edd9f35684a68af2c",
+            "id": "exception_d78ba950dabd4150939c",
             "kind": "gate",
             "state": "open",
             "reason": "execution",
-            "workItemId": "workItem_955c4b62ac4c4de79fbc"
+            "workItemId": "workItem_7ffcfb427bf14172b40b"
           }
         ]
       },
       "gatedResult": {
-        "workItemId": "workItem_955c4b62ac4c4de79fbc",
+        "workItemId": "workItem_7ffcfb427bf14172b40b",
         "autoExceptionsOpened": 1
       },
       "storage": {
@@ -255,9 +255,9 @@
       }
     },
     "upgrade": {
-      "switchLog": "[WARN] Replaced \"dsh-session-matrix-next\" (\"link:/tmp/smn-m34-IVzwbP/old-plugin\") with \"link:/data/会话矩阵插件/dsh-session-matrix-next\" from a different source.\n[WARN] The store at /home/llama/.local/share/pnpm/store/v11 is not used because packages cannot be hard linked from it into this project. Using the store at /tmp/.pnpm-store/v11 instead. Set storeDir to choose the store.\n\ndependencies:\n- dsh-session-matrix-next 0.1.1\n+ dsh-session-matrix-next <- ../../../../../data/会话矩阵插件/dsh-session-matrix-next\n\nDone in 21ms using pnpm v12.30.1\n",
-      "revision": 8,
-      "lastSeq": 9,
+      "switchLog": "[WARN] Replaced \"dsh-session-matrix-next\" (\"link:/tmp/smn-m34-wxVp3i/old-plugin\") with \"link:/data/会话矩阵插件/dsh-session-matrix-next\" from a different source.\n[WARN] The store at /home/llama/.local/share/pnpm/store/v11 is not used because packages cannot be hard linked from it into this project. Using the store at /tmp/.pnpm-store/v11 instead. Set storeDir to choose the store.\n\ndependencies:\n- dsh-session-matrix-next 0.1.1\n+ dsh-session-matrix-next <- ../../../../../data/会话矩阵插件/dsh-session-matrix-next\n\nDone in 22ms using pnpm v12.30.1\n",
+      "revision": 7,
+      "lastSeq": 8,
       "dataVersion": {
         "aggregateSchemaVersion": 3,
         "supportedAggregateSchemaVersions": [
@@ -281,11 +281,11 @@
               "summary": "记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。"
             }
           ],
-          "startedAt": "2027-01-01T06:31:35.626Z",
-          "completedAt": "2027-01-01T06:31:35.649Z",
+          "startedAt": "2027-01-01T10:24:37.424Z",
+          "completedAt": "2027-01-01T10:24:37.443Z",
           "pluginVersion": "0.1.1",
           "backup": {
-            "digest": "sha256:78396d1631e47edf3724d7d5d1a25c1dd548ad2551168fbb7b867414a1a301ac",
+            "digest": "sha256:705a022804f55f2e52b1cc5db43f3f1dc3726898821a4434983288fda5814ff0",
             "bytes": 9209
           },
           "fromCommitSeq": 7,
@@ -338,18 +338,18 @@
               "summary": "记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。"
             }
           ],
-          "startedAt": "2027-01-01T06:31:35.626Z",
-          "completedAt": "2027-01-01T06:31:35.649Z",
+          "startedAt": "2027-01-01T10:24:37.424Z",
+          "completedAt": "2027-01-01T10:24:37.443Z",
           "pluginVersion": "0.1.1",
           "backup": {
-            "digest": "sha256:78396d1631e47edf3724d7d5d1a25c1dd548ad2551168fbb7b867414a1a301ac",
+            "digest": "sha256:705a022804f55f2e52b1cc5db43f3f1dc3726898821a4434983288fda5814ff0",
             "bytes": 9209
           },
           "fromCommitSeq": 7,
           "fromLastSeq": 8,
           "toCommitSeq": 7,
           "toLastSeq": 8,
-          "rolledBackAt": "2027-01-01T06:31:45.751Z",
+          "rolledBackAt": "2027-01-01T10:24:47.575Z",
           "rollbackReason": "owner"
         },
         "backupAvailable": true,
@@ -396,11 +396,11 @@
               "summary": "记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。"
             }
           ],
-          "startedAt": "2027-01-01T06:31:54.689Z",
-          "completedAt": "2027-01-01T06:31:54.700Z",
+          "startedAt": "2027-01-01T10:24:56.671Z",
+          "completedAt": "2027-01-01T10:24:56.682Z",
           "pluginVersion": "0.1.1",
           "backup": {
-            "digest": "sha256:04a3acfb55aa7d949060a9f432810ce896bdda87c3085f35eafaa45b5fad54ba",
+            "digest": "sha256:e9dc5da6f8c2078a04674127c8095426ecb2ee3788276fc50252974e078754fd",
             "bytes": 10577
           },
           "fromCommitSeq": 9,
@@ -451,11 +451,11 @@
               "summary": "记录显式事件 schema 版本（eventSchemaVersion=1），读取时保持缺失字段的旧事件兼容。"
             }
           ],
-          "startedAt": "2027-01-01T06:31:54.689Z",
-          "completedAt": "2027-01-01T06:31:54.700Z",
+          "startedAt": "2027-01-01T10:24:56.671Z",
+          "completedAt": "2027-01-01T10:24:56.682Z",
           "pluginVersion": "0.1.1",
           "backup": {
-            "digest": "sha256:04a3acfb55aa7d949060a9f432810ce896bdda87c3085f35eafaa45b5fad54ba",
+            "digest": "sha256:e9dc5da6f8c2078a04674127c8095426ecb2ee3788276fc50252974e078754fd",
             "bytes": 10577
           },
           "fromCommitSeq": 9,
@@ -487,5 +487,5 @@
   "pageErrors": [],
   "consoleErrors": [],
   "error": null,
-  "finishedAt": "2027-01-01T06:32:00.181Z"
+  "finishedAt": "2027-01-01T10:25:02.101Z"
 }
