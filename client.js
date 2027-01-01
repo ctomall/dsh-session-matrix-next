@@ -104,6 +104,37 @@ window.__ModuleLoader__.load({
       return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
     }
 
+    function formatDateTime(value) {
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return ''
+      const month = String(date.getMonth() + 1).padStart(2, '0')
+      const day = String(date.getDate()).padStart(2, '0')
+      return month + '-' + day + ' ' + formatClock(value)
+    }
+
+    const ACTOR_KIND_LABEL = {
+      owner: '你',
+      system: '系统',
+      timer: '定时器',
+      agent: '会话席位',
+      outbox: '系统',
+    }
+
+    const TIMER_KIND_LABEL = {
+      'run.sla': '执行超时检查',
+      'review.sla': '评审超时检查',
+      'run.retry': '重试退避',
+      'seat.recover': '席位恢复',
+    }
+
+    function actorKindLabel(kind) {
+      return ACTOR_KIND_LABEL[kind] ?? (kind || '系统')
+    }
+
+    function timerKindLabel(kind) {
+      return TIMER_KIND_LABEL[kind] ?? (kind || '定时器')
+    }
+
     function policySeconds(ms, fallback) {
       const value = Number(ms)
       if (!Number.isFinite(value) || value <= 0) return String(fallback)
@@ -283,6 +314,36 @@ window.__ModuleLoader__.load({
     function sessionOptionLabel(session) {
       const title = session?.projections?.values?.title
       return (title ? title + ' · ' : '') + shortSessionId(session?.sessionId) + (session?.running ? ' · 运行中' : '')
+    }
+
+    // The main panel and the in-session "工作" view are separate slot trees.
+    // A tiny module-level request queue lets the session view select the main
+    // panel and ask an already-mounted (or newly mounting) workbench to show a
+    // work item without putting ids in the URL.
+    let pendingWorkbenchRequest = null
+    const workbenchRequestListeners = new Set()
+
+    function requestWorkbench(itemId = null) {
+      const request = { itemId: typeof itemId === 'string' && itemId.length > 0 ? itemId : null }
+      if (workbenchRequestListeners.size === 0) {
+        pendingWorkbenchRequest = request
+        return request
+      }
+      pendingWorkbenchRequest = null
+      for (const listener of [...workbenchRequestListeners]) {
+        try { listener(request) } catch {}
+      }
+      return request
+    }
+
+    function consumeWorkbenchRequest() {
+      const request = pendingWorkbenchRequest
+      pendingWorkbenchRequest = null
+      return request
+    }
+
+    async function loadSessionWork(sessionId) {
+      return request('/core/session-work?sessionId=' + encodeURIComponent(String(sessionId ?? '')))
     }
 
     function sortByCreatedAt(items) {
@@ -676,6 +737,83 @@ window.__ModuleLoader__.load({
       .smn-sheet-note { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
       .smn-wb-inbox-confirm { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); }
       .smn-wb-inbox-confirm .smn-wb-hint { flex: 1 1 180px; }
+      .smn-wb-item:focus { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 8px; }
+      .smn-wb-item { scroll-margin-top: 16px; }
+      .smn-root.smn-session { max-width: 1040px; margin: 0 auto; padding: 24px 24px 40px; background: transparent; }
+      .smn-session-card { padding: 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-session-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      .smn-session-head-copy { min-width: 0; flex: 1 1 260px; }
+      .smn-session-title { margin: 4px 0 0; font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+      .smn-session-meta { margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+      .smn-session-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+      .smn-session-pause { margin-top: 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 50%, var(--dsw-alias-border-l1)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 6%, transparent); color: var(--dsw-alias-state-warn-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-session-section { margin-top: 20px; }
+      .smn-session-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .smn-session-section-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; }
+      .smn-session-list { margin: 8px 0 0; padding: 0; list-style: none; }
+      .smn-session-item { padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-session-item:first-child { border-top: 0; padding-top: 4px; }
+      .smn-session-item-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+      .smn-session-item-title { min-width: 0; margin: 0; font-size: 14px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-session-item-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+      .smn-session-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 10px 0 0; }
+      .smn-session-fact { min-width: 0; }
+      .smn-session-fact dt { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-session-fact dd { margin: 2px 0 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-session-report { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-session-report-label { display: block; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-session-report-summary { margin: 4px 0 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+      .smn-session-item-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+      .smn-session-join { margin-top: 16px; }
+      .smn-session-join-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; }
+      .smn-session-join-copy { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-session-join-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+      .smn-session-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .smn-session-field-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-session-readonly { display: flex; align-items: center; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+      .smn-session-field-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-session-join-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-session-join-note { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.45; flex: 1 1 180px; }
+      .smn-session-loading { padding: 20px 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.5; }
+      .smn-session-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .smn-diagnostics { margin-top: 12px; }
+      .smn-diagnostics-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; list-style: none; cursor: pointer; }
+      .smn-diagnostics-summary::-webkit-details-marker { display: none; }
+      .smn-diagnostics-summary-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+      .smn-diagnostics-summary-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .smn-diagnostics-summary::after { content: '展开'; flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 400; }
+      .smn-diagnostics[open] > .smn-diagnostics-summary::after { content: '收起'; }
+      .smn-diagnostics-summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 8px; }
+      .smn-diagnostics-body { margin-top: 8px; }
+      .smn-diagnostics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 12px; }
+      .smn-diagnostic-cell { min-width: 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); }
+      .smn-diagnostic-label { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-diagnostic-value { margin: 4px 0 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-diagnostic-sub { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-diagnostics-filter { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+      .smn-diagnostics-filter .smn-session-field { flex: 1 1 220px; }
+      .smn-diagnostics-filter .smn-select { max-width: 380px; }
+      .smn-diagnostics-filter .smn-btn { flex: none; }
+      .smn-diagnostics-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .smn-diagnostics-errors { margin-top: 16px; }
+      .smn-diagnostics-subtitle { margin: 0; font-size: 12px; font-weight: 600; line-height: 1.4; }
+      .smn-diagnostics-error-list { margin: 8px 0 0; padding: 0; list-style: none; }
+      .smn-diagnostics-error-item { padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-diagnostics-error-item:first-child { border-top: 0; padding-top: 4px; }
+      .smn-diagnostics-error-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.45; }
+      .smn-diagnostics-error-source { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+      .smn-diagnostics-error-message { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-diagnostics-empty { margin-top: 12px; padding: 12px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-timeline { margin: 12px 0 0; padding: 0; list-style: none; }
+      .smn-timeline-item { padding: 10px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-timeline-item:first-child { border-top: 0; padding-top: 4px; }
+      .smn-timeline-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+      .smn-timeline-seq { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+      .smn-timeline-title { min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-timeline-time { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .smn-timeline-summary { margin: 4px 0 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-timeline-meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-timeline-meta > span { min-width: 0; overflow-wrap: anywhere; }
       @keyframes smn-sheet-fade { from { opacity: 0; } to { opacity: 1; } }
       @keyframes smn-sheet-in { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
       @keyframes smn-policy-state-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
@@ -689,6 +827,24 @@ window.__ModuleLoader__.load({
       }
       @media (max-width: 640px) {
         .smn-root { padding: 16px 16px 32px; }
+        .smn-root.smn-session { padding: 16px 16px 32px; }
+        .smn-session-card { padding: 16px; border-radius: 12px; }
+        .smn-session-head { flex-direction: column; align-items: stretch; }
+        .smn-session-head-copy { flex: none; }
+        .smn-session-actions { width: 100%; }
+        .smn-session-actions .smn-btn { flex: 1 1 auto; }
+        .smn-session-facts { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+        .smn-session-fact { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: baseline; gap: 8px; }
+        .smn-session-fact dd { margin-top: 0; }
+        .smn-session-item-actions .smn-btn { flex: 1 1 auto; }
+        .smn-session-join-form { grid-template-columns: minmax(0, 1fr); }
+        .smn-session-readonly { min-height: 44px; }
+        .smn-diagnostics-summary { min-height: 44px; }
+        .smn-diagnostics-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-diagnostics-filter .smn-session-field { flex-basis: 100%; }
+        .smn-diagnostics-filter .smn-select { max-width: none; }
+        .smn-diagnostics-filter .smn-btn { flex: 1 1 auto; }
+        .smn-timeline-time { margin-left: 0; }
         .smn-title { font-size: 22px; }
         .smn-tabs { width: 100%; }
         .smn-card, .smn-goal, .smn-wb-overview, .smn-wb-panel { padding: 16px; border-radius: 12px; }
@@ -848,7 +1004,7 @@ window.__ModuleLoader__.load({
         await onAssign(item.id, seatId)
       }
 
-      return h('li', { className: 'smn-wb-item' },
+      return h('li', { className: 'smn-wb-item', 'data-work-item-id': item.id, tabIndex: -1 },
         h('div', { className: 'smn-wb-item-main' },
           h('div', { className: 'smn-wb-item-titlewrap' },
             h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
@@ -1795,6 +1951,159 @@ window.__ModuleLoader__.load({
               }, editingId === null ? '添加约束' : '保存修改')))))
     }
 
+    function DiagnosticsPanel({ core }) {
+      const [data, setData] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [error, setError] = useState('')
+      const [itemId, setItemId] = useState('')
+      const [refreshKey, setRefreshKey] = useState(0)
+      const revision = core?.revision ?? 0
+      const workItems = sortByCreatedAt(Object.values(core?.snapshot?.workItems ?? {}))
+      const workItemsById = new Map(workItems.map(item => [item.id, item]))
+
+      useEffect(() => {
+        let cancelled = false
+        async function loadDiagnostics() {
+          setLoading(true)
+          try {
+            const query = new URLSearchParams()
+            query.set('limit', '100')
+            if (itemId) query.set('itemId', itemId)
+            const fresh = await request('/core/diagnostics?' + query.toString())
+            if (cancelled) return
+            setData(fresh)
+            setError('')
+          } catch (failed) {
+            if (cancelled) return
+            setError(friendlyFailure(failed, '无法读取诊断时间线，请检查 DSH 连接后重试。'))
+          } finally {
+            if (!cancelled) setLoading(false)
+          }
+        }
+        void loadDiagnostics()
+        return () => { cancelled = true }
+      }, [revision, itemId, refreshKey])
+
+      const meta = 'revision ' + revision + ' · 事件 ' + (data?.events?.total ?? '—') + (itemId ? ' · 已筛选' : '')
+      const retry = () => setRefreshKey(value => value + 1)
+      const errorBlock = error
+        ? h('div', { className: 'smn-error smn-diagnostics-error', role: 'alert' },
+            h('span', null, error),
+            h('button', { className: 'smn-btn', type: 'button', disabled: loading, onClick: retry }, loading ? '重试中…' : '重试'))
+        : null
+      const cell = (label, value, sub) => h('div', { className: 'smn-diagnostic-cell' },
+        h('p', { className: 'smn-diagnostic-label' }, label),
+        h('p', { className: 'smn-diagnostic-value' }, value),
+        sub ? h('p', { className: 'smn-diagnostic-sub' }, sub) : null)
+
+      let body = null
+      if (data) {
+        const schedule = data.schedule ?? {}
+        const outbox = data.outbox ?? {}
+        const timers = data.timers ?? {}
+        const events = data.events ?? {}
+        const scheduleValue = schedule.state === 'paused' ? '已暂停' : '运行中'
+        const scheduleSub = [
+          schedule.assignmentMode === 'manual' ? '手动分派' : '自动分派',
+          schedule.state === 'paused' && schedule.pauseReason ? schedule.pauseReason : '',
+          schedule.quarantinedSeats > 0 ? '隔离席位 ' + schedule.quarantinedSeats : '',
+        ].filter(Boolean).join(' · ')
+        const outboxValue = '待执行 ' + (outbox.pending ?? 0) + ' · 失败 ' + (outbox.failed ?? 0)
+        const outboxSub = [
+          '投递中 ' + (outbox.inflight ?? 0),
+          '已完成 ' + (outbox.done ?? 0),
+          '共 ' + (outbox.total ?? 0),
+          outbox.oldestPendingAt ? '最老待执行 ' + formatDateTime(outbox.oldestPendingAt) : '',
+        ].filter(Boolean).join(' · ')
+        const timerSub = timers.nextDueAt
+          ? '最近到期 ' + formatDateTime(timers.nextDueAt) + ' · ' + timerKindLabel(timers.nextDueKind) + (timers.overdue > 0 ? ' · 逾期 ' + timers.overdue : '')
+          : '没有活动定时器' + (timers.fired > 0 ? ' · 已触发 ' + timers.fired : '')
+        const eventSub = [
+          '保留 ' + (events.retained ?? 0) + ' 条（' + (events.retentionMode === 'full' ? '全量' : (events.retentionMode ?? '未知')) + '）',
+          events.matching !== events.total ? '筛选后 ' + (events.matching ?? 0) + ' 条' : '',
+          events.newestSeq ? '最新 #' + events.newestSeq : '',
+        ].filter(Boolean).join(' · ')
+
+        const grid = h('div', { className: 'smn-diagnostics-grid' },
+          cell('项目 revision', String(data.revision), (data.project?.name ?? '') + (data.asOf ? ' · 读取于 ' + formatDateTime(data.asOf) : '')),
+          cell('调度', scheduleValue, scheduleSub),
+          cell('Outbox', outboxValue, outboxSub),
+          cell('定时器', (timers.active ?? 0) + ' 个活动', timerSub),
+          cell('事件', (events.total ?? 0) + ' 条', eventSub))
+
+        const errors = h('div', { className: 'smn-diagnostics-errors' },
+          h('h4', { className: 'smn-diagnostics-subtitle' }, '最近错误'),
+          data.recentErrors?.length
+            ? h('ul', { className: 'smn-diagnostics-error-list' },
+                data.recentErrors.map((entry, index) => h('li', { key: entry.source + '\u0000' + index, className: 'smn-diagnostics-error-item' },
+                  h('div', { className: 'smn-diagnostics-error-head' },
+                    h('span', { className: 'smn-diagnostics-error-source' },
+                      (entry.source === 'outbox' ? 'Outbox' : '运行') + ' · ' + formatDateTime(entry.at)),
+                    h('span', null, entry.title)),
+                  h('p', { className: 'smn-diagnostics-error-message' }, entry.message))))
+            : h('p', { className: 'smn-diagnostic-sub' }, '没有记录到错误。'))
+
+        const filter = h('div', { className: 'smn-diagnostics-filter' },
+          h('label', { className: 'smn-session-field' },
+            h('span', { className: 'smn-session-field-label' }, '工作项筛选'),
+            h('select', {
+              className: 'smn-select',
+              value: itemId,
+              'aria-label': '诊断工作项筛选',
+              onChange: event => setItemId(event.target.value),
+            },
+            h('option', { value: '' }, '全部事件'),
+            workItems.map(item => h('option', { key: item.id, value: item.id }, item.title)))),
+          h('button', {
+            className: 'smn-btn',
+            type: 'button',
+            disabled: loading,
+            onClick: retry,
+          }, loading ? '读取中…' : '刷新'))
+
+        const timeline = data.timeline?.length
+          ? h('ol', { className: 'smn-timeline' },
+              data.timeline.map(entry => {
+                const workItem = entry.workItemId ? workItemsById.get(entry.workItemId) : null
+                return h('li', {
+                  key: entry.seq,
+                  className: 'smn-timeline-item',
+                  'data-event-type': entry.type,
+                  'data-event-seq': entry.seq,
+                },
+                h('div', { className: 'smn-timeline-head' },
+                  h('span', { className: 'smn-timeline-seq' }, '#' + entry.seq),
+                  h('span', { className: 'smn-timeline-title' }, entry.title),
+                  h('time', { className: 'smn-timeline-time', dateTime: entry.at ?? undefined }, formatDateTime(entry.at))),
+                entry.summary ? h('p', { className: 'smn-timeline-summary' }, entry.summary) : null,
+                h('div', { className: 'smn-timeline-meta' },
+                  h('span', null, actorKindLabel(entry.actorKind)),
+                  workItem ? h('span', null, '工作项 · ' + workItem.title) : null,
+                  entry.type ? h('span', null, entry.type) : null))
+              }))
+          : h('div', { className: 'smn-diagnostics-empty' },
+              itemId ? '当前工作项还没有事件。' : '还没有事件记录。')
+
+        body = h(React.Fragment, null,
+          errorBlock,
+          grid,
+          filter,
+          errors,
+          timeline)
+      } else if (loading) {
+        body = h('div', { className: 'smn-session-loading', role: 'status' }, '正在读取诊断…')
+      } else {
+        body = errorBlock
+      }
+
+      return h('details', { className: 'smn-wb-panel smn-diagnostics', 'aria-label': '诊断与时间线' },
+        h('summary', { className: 'smn-diagnostics-summary' },
+          h('span', { className: 'smn-diagnostics-summary-main' },
+            h('span', { className: 'smn-diagnostics-summary-title' }, '诊断'),
+            h('span', { className: 'smn-wb-panel-meta' }, meta))),
+        h('div', { className: 'smn-diagnostics-body' }, body))
+    }
+
     function MobileWorkbenchNav({ active, onChange }) {
       const views = [
         { id: 'workbench', label: '工作台' },
@@ -1824,7 +2133,7 @@ window.__ModuleLoader__.load({
       if (assignee) parts.push('席位 ' + assignee.label)
       if (reviewer) parts.push('评审 ' + reviewer.label)
       if (lastRun) parts.push((RUN_KIND[lastRun.kind] ?? lastRun.kind) + ' ' + (RUN_STATE[lastRun.state]?.label ?? lastRun.state))
-      return h('li', { className: 'smn-mobile-row-item' },
+      return h('li', { className: 'smn-mobile-row-item', 'data-work-item-id': item.id },
         h('button', {
           type: 'button',
           className: 'smn-mobile-row',
@@ -1967,6 +2276,8 @@ window.__ModuleLoader__.load({
       onUpdateConstraint,
       onDeleteConstraint,
       onResolveException,
+      focusItemId,
+      onFocusHandled,
     }) {
       const mobile = useMediaQuery('(max-width: 640px)')
       const [mobileView, setMobileView] = useState('workbench')
@@ -1974,6 +2285,30 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!mobile) setDetailItemId(null)
       }, [mobile])
+      useEffect(() => {
+        if (!focusItemId || !core) return undefined
+        const target = core?.snapshot?.workItems?.[focusItemId]
+        if (!target) {
+          if (typeof onFocusHandled === 'function') onFocusHandled()
+          return undefined
+        }
+        if (mobile) {
+          setMobileView('workbench')
+          setDetailItemId(focusItemId)
+          if (typeof onFocusHandled === 'function') onFocusHandled()
+          return undefined
+        }
+        const frame = window.requestAnimationFrame(() => {
+          const escaped = typeof window.CSS?.escape === 'function' ? window.CSS.escape(focusItemId) : focusItemId
+          const element = document.querySelector('[data-work-item-id="' + escaped + '"]')
+          if (element) {
+            element.scrollIntoView({ block: 'center' })
+            if (typeof element.focus === 'function') element.focus({ preventScroll: true })
+          }
+          if (typeof onFocusHandled === 'function') onFocusHandled()
+        })
+        return () => window.cancelAnimationFrame(frame)
+      }, [focusItemId, mobile, core])
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
 
@@ -2062,6 +2397,7 @@ window.__ModuleLoader__.load({
         onUpdateConstraint,
         onDeleteConstraint,
       })
+      const diagnosticsPanel = h(DiagnosticsPanel, { core })
       const seatPanel = h(SeatPanel, {
         seats,
         sessions,
@@ -2145,13 +2481,15 @@ window.__ModuleLoader__.load({
       const mobilePolicyView = h('div', { className: 'smn-mobile-view', 'data-mobile-view': 'policy' },
         policyPanel,
         budgetPanel,
-        constraintPanel)
+        constraintPanel,
+        diagnosticsPanel)
 
       const desktopContent = h(React.Fragment, null,
         inboxPanel,
         policyPanel,
         budgetPanel,
         constraintPanel,
+        diagnosticsPanel,
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
             createObjectivePanel,
@@ -2227,6 +2565,7 @@ window.__ModuleLoader__.load({
       const [updateBusy, setUpdateBusy] = useState(false)
       const [updateError, setUpdateError] = useState('')
       const [tab, setTab] = useState('workbench')
+      const [focusWorkItemId, setFocusWorkItemId] = useState(null)
       const [core, setCore] = useState(null)
       const [sessions, setSessions] = useState(null)
       const [coreLoading, setCoreLoading] = useState(true)
@@ -2433,6 +2772,17 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
+        const listener = request => {
+          setTab('workbench')
+          if (request?.itemId) setFocusWorkItemId(request.itemId)
+        }
+        workbenchRequestListeners.add(listener)
+        const pending = consumeWorkbenchRequest()
+        if (pending) listener(pending)
+        return () => { workbenchRequestListeners.delete(listener) }
+      }, [])
+
+      useEffect(() => {
         if (!update?.inFlight) return undefined
         const timer = window.setInterval(() => { void checkUpdate(false) }, 2000)
         return () => window.clearInterval(timer)
@@ -2602,6 +2952,8 @@ window.__ModuleLoader__.load({
                 onUpdateConstraint: updateConstraint,
                 onDeleteConstraint: deleteConstraint,
                 onResolveException: resolveException,
+                focusItemId: focusWorkItemId,
+                onFocusHandled: () => setFocusWorkItemId(null),
               }))
           : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
               error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,
@@ -2644,14 +2996,324 @@ window.__ModuleLoader__.load({
         h('p', { className: 'smn-foot' }, '更新提示仅检查 GitHub Releases 的 latest.json；一键升级由 DSH 插件管理器执行，Git 安装会更新到发布清单指定的 commit。不会自动升级，必须由你点击。'))
     }
 
+    function SessionWorkView({ sessionId, onOpenWorkbench }) {
+      const [data, setData] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [error, setError] = useState('')
+      const [joinBusy, setJoinBusy] = useState(false)
+      const [joinError, setJoinError] = useState('')
+      const [joinNotice, setJoinNotice] = useState('')
+      const [roleId, setRoleId] = useState('')
+      const [seatName, setSeatName] = useState('')
+
+      useEffect(() => {
+        let cancelled = false
+        setData(null)
+        setError('')
+        setJoinError('')
+        setJoinNotice('')
+        setRoleId('')
+        setSeatName('')
+        setLoading(true)
+        async function initial() {
+          try {
+            const fresh = await loadSessionWork(sessionId)
+            if (cancelled) return
+            setData(fresh)
+            if (!fresh.bound) {
+              setRoleId(fresh.defaults?.roleId ?? '')
+              setSeatName(fresh.defaults?.label ?? '')
+            }
+            setError('')
+          } catch (failed) {
+            if (!cancelled) setError(friendlyFailure(failed, '无法读取当前会话的工作，请检查 DSH 连接后重试。'))
+          } finally {
+            if (!cancelled) setLoading(false)
+          }
+        }
+        void initial()
+        return () => { cancelled = true }
+      }, [sessionId])
+
+      async function refresh() {
+        setLoading(true)
+        try {
+          const fresh = await loadSessionWork(sessionId)
+          setData(fresh)
+          if (!fresh.bound) {
+            setRoleId(current => current || fresh.defaults?.roleId || '')
+            setSeatName(current => current || fresh.defaults?.label || '')
+          }
+          setError('')
+          return fresh
+        } catch (failed) {
+          setError(friendlyFailure(failed, '无法读取当前会话的工作，请检查 DSH 连接后重试。'))
+          return null
+        } finally {
+          setLoading(false)
+        }
+      }
+
+      function openWorkbench(itemId = null) {
+        requestWorkbench(itemId)
+        if (typeof onOpenWorkbench === 'function') onOpenWorkbench(itemId)
+      }
+
+      async function join(event) {
+        event.preventDefault()
+        if (data === null || data.bound === true || joinBusy) return
+        const label = seatName.trim()
+        const role = roleId
+        if (label.length === 0 || role.length === 0) return
+        setJoinBusy(true)
+        setJoinError('')
+        setJoinNotice('')
+        const operationId = newOperationId('seat.bind')
+        try {
+          let revision = data.revision
+          let staleRetries = 0
+          while (true) {
+            try {
+              await request('/core/commands', {
+                method: 'POST',
+                body: JSON.stringify({
+                  type: 'seat.bind',
+                  operationId,
+                  expectedRevision: revision,
+                  payload: {
+                    sessionId,
+                    label,
+                    roles: [role],
+                    capacity: { maxRuns: 1 },
+                  },
+                }),
+              })
+              break
+            } catch (failed) {
+              if (failed?.code === 'seat_conflict') {
+                const fresh = await loadSessionWork(sessionId)
+                setData(fresh)
+                if (fresh.bound) {
+                  setJoinNotice('此会话已加入项目。')
+                  return
+                }
+                throw failed
+              }
+              if (failed?.code !== 'stale_revision' || staleRetries >= 2) throw failed
+              staleRetries += 1
+              const fresh = await loadSessionWork(sessionId)
+              setData(fresh)
+              if (fresh.bound) {
+                setJoinNotice('此会话已加入项目。')
+                return
+              }
+              revision = fresh.revision
+            }
+          }
+          const fresh = await loadSessionWork(sessionId)
+          setData(fresh)
+          if (fresh.bound) {
+            setJoinNotice('已加入项目：当前会话已绑定席位「' + label + '」。')
+          } else {
+            setJoinError('加入后未能读取席位信息，请刷新重试。')
+          }
+        } catch (failed) {
+          setJoinError(friendlyFailure(failed, '加入项目失败，请检查 DSH 连接后重试。'))
+        } finally {
+          setJoinBusy(false)
+        }
+      }
+
+      function renderBound() {
+        const seat = data.seat ?? {}
+        const schedule = data.schedule ?? {}
+        const items = Array.isArray(data.items) ? data.items : []
+        const roles = Array.isArray(seat.roles) ? seat.roles : []
+        const renderItem = item => {
+          const state = workItemDisplayState(item)
+          const run = item.run
+          const runText = run
+            ? (RUN_KIND[run.kind] ?? '运行') + ' #' + (run.attemptNo ?? '?') + ' · ' + (RUN_STATE[run.state]?.label ?? run.state)
+            : '—'
+          const report = item.latestReport
+          const reportStatus = report?.status === 'blocked' ? '阻塞' : report?.status === 'done' ? '完成' : (report?.status ?? '')
+          return h('li', { key: item.id, className: 'smn-session-item', 'data-work-item-id': item.id },
+            h('div', { className: 'smn-session-item-head' },
+              h('div', { className: 'smn-wb-item-titlewrap' },
+                h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
+                h('h4', { className: 'smn-session-item-title' }, item.title)),
+              h('span', { className: 'smn-session-item-state' }, state.label)),
+            h('dl', { className: 'smn-session-facts' },
+              h('div', { className: 'smn-session-fact' },
+                h('dt', null, '等待'),
+                h('dd', null, waitingOnText(item) || '—')),
+              h('div', { className: 'smn-session-fact' },
+                h('dt', null, '截止'),
+                h('dd', null, item.deadline ? formatDateTime(item.deadline) : '—')),
+              h('div', { className: 'smn-session-fact' },
+                h('dt', null, '当前 Run'),
+                h('dd', null, runText))),
+            report
+              ? h('div', { className: 'smn-session-report' },
+                  h('span', { className: 'smn-session-report-label' },
+                    '最近汇报 · ' + reportStatus + (report.createdAt ? ' · ' + formatDateTime(report.createdAt) : '')),
+                  h('p', { className: 'smn-session-report-summary' }, report.summary ?? ''))
+              : null,
+            h('div', { className: 'smn-session-item-actions' },
+              h('button', {
+                className: 'smn-btn quiet',
+                type: 'button',
+                onClick: () => openWorkbench(item.id),
+              }, '在工作台查看')))
+        }
+        return h(React.Fragment, null,
+          schedule.state === 'paused'
+            ? h('div', { className: 'smn-session-pause', role: 'status' },
+                '项目自动推进已暂停' + (schedule.pauseReason ? '：' + schedule.pauseReason : '。')
+                + ' 仍可查看当前工作；恢复请在完整工作台操作。')
+            : null,
+          seat.quarantined
+            ? h('div', { className: 'smn-session-pause', role: 'status' },
+                '当前席位已隔离' + (seat.quarantineUntil ? '至 ' + formatDateTime(seat.quarantineUntil) : '')
+                + '，隔离期间不会接收新工作。')
+            : null,
+          h('div', { className: 'smn-session-section' },
+            h('div', { className: 'smn-session-section-head' },
+              h('h3', { className: 'smn-session-section-title' }, '当前职责'),
+              h('span', { className: 'smn-wb-panel-meta' }, '只读')),
+            h('dl', { className: 'smn-session-facts' },
+              h('div', { className: 'smn-session-fact' },
+                h('dt', null, '席位'),
+                h('dd', null, seat.label ?? '—')),
+              h('div', { className: 'smn-session-fact' },
+                h('dt', null, '角色'),
+                h('dd', null, roles.length > 0 ? roles.join(' / ') : '—')),
+              h('div', { className: 'smn-session-fact' },
+                h('dt', null, '并发'),
+                h('dd', null, String(seat.capacity?.maxRuns ?? '—'))))),
+          h('div', { className: 'smn-session-section' },
+            h('div', { className: 'smn-session-section-head' },
+              h('h3', { className: 'smn-session-section-title' }, '当前工作'),
+              h('span', { className: 'smn-wb-panel-meta' }, items.length + ' 项')),
+            items.length === 0
+              ? h('div', { className: 'smn-wb-empty' }, '当前没有进行中的工作项。调度器分派后会显示在这里；已有工作项请在完整工作台中查看。')
+              : h('ul', { className: 'smn-session-list' }, items.map(renderItem))))
+      }
+
+      function renderJoin() {
+        const roles = Array.isArray(data.roles) ? data.roles : []
+        const selectedRole = roles.find(role => role.id === roleId) ?? null
+        const roleHint = selectedRole
+          ? '能力：' + (selectedRole.capabilities?.length ? selectedRole.capabilities.join(' · ') : '—')
+          : '角色决定此会话可接收的工作。'
+        const disabled = joinBusy || loading || roleId.length === 0 || seatName.trim().length === 0
+        return h('div', { className: 'smn-session-join' },
+          h('h3', { className: 'smn-session-join-title' }, '此会话尚未加入项目'),
+          h('p', { className: 'smn-session-join-copy' },
+            '加入后，这里只读显示当前席位与当前工作。审批、分派和对话仍在完整工作台与 DSH 原生界面进行。'),
+          h('form', { className: 'smn-session-join-form', onSubmit: join },
+            h('div', { className: 'smn-session-field' },
+              h('span', { className: 'smn-session-field-label' }, '项目'),
+              h('span', { className: 'smn-session-readonly' }, data.project?.name ?? '默认项目')),
+            h('label', { className: 'smn-session-field' },
+              h('span', { className: 'smn-session-field-label' }, '角色'),
+              h('select', {
+                className: 'smn-select',
+                value: roleId,
+                disabled: joinBusy || loading,
+                'aria-label': '加入角色',
+                onChange: event => setRoleId(event.target.value),
+              },
+              roles.length === 0 ? h('option', { value: '' }, '没有可用角色') : null,
+              roles.map(role => h('option', { key: role.id, value: role.id }, role.id))),
+              h('p', { className: 'smn-session-field-hint' }, roleHint)),
+            h('label', { className: 'smn-session-field' },
+              h('span', { className: 'smn-session-field-label' }, '席位名称'),
+              h('input', {
+                className: 'smn-input',
+                value: seatName,
+                maxLength: 80,
+                disabled: joinBusy || loading,
+                placeholder: '例如：执行席位',
+                'aria-label': '席位名称',
+                onChange: event => setSeatName(event.target.value),
+              })),
+            h('div', { className: 'smn-session-join-actions' },
+              h('button', {
+                className: 'smn-btn primary',
+                type: 'submit',
+                disabled,
+              }, joinBusy ? '加入中…' : '加入项目'),
+              h('p', { className: 'smn-session-join-note' },
+                '当前版本为单项目；加入会绑定此会话，角色与容量之后可在完整工作台调整。'))))
+      }
+
+      const stateName = data ? (data.bound ? 'bound' : 'unbound') : error ? 'error' : 'loading'
+      const projectName = data?.project?.name ?? '默认项目'
+      const metaText = data
+        ? (data.bound ? '只读查看当前会话的席位与工作' : '当前会话尚未加入项目')
+        : (error ? '只读视图暂时不可用，请重试' : '正在读取当前会话的工作')
+      return h('div', {
+        className: 'smn-root smn-session',
+        'data-session-state': stateName,
+      },
+      h('style', null, CSS),
+      h('section', { className: 'smn-session-card', 'aria-label': '会话工作视图' },
+        h('div', { className: 'smn-session-head' },
+          h('div', { className: 'smn-session-head-copy' },
+            h('div', { className: 'smn-eyebrow' }, '会话矩阵 · ' + projectName),
+            h('h2', { className: 'smn-session-title' }, '我的工作'),
+            h('p', { className: 'smn-session-meta' }, metaText)),
+          h('div', { className: 'smn-session-actions' },
+            h('button', {
+              className: 'smn-btn quiet',
+              type: 'button',
+              disabled: loading || joinBusy,
+              onClick: () => void refresh(),
+            }, loading ? '刷新中…' : '刷新'),
+            h('button', {
+              className: 'smn-btn',
+              type: 'button',
+              onClick: () => openWorkbench(),
+            }, '打开完整工作台'))),
+        error
+          ? h('div', { className: 'smn-error smn-session-error', role: 'alert' },
+              h('span', null, error),
+              h('button', {
+                className: 'smn-btn',
+                type: 'button',
+                disabled: loading || joinBusy,
+                onClick: () => void refresh(),
+              }, loading ? '重试中…' : '重试'))
+          : null,
+        joinNotice ? h('div', { className: 'smn-notice', role: 'status' }, joinNotice) : null,
+        joinError ? h('div', { className: 'smn-error', role: 'alert' }, joinError) : null,
+        loading && data === null && !error
+          ? h('div', { className: 'smn-session-loading', role: 'status' }, '正在读取当前会话的工作…')
+          : null,
+        error && data === null
+          ? h('div', { className: 'smn-session-loading' }, '读取失败时不会显示其他会话或项目的数据；请重试。')
+          : null,
+        data?.bound ? renderBound() : data ? renderJoin() : null))
+    }
+
     function apply(ctx) {
       const Page = () => h(MatrixNextPage)
+      const SessionWork = props => h(SessionWorkView, {
+        sessionId: props.sessionId,
+        onOpenWorkbench: () => {
+          if (typeof ctx.layout?.selectPanel === 'function') ctx.layout.selectPanel('session-matrix-next')
+        },
+      })
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'session-matrix-next' }, Page))
       ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
         name: 'sidebar.panellist', id: 'session-matrix-next', order: 25, label: () => '会话矩阵 Next',
       }, Icon))
+      ctx.slots.inject('conversation.view', () => ctx.slots.register({
+        name: 'conversation.view', id: 'session-matrix-work', order: 20, label: () => '工作',
+      }, SessionWork))
     }
 
-    return { inject: ['slots'], apply }
+    return { inject: ['slots', 'layout'], apply }
   },
 })

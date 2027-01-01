@@ -195,6 +195,21 @@ export class MatrixNextHttp {
           sendJson(response, 200, { ok: true, data: await this.engine.listSessions() })
           return
         }
+        if (request.method === 'GET' && path === '/core/session-work') {
+          const sessionId = url.searchParams.get('sessionId') ?? ''
+          sendJson(response, 200, { ok: true, data: await this.engine.sessionWork(sessionId) })
+          return
+        }
+        if (request.method === 'GET' && path === '/core/diagnostics') {
+          const itemId = url.searchParams.get('itemId')
+          const rawLimit = url.searchParams.get('limit')
+          const data = await this.engine.diagnostics({
+            itemId: itemId === null || itemId === '' ? null : itemId,
+            limit: rawLimit === null || rawLimit === '' ? undefined : Number(rawLimit),
+          })
+          sendJson(response, 200, { ok: true, data })
+          return
+        }
         if (request.method === 'POST' && path === '/core/commands') {
           const command = await readJson(request)
           sendJson(response, 200, { ok: true, data: await this.engine.submitCommand(command) })

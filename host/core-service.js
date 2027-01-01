@@ -7,6 +7,8 @@ import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
 import { budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict } from './domain/model.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
+import { buildSessionWork } from './application/session-work.js'
+import { buildDiagnostics } from './application/diagnostics.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
 export const CORE_TABLE_NAME = 'projects'
@@ -173,6 +175,34 @@ export class CoreService {
   async listSessions() {
     await this.requireOpen()
     return this.sessions.listSessions()
+  }
+
+  /**
+   * Owner-only read model for the in-session "工作" view. It deliberately
+   * returns only the calling session's seat and work (or the join-form data
+   * when unbound) and never exposes other seats or raw event payloads.
+   */
+  async sessionWork(sessionId) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    return buildSessionWork(this.actor.current(), sessionId)
+  }
+
+  /**
+   * Owner-only read model for the diagnostic summary and event timeline.
+   * Outbox and timer data are reduced to counts and bounded summaries.
+   */
+  async diagnostics({ itemId = null, limit } = {}) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    if (itemId !== null && itemId !== undefined && typeof itemId !== 'string') {
+      throw new CommandError('invalid_command', '诊断时间线的 itemId 必须是字符串。')
+    }
+    return buildDiagnostics(this.actor.current(), {
+      itemId: itemId ?? null,
+      limit,
+      now: this.clock(),
+    })
   }
 
   async submitCommand(command) {

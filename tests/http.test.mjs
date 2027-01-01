@@ -67,6 +67,12 @@ test('core routes expose owner-only bootstrap, sessions and commands', async () 
     async listSessions() {
       return { items: [{ sessionId: 'session_1', running: false }] }
     },
+    async sessionWork(sessionId) {
+      return { bound: false, sessionId, project: { id: 'project_1', name: '项目' } }
+    },
+    async diagnostics(options) {
+      return { revision: 3, filter: options, timeline: [] }
+    },
     async submitCommand(command) {
       commands.push(command)
       return { ok: true, operationId: command.operationId, revision: 4, data: {} }
@@ -84,6 +90,21 @@ test('core routes expose owner-only bootstrap, sessions and commands', async () 
   await http.handle(getRequest('/core/sessions'), sessionsResponse, owner)
   assert.equal(sessionsResponse.status, 200)
   assert.equal(sessionsResponse.json().data.items[0].sessionId, 'session_1')
+
+  const workResponse = new MockResponse()
+  await http.handle(getRequest('/core/session-work?sessionId=session_1'), workResponse, owner)
+  assert.equal(workResponse.status, 200)
+  assert.equal(workResponse.json().data.bound, false)
+  assert.equal(workResponse.json().data.sessionId, 'session_1')
+
+  const diagnosticsResponse = new MockResponse()
+  await http.handle(getRequest('/core/diagnostics?itemId=workItem_1&limit=20'), diagnosticsResponse, owner)
+  assert.equal(diagnosticsResponse.status, 200)
+  assert.deepEqual(diagnosticsResponse.json().data.filter, { itemId: 'workItem_1', limit: 20 })
+
+  const diagnosticsAllResponse = new MockResponse()
+  await http.handle(getRequest('/core/diagnostics'), diagnosticsAllResponse, owner)
+  assert.deepEqual(diagnosticsAllResponse.json().data.filter, { itemId: null })
 
   const command = {
     type: 'objective.create',
@@ -120,6 +141,16 @@ test('core routes keep owner checks and preserve legacy bootstrap', async () => 
   await http.handle(getRequest('/core/sessions'), viewer, { principal: { kind: 'share-viewer' } })
   assert.equal(viewer.status, 403)
   assert.equal(viewer.json().error.code, 'owner_required')
+
+  const viewerWork = new MockResponse()
+  await http.handle(getRequest('/core/session-work?sessionId=session_1'), viewerWork, { principal: { kind: 'share-viewer' } })
+  assert.equal(viewerWork.status, 403)
+  assert.equal(viewerWork.json().error.code, 'owner_required')
+
+  const viewerDiagnostics = new MockResponse()
+  await http.handle(getRequest('/core/diagnostics'), viewerDiagnostics, { principal: { kind: 'share-viewer' } })
+  assert.equal(viewerDiagnostics.status, 403)
+  assert.equal(viewerDiagnostics.json().error.code, 'owner_required')
 
   const legacy = new MockResponse()
   await http.handle(getRequest('/bootstrap'), legacy, owner)
