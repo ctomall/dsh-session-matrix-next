@@ -1,0 +1,393 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { CoreService } from '../host/core-service.js'
+import { ProjectHub, SESSION_DIRECTORY_KEY } from '../host/application/project-hub.js'
+import { FakeKvTable, FakeSessionAdapter } from '../tests-support/fake-adapters.mjs'
+
+const NOW = '2027-04-01T00:00:00.000Z'
+let operationCounter = 0
+
+class PersistentDomain {
+  constructor() {
+    this.units = new Map()
+    this.opened = 0
+  }
+
+  async open(spec) {
+    this.opened += 1
+    let tables = this.units.get(spec.name)
+    if (tables === undefined) {
+      tables = new Map()
+      this.units.set(spec.name, tables)
+    }
+    for (const tableName of Object.keys(spec.tables ?? {})) {
+      if (!tables.has(tableName)) tables.set(tableName, new FakeKvTable())
+    }
+    return {
+      name: spec.name,
+      table(name) {
+        const table = tables.get(name)
+        if (table === undefined) throw new Error('table 不存在：' + name)
+        return table
+      },
+      close: async () => {},
+    }
+  }
+
+  table(domainName, tableName) {
+    return this.units.get(domainName)?.get(tableName)
+  }
+}
+
+function makeHub(domain, options = {}) {
+  const sessions = new FakeSessionAdapter()
+  const hub = new ProjectHub({
+    storageDomain: domain,
+    sessions,
+    clock: () => NOW,
+    structuredLogger: null,
+    ...options,
+  })
+  return { hub, sessions }
+}
+
+async function command(hub, projectId, type, payload) {
+  const boot = await hub.bootstrap({ projectId })
+  const result = await hub.submitCommand({
+    type,
+    operationId: 'hub_op_' + (++operationCounter),
+    expectedRevision: boot.revision,
+    payload,
+  }, projectId)
+  return { result, boot }
+}
+
+async function createProjectFixture(hub, name, rootPath) {
+  const created = await hub.createProject({ name, rootPath })
+  const projectId = created.project.id
+  await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+  const objective = await command(hub, projectId, 'objective.create', {
+    title: '目标 ' + name,
+    brief: '',
+    risk: 'low',
+  })
+  const objectiveId = objective.result.data.objectiveId
+  const item = await command(hub, projectId, 'workItem.create', {
+    objectiveId,
+    title: '工作项 ' + name,
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  })
+  const itemId = item.result.data.workItemId
+  const seat = await command(hub, projectId, 'seat.bind', {
+    sessionId: 'session_' + name,
+    label: '席位 ' + name,
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  const seatId = seat.result.data.seatId
+  const assigned = await command(hub, projectId, 'workItem.assign', { id: itemId, seatId })
+  const runId = assigned.result.data.runId
+  const runtime = hub.runtimes.get(projectId)
+  for (const type of ['run.dispatching', 'run.delivered']) {
+    await runtime.core.submitInternal({
+      type,
+      operationId: 'internal_' + (++operationCounter),
+      payload: { runId },
+    })
+  }
+  return { projectId, objectiveId, itemId, seatId, runId, sessionId: 'session_' + name }
+}
+
+test('ProjectHub creates projects with independent aggregates, revisions and workers state', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  let listed = await hub.listProjects()
+  assert.equal(listed.projects.length, 1)
+  assert.equal(listed.projects[0].id, 'project_default')
+  assert.equal(listed.projects[0].schedule, 'running')
+
+  const a = await createProjectFixture(hub, '项目A', '/tmp/a')
+  const b = await createProjectFixture(hub, '项目B', '/tmp/b')
+  listed = await hub.listProjects()
+  assert.equal(listed.projects.length, 3)
+  assert.equal(listed.projects.some(project => project.id === a.projectId && project.workItemCount === 1), true)
+  assert.equal(listed.projects.some(project => project.id === b.projectId && project.workItemCount === 1), true)
+
+  await command(hub, a.projectId, 'project.pause', { reason: 'only A' })
+  await command(hub, a.projectId, 'policy.update', { review: { maxCycles: 4 } })
+  const bootA = await hub.bootstrap({ projectId: a.projectId })
+  const bootB = await hub.bootstrap({ projectId: b.projectId })
+  const bootDefault = await hub.bootstrap()
+  assert.equal(bootA.snapshot.project.schedule, 'paused')
+  assert.equal(bootA.snapshot.policy.review.maxCycles, 4)
+  assert.equal(bootB.snapshot.project.schedule, 'running')
+  assert.equal(bootB.snapshot.policy.review.maxCycles, 2)
+  assert.equal(bootDefault.snapshot.project.schedule, 'running')
+  assert.equal(Object.keys(bootA.snapshot.objectives).length, 1)
+  assert.equal(Object.keys(bootB.snapshot.objectives).length, 1)
+  assert.equal(Object.keys(bootA.snapshot.workItems).length, 1)
+  assert.equal(Object.keys(bootB.snapshot.workItems).length, 1)
+  assert.notEqual(Object.keys(bootA.snapshot.objectives)[0], Object.keys(bootB.snapshot.objectives)[0])
+
+  await assert.rejects(
+    () => hub.bootstrap({ projectId: 'project_missing' }),
+    error => error.code === 'project_not_found',
+  )
+  await assert.rejects(
+    () => hub.submitCommand({
+      type: 'project.resume',
+      operationId: 'missing_project_op',
+      expectedRevision: 1,
+      payload: {},
+    }, 'project_missing'),
+    error => error.code === 'project_not_found',
+  )
+  await hub.close()
+})
+
+test('concurrent commands in two projects do not block or mutate each other', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const a = await hub.createProject({ name: '并发 A', rootPath: '/tmp/a' })
+  const b = await hub.createProject({ name: '并发 B', rootPath: '/tmp/b' })
+  const projectA = a.project.id
+  const projectB = b.project.id
+  const baseA = (await hub.bootstrap({ projectId: projectA })).revision
+  const baseB = (await hub.bootstrap({ projectId: projectB })).revision
+  const commandsA = []
+  const commandsB = []
+  for (let index = 0; index < 20; index += 1) {
+    commandsA.push(hub.submitCommand({
+      type: 'objective.create',
+      operationId: 'concurrent_a_' + index,
+      expectedRevision: baseA + index,
+      payload: { title: 'A-' + index, brief: '', risk: 'low' },
+    }, projectA))
+    commandsB.push(hub.submitCommand({
+      type: 'objective.create',
+      operationId: 'concurrent_b_' + index,
+      expectedRevision: baseB + index,
+      payload: { title: 'B-' + index, brief: '', risk: 'low' },
+    }, projectB))
+  }
+  const resultsA = await Promise.all(commandsA)
+  const resultsB = await Promise.all(commandsB)
+  assert.equal(resultsA.every(result => result.ok === true), true)
+  assert.equal(resultsB.every(result => result.ok === true), true)
+  const bootA = await hub.bootstrap({ projectId: projectA })
+  const bootB = await hub.bootstrap({ projectId: projectB })
+  assert.equal(bootA.revision, baseA + 20)
+  assert.equal(bootB.revision, baseB + 20)
+  assert.equal(Object.values(bootA.snapshot.objectives).filter(item => item.title.startsWith('A-')).length, 20)
+  assert.equal(Object.values(bootA.snapshot.objectives).filter(item => item.title.startsWith('B-')).length, 0)
+  assert.equal(Object.values(bootB.snapshot.objectives).filter(item => item.title.startsWith('B-')).length, 20)
+  assert.equal(Object.values(bootB.snapshot.objectives).filter(item => item.title.startsWith('A-')).length, 0)
+  assert.equal(bootA.lastSeq, baseA + 20)
+  assert.equal(bootB.lastSeq, baseB + 20)
+  await hub.close()
+})
+
+test('session bindings are unique across projects, including concurrent bind attempts', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const a = await hub.createProject({ name: '绑定 A', rootPath: '/tmp/a' })
+  const b = await hub.createProject({ name: '绑定 B', rootPath: '/tmp/b' })
+  const projectA = a.project.id
+  const projectB = b.project.id
+  const baseA = await hub.bootstrap({ projectId: projectA })
+  const baseB = await hub.bootstrap({ projectId: projectB })
+  const [first, second] = await Promise.allSettled([
+    hub.submitCommand({
+      type: 'seat.bind',
+      operationId: 'bind_same_session_a',
+      expectedRevision: baseA.revision,
+      payload: { sessionId: 'session_contested', label: 'A', roles: ['backend'], capacity: { maxRuns: 1 } },
+    }, projectA),
+    hub.submitCommand({
+      type: 'seat.bind',
+      operationId: 'bind_same_session_b',
+      expectedRevision: baseB.revision,
+      payload: { sessionId: 'session_contested', label: 'B', roles: ['backend'], capacity: { maxRuns: 1 } },
+    }, projectB),
+  ])
+  const fulfilled = [first, second].filter(result => result.status === 'fulfilled')
+  const rejected = [first, second].filter(result => result.status === 'rejected')
+  assert.equal(fulfilled.length, 1)
+  assert.equal(rejected.length, 1)
+  assert.equal(rejected[0].reason.code, 'session_bound_elsewhere')
+  const owner = first.status === 'fulfilled' ? projectA : projectB
+  const other = owner === projectA ? projectB : projectA
+  const winnerSeat = fulfilled[0].value.data.seatId
+  const directory = hub.sessionDirectory()
+  assert.deepEqual(directory.bindings.session_contested, {
+    status: 'bound',
+    projectId: owner,
+    seatId: winnerSeat,
+    updatedAt: NOW,
+  })
+  const ownerBoot = await hub.bootstrap({ projectId: owner })
+  const otherBoot = await hub.bootstrap({ projectId: other })
+  assert.equal(ownerBoot.snapshot.seats[winnerSeat].sessionId, 'session_contested')
+  assert.equal(Object.keys(otherBoot.snapshot.seats).length, 0)
+
+  await assert.rejects(
+    () => hub.submitCommand({
+      type: 'seat.bind',
+      operationId: 'bind_conflict_later',
+      expectedRevision: otherBoot.revision,
+      payload: { sessionId: 'session_contested', label: 'B2', roles: ['backend'], capacity: { maxRuns: 1 } },
+    }, other),
+    error => error.code === 'session_bound_elsewhere'
+      && error.details.projectId === owner
+      && error.details.seatId === winnerSeat,
+  )
+  await hub.close()
+})
+
+test('agent tool facade routes by the bound session and never exposes another project run', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const a = await createProjectFixture(hub, '路由A', '/tmp/a')
+  const b = await createProjectFixture(hub, '路由B', '/tmp/b')
+  const listA = await hub.agentWorkList(a.sessionId)
+  const listB = await hub.agentWorkList(b.sessionId)
+  assert.equal(listA.runs.length, 1)
+  assert.equal(listB.runs.length, 1)
+  assert.equal(listA.runs[0].runId, a.runId)
+  assert.equal(listB.runs[0].runId, b.runId)
+  assert.equal(hub.boundSeatForSession(a.sessionId).id, a.seatId)
+  assert.equal(hub.boundSeatForSession(b.sessionId).projectId, b.projectId)
+  assert.equal(hub.boundSeatForSession('session_unbound'), null)
+
+  const readA = await hub.agentWorkRead(a.sessionId, a.runId)
+  assert.equal(readA.run.id, a.runId)
+  await assert.rejects(
+    () => hub.agentWorkRead(a.sessionId, b.runId),
+    error => error.code === 'not_found',
+  )
+  await assert.rejects(
+    () => hub.agentWorkList('session_unbound'),
+    error => error.code === 'seat_not_bound',
+  )
+  await assert.rejects(
+    () => hub.agentReview(a.sessionId, { runId: b.runId, verdict: 'pass', findings: [] }),
+    error => error.code === 'not_found',
+  )
+  assert.equal(hub.toolGuardDenial('session_unbound', { name: 'bash', arguments: {} }), undefined)
+  const sessionA = await hub.sessionWork(a.sessionId)
+  const sessionB = await hub.sessionWork(b.sessionId)
+  const unbound = await hub.sessionWork('session_unbound', b.projectId)
+  assert.equal(sessionA.project.id, a.projectId)
+  assert.equal(sessionB.project.id, b.projectId)
+  assert.equal(sessionA.bound, true)
+  assert.equal(sessionB.bound, true)
+  assert.equal(unbound.bound, false)
+  assert.equal(unbound.project.id, b.projectId)
+  await hub.close()
+})
+
+test('project registry, session directory and tool routing survive a hub restart', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const a = await createProjectFixture(hub, '重启A', '/tmp/a')
+  const b = await createProjectFixture(hub, '重启B', '/tmp/b')
+  await hub.close()
+
+  const { hub: restarted } = makeHub(domain)
+  await restarted.open()
+  const listed = await restarted.listProjects()
+  assert.equal(listed.projects.length, 3)
+  assert.equal(listed.projects.some(project => project.id === a.projectId && project.schedule === 'running'), true)
+  assert.equal(listed.projects.some(project => project.id === b.projectId && project.workItemCount === 1), true)
+  const directory = restarted.sessionDirectory()
+  assert.equal(directory.bindings[a.sessionId].projectId, a.projectId)
+  assert.equal(directory.bindings[b.sessionId].projectId, b.projectId)
+  assert.equal((await restarted.agentWorkList(a.sessionId)).runs[0].runId, a.runId)
+  assert.equal((await restarted.agentWorkList(b.sessionId)).runs[0].runId, b.runId)
+  const bootA = await restarted.bootstrap({ projectId: a.projectId })
+  const bootB = await restarted.bootstrap({ projectId: b.projectId })
+  await assert.rejects(
+    () => restarted.submitCommand({
+      type: 'seat.bind',
+      operationId: 'bind_after_restart_conflict',
+      expectedRevision: bootB.revision,
+      payload: { sessionId: a.sessionId, label: '冲突', roles: ['backend'], capacity: { maxRuns: 1 } },
+    }, b.projectId),
+    error => error.code === 'session_bound_elsewhere',
+  )
+  assert.equal((await restarted.bootstrap({ projectId: a.projectId })).revision, bootA.revision)
+  await restarted.close()
+
+  const table = domain.table('dsh_session_matrix_next_core', 'projects')
+  assert.equal(table.records.has(SESSION_DIRECTORY_KEY), true)
+  assert.equal(table.records.get('registry/projects').projects.length, 3)
+})
+
+test('existing default-project data without a registry is adopted and its seats enter the directory', async () => {
+  const domain = new PersistentDomain()
+  const sessions = new FakeSessionAdapter()
+  const core = new CoreService({
+    storageDomain: domain,
+    sessions,
+    clock: () => NOW,
+  })
+  await core.open()
+  const boot = await core.bootstrap()
+  await core.submitCommand({
+    type: 'seat.bind',
+    operationId: 'legacy_default_bind',
+    expectedRevision: boot.revision,
+    payload: { sessionId: 'session_legacy', label: '旧席位', roles: ['backend'], capacity: { maxRuns: 1 } },
+  })
+  await core.close()
+
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const listed = await hub.listProjects()
+  assert.equal(listed.projects.length, 1)
+  assert.equal(listed.projects[0].id, 'project_default')
+  assert.equal(hub.sessionDirectory().bindings.session_legacy.projectId, 'project_default')
+  assert.equal(hub.boundSeatForSession('session_legacy').id.length > 0, true)
+  await hub.close()
+})
+
+test('project creation enforces name, field and count limits and compensates failures', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain, { maxProjects: 2 })
+  await hub.open()
+  await assert.rejects(
+    () => hub.createProject({ name: '   ' }),
+    error => error.code === 'invalid_command',
+  )
+  await assert.rejects(
+    () => hub.createProject({ name: '重复', rootPath: '/tmp/x', extra: true }),
+    error => error.code === 'invalid_command',
+  )
+  await assert.rejects(
+    () => hub.createProject({ name: '默认项目' }),
+    error => error.code === 'project_name_conflict',
+  )
+  const created = await hub.createProject({ name: '新项目', rootPath: '/tmp/new' })
+  assert.equal(created.project.name, '新项目')
+  assert.equal(created.project.rootPath, '/tmp/new')
+  const boot = await hub.bootstrap({ projectId: created.project.id })
+  assert.equal(boot.snapshot.project.name, '新项目')
+  assert.equal(boot.snapshot.project.rootPath, '/tmp/new')
+  await assert.rejects(
+    () => hub.createProject({ name: '超限项目' }),
+    error => error.code === 'project_limit' && error.details.maxProjects === 2,
+  )
+  assert.equal((await hub.listProjects()).projects.length, 2)
+  await hub.close()
+})

@@ -26,6 +26,9 @@ const CORE_CONFLICT_CODES = new Set([
   'schema_too_new',
   'read_only',
   'rollback_unavailable',
+  'session_bound_elsewhere',
+  'session_conflict',
+  'project_name_conflict',
 ])
 
 const CORE_BAD_REQUEST_CODES = new Set([
@@ -46,9 +49,10 @@ const CORE_BAD_REQUEST_CODES = new Set([
   'constraint_artifact_unverified',
   'invalid_event',
   'empty_commit',
+  'project_limit',
 ])
 
-const CORE_NOT_FOUND_CODES = new Set(['not_found'])
+const CORE_NOT_FOUND_CODES = new Set(['not_found', 'project_not_found'])
 const CORE_SERVER_CODES = new Set(['invariant_violation', 'operation_missing', 'invalid_aggregate'])
 
 function sendJson(response, status, body, extraHeaders = {}) {
@@ -93,6 +97,12 @@ function errorBody(error) {
   const detail = { code, message: error?.message ?? String(error) }
   if (error?.details !== undefined) detail.details = error.details
   return { ok: false, error: detail }
+}
+
+function projectIdParam(url) {
+  const raw = url.searchParams.get('projectId')
+  if (raw === null || raw.trim().length === 0) return null
+  return raw.trim()
 }
 
 function readJson(request) {
@@ -215,14 +225,16 @@ export class MatrixNextHttp {
           const itemLimit = url.searchParams.get('itemLimit')
           const itemCursor = url.searchParams.get('itemCursor')
           const focusItemId = url.searchParams.get('focusItemId')
-          const hasQuery = view !== null || itemLimit !== null || itemCursor !== null || focusItemId !== null
+          const projectId = projectIdParam(url)
+          const hasQuery = view !== null || itemLimit !== null || itemCursor !== null || focusItemId !== null || projectId !== null
+          const options = {}
+          if (view !== null && view !== '') options.view = view
+          if (itemLimit !== null && itemLimit !== '') options.itemLimit = itemLimit
+          if (itemCursor !== null && itemCursor !== '') options.itemCursor = itemCursor
+          if (focusItemId !== null && focusItemId !== '') options.focusItemId = focusItemId
+          if (projectId !== null) options.projectId = projectId
           const data = hasQuery
-            ? await this.engine.bootstrap({
-                ...(view === null || view === '' ? {} : { view }),
-                ...(itemLimit === null || itemLimit === '' ? {} : { itemLimit }),
-                ...(itemCursor === null || itemCursor === '' ? {} : { itemCursor }),
-                ...(focusItemId === null || focusItemId === '' ? {} : { focusItemId }),
-              })
+            ? await this.engine.bootstrap(options)
             : await this.engine.bootstrap()
           sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
           return
@@ -233,24 +245,52 @@ export class MatrixNextHttp {
         }
         if (request.method === 'GET' && path === '/core/session-work') {
           const sessionId = url.searchParams.get('sessionId') ?? ''
-          sendJson(response, 200, { ok: true, data: await this.engine.sessionWork(sessionId) })
+          const projectId = projectIdParam(url)
+          const data = projectId === null
+            ? await this.engine.sessionWork(sessionId)
+            : await this.engine.sessionWork(sessionId, projectId)
+          sendJson(response, 200, { ok: true, data })
           return
         }
         if (request.method === 'GET' && path === '/core/diagnostics') {
           const itemId = url.searchParams.get('itemId')
           const rawLimit = url.searchParams.get('limit')
           const includeOptions = url.searchParams.get('includeOptions') === '1'
-          const data = await this.engine.diagnostics({
+          const projectId = projectIdParam(url)
+          const options = {
             itemId: itemId === null || itemId === '' ? null : itemId,
             limit: rawLimit === null || rawLimit === '' ? undefined : Number(rawLimit),
             ...(includeOptions ? { includeOptions: true } : {}),
-          })
+          }
+          if (projectId !== null) options.projectId = projectId
+          const data = await this.engine.diagnostics(options)
           sendJson(response, 200, { ok: true, data })
           return
         }
         if (request.method === 'POST' && path === '/core/commands') {
           const command = await readJson(request)
-          sendJson(response, 200, { ok: true, data: await this.engine.submitCommand(command) })
+          const projectId = projectIdParam(url)
+          const data = projectId === null
+            ? await this.engine.submitCommand(command)
+            : await this.engine.submitCommand(command, projectId)
+          sendJson(response, 200, { ok: true, data })
+          return
+        }
+      }
+      if (path === '/projects') {
+        if (this.engine === null) {
+          sendJson(response, 503, {
+            ok: false,
+            error: { code: 'core_unavailable', message: '核心引擎当前不可用。' },
+          })
+          return
+        }
+        if (request.method === 'GET' && typeof this.engine.listProjects === 'function') {
+          sendJson(response, 200, { ok: true, data: await this.engine.listProjects() })
+          return
+        }
+        if (request.method === 'POST' && typeof this.engine.createProject === 'function') {
+          sendJson(response, 200, { ok: true, data: await this.engine.createProject(await readJson(request)) })
           return
         }
       }

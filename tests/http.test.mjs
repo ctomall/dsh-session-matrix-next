@@ -217,6 +217,115 @@ test('schema and read-only errors map to HTTP 409 without changing stored data',
   assert.equal(legacy.json().error.code, 'schema_too_new')
 })
 
+test('project routes and projectId selection forward to the engine with owner checks', async () => {
+  const calls = []
+  const engine = {
+    async listProjects() {
+      return { projects: [{ id: 'project_default', name: '默认项目' }], defaultProjectId: 'project_default', maxProjects: 20 }
+    },
+    async createProject(input) {
+      calls.push({ method: 'createProject', input })
+      return { project: { id: 'project_new', name: input.name, rootPath: input.rootPath } }
+    },
+    async bootstrap(options) {
+      calls.push({ method: 'bootstrap', options })
+      return { project: { id: 'project_b', name: 'B' }, revision: 2, lastSeq: 2, snapshot: {}, outbox: [], timers: [] }
+    },
+    async sessionWork(sessionId, projectId) {
+      calls.push({ method: 'sessionWork', sessionId, projectId })
+      return { bound: false, project: { id: projectId ?? 'project_default', name: 'B' } }
+    },
+    async diagnostics(options) {
+      calls.push({ method: 'diagnostics', options })
+      return { revision: 2, filter: { itemId: null } }
+    },
+    async submitCommand(command, projectId) {
+      calls.push({ method: 'submitCommand', command, projectId })
+      return { ok: true, data: {}, revision: 3 }
+    },
+  }
+  const http = createHttp(engine)
+  const projects = new MockResponse()
+  await http.handle(getRequest('/projects'), projects, owner)
+  assert.equal(projects.status, 200)
+  assert.equal(projects.json().data.projects[0].id, 'project_default')
+
+  const create = new MockResponse()
+  await http.handle(postRequest('/projects', { name: '新项目', rootPath: '/tmp/new' }), create, owner)
+  assert.equal(create.status, 200)
+  assert.equal(create.json().data.project.id, 'project_new')
+  assert.deepEqual(calls[0], { method: 'createProject', input: { name: '新项目', rootPath: '/tmp/new' } })
+
+  const bootstrap = new MockResponse()
+  await http.handle(getRequest('/core/bootstrap?view=workbench&itemLimit=50&projectId=project_b'), bootstrap, owner)
+  assert.equal(bootstrap.status, 200)
+  assert.deepEqual(calls[1], {
+    method: 'bootstrap',
+    options: { view: 'workbench', itemLimit: '50', projectId: 'project_b' },
+  })
+
+  const sessionWork = new MockResponse()
+  await http.handle(getRequest('/core/session-work?sessionId=session_1&projectId=project_b'), sessionWork, owner)
+  assert.equal(sessionWork.status, 200)
+  assert.deepEqual(calls[2], { method: 'sessionWork', sessionId: 'session_1', projectId: 'project_b' })
+
+  const diagnostics = new MockResponse()
+  await http.handle(getRequest('/core/diagnostics?limit=20&includeOptions=1&projectId=project_b'), diagnostics, owner)
+  assert.equal(diagnostics.status, 200)
+  assert.deepEqual(calls[3], {
+    method: 'diagnostics',
+    options: { itemId: null, limit: 20, includeOptions: true, projectId: 'project_b' },
+  })
+
+  const command = {
+    type: 'objective.create',
+    operationId: 'op_project_b',
+    expectedRevision: 2,
+    payload: { title: 'B goal' },
+  }
+  const commandResponse = new MockResponse()
+  await http.handle(postRequest('/core/commands?projectId=project_b', command), commandResponse, owner)
+  assert.equal(commandResponse.status, 200)
+  assert.deepEqual(calls[4], { method: 'submitCommand', command, projectId: 'project_b' })
+
+  const anonymous = new MockResponse()
+  await http.handle(getRequest('/projects'), anonymous, null)
+  assert.equal(anonymous.status, 401)
+})
+
+test('multi-project error codes map to HTTP 404/409/400', async () => {
+  const http = createHttp({
+    async submitCommand(_command, projectId) {
+      const error = new Error('mapped')
+      if (projectId === 'missing') error.code = 'project_not_found'
+      else if (projectId === 'other') error.code = 'session_bound_elsewhere'
+      else error.code = 'project_limit'
+      error.details = { projectId }
+      throw error
+    },
+  })
+  const missing = new MockResponse()
+  await http.handle(postRequest('/core/commands?projectId=missing', {
+    type: 'objective.create', operationId: 'op_1', expectedRevision: 1, payload: {},
+  }), missing, owner)
+  assert.equal(missing.status, 404)
+  assert.equal(missing.json().error.code, 'project_not_found')
+
+  const conflict = new MockResponse()
+  await http.handle(postRequest('/core/commands?projectId=other', {
+    type: 'seat.bind', operationId: 'op_2', expectedRevision: 1, payload: {},
+  }), conflict, owner)
+  assert.equal(conflict.status, 409)
+  assert.equal(conflict.json().error.code, 'session_bound_elsewhere')
+
+  const limit = new MockResponse()
+  await http.handle(postRequest('/core/commands?projectId=limit', {
+    type: 'objective.create', operationId: 'op_3', expectedRevision: 1, payload: {},
+  }), limit, owner)
+  assert.equal(limit.status, 400)
+  assert.equal(limit.json().error.code, 'project_limit')
+})
+
 test('rate-limited commands map to HTTP 429 with Retry-After while reads remain available', async () => {
   const http = createHttp({
     async bootstrap() {

@@ -1,0 +1,104 @@
+# 长期运行与多项目运维手册（M3-5）
+
+本手册面向在单个 DSH Host、单个 owner 下长期运行 `dsh-session-matrix-next` 的部署。v1 不包含多 Host 高可用、多租户、跨项目共享任务或跨项目统一并发调度；这些能力的边界见文末。
+
+## 1. 运行前提与拓扑
+
+- 单个 DSH 进程加载插件；`DSH_HOME` 下的 `sessions/` 与会话相关，插件数据在 `storages/dsh_session_matrix_next_core.json`（新版本）和 `storages/dsh_session_matrix_next.json`（旧目标/任务）中。备份与回滚以 `DSH_HOME` 为单位。
+- 同一 Host 内可有多个项目。每个项目拥有独立聚合、独立单写者 Actor 和独立 `OutboxWorker` / `TimerManager` / `BudgetManager`；项目之间不共享工作项、目标、异常或预算计数。
+- 项目注册表、跨项目会话绑定目录和每个项目聚合共用核心存储域；它们在运维上是一个整体。
+- 插件只在 DSH 进程存活时推进定时器、Outbox 与预算采样。DSH 停止后不会后台推进；重启后由持久聚合、Timer 与启动对账恢复。
+- 默认最多 20 个项目（`SMN_MAX_PROJECTS` 可调）。每个项目启动时都会加载其聚合并启动三组后台 worker，内存与定时器数量随已注册项目数增长；建议按项目数和单项目规模规划 `DSH_HOME` 资源。
+
+## 2. 启停与健康检查
+
+启动 DSH 并打开插件面板后，或通过 owner API：
+
+```sh
+# 项目列表与每项目摘要（revision、lastSeq、schedule、workItemCount）
+GET /session-matrix-next/api/projects
+
+# 单项目健康摘要；?projectId=<id> 选择项目，省略时使用默认项目
+GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
+```
+
+`/core/diagnostics` 中重点关注：
+
+- `revision` / `lastSeq` 是否在推进；
+- `schedule.state` 是否为预期值（暂停是持久状态，重启后保持）；
+- `exceptions.open`、`outbox.pending/failed/inflight`、`timers.active/overdue`；
+- `dataVersion.mode` 应为 `read_write`；出现 `read_only` 时先按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 处理；
+- `hub.projectCount`、`hub.sessionDirectory.bound/conflicts`；`conflicts` 应为 0；
+- 运行指标 `metrics` 中的 Actor 队列/失败、重试、异常、就绪未分派年龄、日志缓冲与通知统计。
+
+结构化运行日志默认在 `<DSH_HOME>/logs/session-matrix-next.log`（`SMN_LOG_FILE` 可覆盖），按 JSON 行记录 `command.committed`、`command.failed`、`command.rejected`、`event.committed`、`api.error`、`delivery.*`、`timer.*`、`budget.sampled`、`hub.project.*`。日志文件不自动轮转，需由部署方按期截断或轮转。
+
+## 3. 多项目运维
+
+### 3.1 创建、切换与项目边界
+
+- 在 Workbench/设置页头的项目选择器切换项目；选择只影响当前面板上下文，写入总是指向当前选择项目（请求带 `projectId`）。
+- “新建项目”填写项目名称（必填，全局唯一，最长 120 字符）与项目目录（可选）。项目目录用于 `require` 约束的成果文件校验；建议填写真实可访问路径。
+- 项目创建后不接受重命名/删除；需要清理时按备份保留流程处理，避免误删聚合。
+- “目标与任务”旧页签是 v0.1.x 的全局旧数据，不随项目选择器切换；多项目工作数据使用“工作台 / 设置”。
+- 每个项目独立预算、并发、策略、暂停、异常、保留策略和事件日志；没有跨项目共享任务或统一并发上限。总并发资源上限是各项目并发上限之和，需按 Host 资源规划。
+
+### 3.2 会话唯一绑定
+
+- 一个 DSH 会话同一时刻最多绑定一个项目的席位。`seat.bind` 经 `ProjectHub` 的全局绑定队列检查会话目录；若会话已属于其他项目，返回 `session_bound_elsewhere`（HTTP 409，带所属 `projectId` 与 `seatId`）。
+- 启动时从各项目已绑定席位重建 `registry/session-bindings` 目录；目录缺失或损坏不会丢席位数据。若发现同一会话出现在多个项目，目录条目标记为 `conflict`，相关会话的 `session-work` 返回 `session_conflict`，同一会话的新绑定也被拒绝；需要人工从备份/项目快照修复冲突。
+- Agent 工具（`matrix_work` / `matrix_review` / 工具守卫）按调用会话的目录归属路由到对应项目，不信任模型传入的项目或席位参数。
+- 当前版本不提供 `seat.unbind`、跨项目改绑、项目删除等操作；变更席位需在既有工作台/API 范围内进行。
+
+### 3.3 启动对账与 revision
+
+每个项目每次 DSH 启动时，`TimerManager` 会追加一条 `timer.reconciled` 审计事件（因此 `revision`/`lastSeq` 可能各 +1）。这不是数据变更错误；分析增长时应区分业务事件与该审计事件。
+
+## 4. 日常维护建议
+
+以下节奏是运维建议，不是插件强制定时任务：
+
+- **每班次/每日**：检查各项目 `schedule`、异常收件箱、`outbox.failed`、`timers.overdue`、`dataVersion.mode`；查看 `hub.sessionDirectory.conflicts`；确认 DSH 进程存活。
+- **每周**：检查日志文件大小并轮转；检查保留策略是否仍符合事件量；运行 `diagnostics.reconcile`（必要时）与 `retention.refresh`（需要立即压缩时）；对 `DSH_HOME/sessions` 与 `storages` 做完整备份。
+- **变更前/升级前**：暂停相关项目或确认在途运行可控；按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 备份并记录 revision/lastSeq、策略与暂停状态；按 M3-6 的发布/回滚流程执行。
+- **长期归档**：事件保留默认 30 天 / 20000 条；超限事件折叠为基线快照与摘要。运行指标和 Actor/日志缓冲是派生统计，重启归零，不作为审计账本；审计以事件与迁移记录为准。
+
+## 5. 常见故障处理
+
+| 现象 | 可能原因 | 处理 |
+|---|---|---|
+| 请求返回 `project_not_found` (404) | 选择了不存在的项目/旧标签页缓存 | 刷新项目列表 `GET /projects` 并重新选择；不要手改项目注册表 |
+| `409 session_bound_elsewhere` | 会话已绑定其他项目 | 在工作台确认项目与会话；不要重复绑定；先按既有席位流程处理原项目 |
+| `409 project_name_conflict` / `400 project_limit` | 项目重名或达到项目上限 | 改名或调整 `SMN_MAX_PROJECTS`（需重启 DSH） |
+| `409 schema_too_new` / `409 read_only` | 数据版本更高或迁移已回滚 | 按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 使用匹配版本或恢复备份；不要删除迁移记录 |
+| 启动失败、某项目数据损坏 | 聚合校验失败会阻止 Hub 启动（fail-fast） | 停止 DSH，保留现场并按备份恢复该项目的 `project/<id>` 聚合；不要删除其他项目数据 |
+| Outbox 卡住/失败 | 投递效果 inflight 租约、DSH 拒绝、会话失联 | 诊断页看 `outbox.lastError`，执行“对账在途投递”；检查会话绑定与 DSH 会话状态；不要手工改事件 |
+| 运行重试/超时/异常堆积 | 会话未汇报、门禁、预算、重试耗尽 | 在异常收件箱逐项处理；必要时 owner 重试/重新评审/暂停；查看 `policy.retry`/`sla` |
+| 项目自动推进停止 | `schedule.state` 为 paused 或预算超限 | 在“策略与自动化”恢复；预算异常需调整预算或等待 UTC 日重置；确认没有未处理的门禁/异常 |
+| 429 `rate_limited` | 单项目 Actor 命令速率窗口或待处理队列上限 | 按 `Retry-After` 重试同一 `operationId`；读取接口仍可用；调整 `SMN_COMMAND_RATE_*` / `SMN_COMMAND_QUEUE_LIMIT` 后重启 |
+| 日志文件持续增长 | append-only JSON 行，无自动轮转 | 外部 logrotate/截断；保留必要审计后轮转，避免磁盘满 |
+| 会话“工作”视图未加入项目/显示了其他项目 | 会话未绑定，或目录冲突 | 在会话视图选择目标项目加入；若 `session_conflict`，检查各项目席位并恢复目录/备份 |
+| 面板有多个项目但空项目没有数据 | 新项目尚无目标/工作项 | 在新项目下创建目标或计划；确认项目选择器值正确 |
+
+## 6. 性能与容量基线
+
+- 单项目 2000 工作项/100000 事件的隔离压测与崩溃演练见 [VERIFICATION-M3-2.md](VERIFICATION-M3-2.md)：20k 保留事件恢复约 0.44–0.65 秒，首屏有界载荷约 33.7KB、点击到可见约 162ms，读模型重建约 845ms。
+- 多项目在本轮用两个项目并行各 50 次写入、重启恢复与 UI 切换验证（见 [VERIFICATION-M3-5.md](VERIFICATION-M3-5.md)）；未做多项目大规模长期浸泡或每项目 2000 工作项同时驻留的压测。
+- 每项目后台 worker 会各自定时 tick；项目数增加会增加定时器、内存和日志量。已达到上限/资源紧张时，优先减少注册项目或拆分 DSH Host，而不是调大单 Actor 队列。
+- 工作台分页每页 50 项，已加载页的 DOM 行会随“加载更多”增长；未引入虚拟滚动。
+
+## 7. 备份、升级与回滚
+
+- 备份：停止或低峰时复制 `DSH_HOME/sessions` 与 `DSH_HOME/storages`，并记录 DSH/插件版本、项目列表、每项目 revision/lastSeq、策略与暂停状态。
+- 升级：使用 M3-6 验证的固定 commit / GitHub Release 流程；启动后检查 `projects`、`diagnostics.dataVersion`、`hub` 目录摘要与异常收件箱。
+- 回滚：优先按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 的迁移回滚/DSH_HOME 备份流程；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 是辅助目录，旧版本插件忽略它们；回到 M3-5 时会按项目席位重新对账。
+- 恢复后验证：项目列表、项目聚合 revision/lastSeq、策略/暂停、工作项/异常、会话绑定与工具路由。
+
+## 8. 明确限制
+
+- 单 Host、单 owner、单进程；无多主机 HA、多租户、跨项目共享任务、跨项目统一并发调度。
+- 项目创建后无重命名/删除 UI；项目目录仅用于约束成果校验，不自动创建目录或切换 DSH 工作区。
+- 任一项目聚合打不开时 Hub 会整体启动失败，未实现单项目降级运行；运维必须通过备份恢复而不删除其他项目数据。
+- 项目注册表与会话目录的新版本格式目前是启动即失败（`schema_too_new`），未实现像项目聚合那样的只读加载。
+- 通知渠道（webhook）为全局共享、默认关闭、失败不重试；结构化日志不自动轮转；指标不持久化。
+- M3-5 真实验证使用任意会话 ID 验证跨项目唯一绑定与目录/路由，Agent 工具路由由单测夹具覆盖；未用真实 DSH 会话执行工具调用，会话内“工作”视图的多项目选择未做浏览器点击验证。

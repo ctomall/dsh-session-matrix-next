@@ -1,0 +1,214 @@
+{
+  "generatedAt": "2027-01-01T06:44:01.501Z",
+  "startedAt": "2027-01-01T06:43:12.804Z",
+  "checks": [
+    {
+      "name": "初始只有一个默认项目",
+      "passed": true,
+      "detail": "{\"projects\":[{\"id\":\"project_default\",\"name\":\"默认项目\",\"rootPath\":\"\",\"createdAt\":\"2027-01-01T06:43:18.318Z\",\"updatedAt\":\"2027-01-01T06:43:18.318Z\",\"revision\":2,\"lastSeq\":2,\"schedule\":\"running\",\"workItemCount\":0}],\"defaultProjectId\":\"project_default\",\"maxProjects\":20}"
+    },
+    {
+      "name": "可创建两个独立项目并返回列表",
+      "passed": true,
+      "detail": "{\"projectA\":\"project_b0ea6b1fd7104d51b03a\",\"projectB\":\"project_ecc01d2e59f345fb94fe\",\"names\":[\"默认项目\",\"M3-5 项目甲\"]}"
+    },
+    {
+      "name": "项目 A/B 的策略、暂停与工作项互相独立",
+      "passed": true,
+      "detail": "{\"a\":{\"revision\":7,\"lastSeq\":7,\"name\":\"M3-5 项目甲\",\"schedule\":\"paused\",\"reviewMaxCycles\":3,\"objectives\":[\"M3-5 项目甲目标\"],\"workItems\":[\"M3-5 项目甲工作项\"],\"seats\":[\"m35-session-a\"]},\"b\":{\"revision\":6,\"lastSeq\":6,\"name\":\"M3-5 项目乙\",\"schedule\":\"running\",\"reviewMaxCycles\":2,\"objectives\":[\"M3-5 项目乙目标\"],\"workItems\":[\"M3-5 项目乙工作项\"],\"seats\":[\"m35-session-b\"]}}"
+    },
+    {
+      "name": "同一会话跨项目绑定被拒绝且项目 B 不变",
+      "passed": true,
+      "detail": "{\"status\":409,\"code\":\"session_bound_elsewhere\",\"details\":{\"sessionId\":\"m35-session-a\",\"projectId\":\"project_b0ea6b1fd7104d51b03a\",\"seatId\":\"seat_d742a4b9ee0e4cc0a8d0\"},\"revision\":6}"
+    },
+    {
+      "name": "不存在的项目返回 404 project_not_found",
+      "passed": true,
+      "detail": "{\"status\":404,\"code\":\"project_not_found\"}"
+    },
+    {
+      "name": "两个项目并行各 50 次写入，revision 独立且无交叉数据",
+      "passed": true,
+      "detail": "{\"baseA\":7,\"baseB\":6,\"revisionA\":57,\"revisionB\":56,\"lastSeqA\":57,\"lastSeqB\":56,\"objectiveCountA\":51,\"objectiveCountB\":51}"
+    },
+    {
+      "name": "诊断按项目返回并包含 Hub 目录摘要",
+      "passed": true,
+      "detail": "{\"hubA\":{\"projectId\":\"project_b0ea6b1fd7104d51b03a\",\"projectCount\":3,\"maxProjects\":20,\"sessionDirectory\":{\"bound\":2,\"conflicts\":0}},\"hubB\":{\"projectId\":\"project_ecc01d2e59f345fb94fe\",\"projectCount\":3,\"maxProjects\":20,\"sessionDirectory\":{\"bound\":2,\"conflicts\":0}}}"
+    },
+    {
+      "name": "页头项目选择器列出默认项目、甲、乙",
+      "passed": true,
+      "detail": "[{\"value\":\"project_default\",\"label\":\"默认项目\"},{\"value\":\"project_b0ea6b1fd7104d51b03a\",\"label\":\"M3-5 项目甲\"},{\"value\":\"project_ecc01d2e59f345fb94fe\",\"label\":\"M3-5 项目乙\"}]"
+    },
+    {
+      "name": "切换到项目甲后设置页显示项目甲且为暂停状态",
+      "passed": true,
+      "detail": "{\"sub\":\"M3-5 项目甲 · 仅 owner 可修改\",\"pausedText\":true}"
+    },
+    {
+      "name": "工作台只显示项目甲的目标",
+      "passed": true,
+      "detail": "{\"hasA\":true,\"hasB\":false}"
+    },
+    {
+      "name": "切换到项目乙后只显示项目乙且选择器值正确",
+      "passed": true,
+      "detail": "{\"hasA\":false,\"hasB\":true,\"selected\":\"project_ecc01d2e59f345fb94fe\"}"
+    },
+    {
+      "name": "通过既有页头新建项目并自动切换到新项目",
+      "passed": true,
+      "detail": "{\"project\":{\"id\":\"project_ad656cdf8a0f4abaa08e\",\"name\":\"M3-5 界面项目\",\"rootPath\":\"/tmp/m35-ui\",\"createdAt\":\"2027-01-01T06:43:56.492Z\",\"updatedAt\":\"2027-01-01T06:43:56.492Z\",\"revision\":2,\"lastSeq\":2,\"schedule\":\"running\",\"workItemCount\":0},\"count\":4}"
+    },
+    {
+      "name": "390px 页头项目选择器可见（44px）且无横向溢出",
+      "passed": true,
+      "detail": "{\"overflow\":0,\"selectVisible\":true,\"selectValue\":\"project_ad656cdf8a0f4abaa08e\"}"
+    },
+    {
+      "name": "页面无 pageerror",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "页面无 console error",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "session-work 按绑定的项目解析，未绑定会话按所选项目显示加入表单",
+      "passed": true,
+      "detail": "{\"bound\":\"project_b0ea6b1fd7104d51b03a\",\"unbound\":\"project_ecc01d2e59f345fb94fe\",\"cross\":\"project_b0ea6b1fd7104d51b03a\"}"
+    },
+    {
+      "name": "重启后四个项目仍存在",
+      "passed": true,
+      "detail": "{\"names\":[\"默认项目\",\"M3-5 项目甲\",\"M3-5 项目乙\",\"M3-5 界面项目\"]}"
+    },
+    {
+      "name": "重启后甲/乙独立状态、策略与数据保持",
+      "passed": true,
+      "detail": "{\"a\":{\"revision\":58,\"lastSeq\":58,\"name\":\"M3-5 项目甲\",\"schedule\":\"paused\",\"reviewMaxCycles\":3,\"objectives\":[\"M3-5 项目甲目标\",\"甲 循环 0\",\"甲 循环 1\",\"甲 循环 10\",\"甲 循环 11\",\"甲 循环 12\",\"甲 循环 13\",\"甲 循环 14\",\"甲 循环 15\",\"甲 循环 16\",\"甲 循环 17\",\"甲 循环 18\",\"甲 循环 19\",\"甲 循环 2\",\"甲 循环 20\",\"甲 循环 21\",\"甲 循环 22\",\"甲 循环 23\",\"甲 循环 24\",\"甲 循环 25\",\"甲 循环 26\",\"甲 循环 27\",\"甲 循环 28\",\"甲 循环 29\",\"甲 循环 3\",\"甲 循环 30\",\"甲 循环 31\",\"甲 循环 32\",\"甲 循环 33\",\"甲 循环 34\",\"甲 循环 35\",\"甲 循环 36\",\"甲 循环 37\",\"甲 循环 38\",\"甲 循环 39\",\"甲 循环 4\",\"甲 循环 40\",\"甲 循环 41\",\"甲 循环 42\",\"甲 循环 43\",\"甲 循环 44\",\"甲 循环 45\",\"甲 循环 46\",\"甲 循环 47\",\"甲 循环 48\",\"甲 循环 49\",\"甲 循环 5\",\"甲 循环 6\",\"甲 循环 7\",\"甲 循环 8\",\"甲 循环 9\"],\"workItems\":[\"M3-5 项目甲工作项\"],\"seats\":[\"m35-session-a\"]},\"b\":{\"revision\":57,\"lastSeq\":57,\"name\":\"M3-5 项目乙\",\"schedule\":\"running\",\"reviewMaxCycles\":2,\"objectives\":[\"M3-5 项目乙目标\",\"乙 循环 0\",\"乙 循环 1\",\"乙 循环 10\",\"乙 循环 11\",\"乙 循环 12\",\"乙 循环 13\",\"乙 循环 14\",\"乙 循环 15\",\"乙 循环 16\",\"乙 循环 17\",\"乙 循环 18\",\"乙 循环 19\",\"乙 循环 2\",\"乙 循环 20\",\"乙 循环 21\",\"乙 循环 22\",\"乙 循环 23\",\"乙 循环 24\",\"乙 循环 25\",\"乙 循环 26\",\"乙 循环 27\",\"乙 循环 28\",\"乙 循环 29\",\"乙 循环 3\",\"乙 循环 30\",\"乙 循环 31\",\"乙 循环 32\",\"乙 循环 33\",\"乙 循环 34\",\"乙 循环 35\",\"乙 循环 36\",\"乙 循环 37\",\"乙 循环 38\",\"乙 循环 39\",\"乙 循环 4\",\"乙 循环 40\",\"乙 循环 41\",\"乙 循环 42\",\"乙 循环 43\",\"乙 循环 44\",\"乙 循环 45\",\"乙 循环 46\",\"乙 循环 47\",\"乙 循环 48\",\"乙 循环 49\",\"乙 循环 5\",\"乙 循环 6\",\"乙 循环 7\",\"乙 循环 8\",\"乙 循环 9\"],\"workItems\":[\"M3-5 项目乙工作项\"],\"seats\":[\"m35-session-b\"]}}"
+    },
+    {
+      "name": "重启后会话目录与 session-work 路由保持",
+      "passed": true,
+      "detail": "{\"bound\":\"project_b0ea6b1fd7104d51b03a\",\"unboundProject\":\"project_b0ea6b1fd7104d51b03a\"}"
+    },
+    {
+      "name": "重启后同一会话跨项目绑定仍被拒绝",
+      "passed": true,
+      "detail": "{\"status\":409,\"code\":\"session_bound_elsewhere\"}"
+    },
+    {
+      "name": "重启后 Hub 诊断仍显示 4 个项目与 2 个会话绑定",
+      "passed": true,
+      "detail": "{\"projectId\":\"project_b0ea6b1fd7104d51b03a\",\"projectCount\":4,\"maxProjects\":20,\"sessionDirectory\":{\"bound\":2,\"conflicts\":0}}"
+    }
+  ],
+  "summary": {
+    "total": 21,
+    "passed": 21,
+    "failed": 0
+  },
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "/data/dsh/bin/dsh",
+    "repo": "/data/会话矩阵插件/dsh-session-matrix-next",
+    "profile": "next-m35",
+    "origin": "http://127.0.0.1:33721",
+    "isolation": "temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no launch tokens or cookies are written to evidence",
+    "shape": "single Host, single owner, multiple projects with per-project Actor/workers and one cross-project session binding directory"
+  },
+  "stages": {
+    "concurrent": {
+      "loopPerProject": 50,
+      "baseA": 7,
+      "baseB": 6,
+      "revisionA": 57,
+      "revisionB": 56,
+      "lastSeqA": 57,
+      "lastSeqB": 56,
+      "objectiveCountA": 51,
+      "objectiveCountB": 51
+    },
+    "ui": {
+      "options": [
+        {
+          "value": "project_default",
+          "label": "默认项目"
+        },
+        {
+          "value": "project_b0ea6b1fd7104d51b03a",
+          "label": "M3-5 项目甲"
+        },
+        {
+          "value": "project_ecc01d2e59f345fb94fe",
+          "label": "M3-5 项目乙"
+        }
+      ],
+      "workbenchA": {
+        "hasA": true,
+        "hasB": false
+      },
+      "workbenchB": {
+        "hasA": false,
+        "hasB": true,
+        "selected": "project_ecc01d2e59f345fb94fe"
+      },
+      "createdProjectId": "project_ad656cdf8a0f4abaa08e",
+      "createdProjectName": "M3-5 界面项目"
+    },
+    "restart": {
+      "projects": [
+        {
+          "id": "project_default",
+          "name": "默认项目"
+        },
+        {
+          "id": "project_b0ea6b1fd7104d51b03a",
+          "name": "M3-5 项目甲"
+        },
+        {
+          "id": "project_ecc01d2e59f345fb94fe",
+          "name": "M3-5 项目乙"
+        },
+        {
+          "id": "project_ad656cdf8a0f4abaa08e",
+          "name": "M3-5 界面项目"
+        }
+      ],
+      "a": {
+        "revision": 58,
+        "lastSeq": 58,
+        "schedule": "paused",
+        "objectives": 51
+      },
+      "b": {
+        "revision": 57,
+        "lastSeq": 57,
+        "schedule": "running",
+        "objectives": 51
+      },
+      "hub": {
+        "projectId": "project_b0ea6b1fd7104d51b03a",
+        "projectCount": 4,
+        "maxProjects": 20,
+        "sessionDirectory": {
+          "bound": 2,
+          "conflicts": 0
+        }
+      }
+    }
+  },
+  "screenshots": [
+    "settings-m3-5-projects.png",
+    "workbench-m3-5-projects.png",
+    "workbench-m3-5-projects-mobile.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "error": null
+}

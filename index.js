@@ -1,7 +1,7 @@
 import { StateStore } from './host/state.js'
 import { UpdateManager, CURRENT_VERSION } from './host/update.js'
 import { MatrixNextHttp } from './host/http.js'
-import { CoreService } from './host/core-service.js'
+import { ProjectHub, DEFAULT_MAX_PROJECTS } from './host/application/project-hub.js'
 import { DshSessionAdapter } from './host/adapters/sessions.js'
 import { OutboxWorker } from './host/application/outbox-worker.js'
 import { TimerManager } from './host/application/timer-manager.js'
@@ -31,7 +31,8 @@ function readRuntimeLimits() {
       }
   const queueRaw = process.env.SMN_COMMAND_QUEUE_LIMIT
   const maxPendingCommands = queueRaw === '0' ? 0 : envPositiveInteger('SMN_COMMAND_QUEUE_LIMIT', 64)
-  return { commandRateLimit, maxPendingCommands }
+  const maxProjects = envPositiveInteger('SMN_MAX_PROJECTS', DEFAULT_MAX_PROJECTS)
+  return { commandRateLimit, maxPendingCommands, maxProjects }
 }
 
 function resolveStructuredLogFile(ctx) {
@@ -68,16 +69,34 @@ export async function apply(ctx) {
   })
   const limits = readRuntimeLimits()
   const store = new StateStore(ctx)
-  let core = null
+  let hub = null
   let http = null
-  let worker = null
-  let timers = null
-  let budget = null
   let tools = null
+  const runtimeWorkers = new Map()
+  let workersEnabled = false
+  function startRuntimeWorkers(runtime) {
+    if (runtimeWorkers.has(runtime.projectId)) return
+    const worker = new OutboxWorker({ core: runtime.core, sessions, logger, structuredLogger })
+    const timers = new TimerManager({ core: runtime.core, sessions, logger, structuredLogger })
+    const budget = new BudgetManager({ core: runtime.core, sessions, logger, structuredLogger })
+    runtimeWorkers.set(runtime.projectId, { worker, timers, budget })
+    worker.start()
+    timers.start()
+    budget.start()
+  }
+  async function stopRuntimeWorkers() {
+    for (const { worker, timers, budget } of runtimeWorkers.values()) {
+      await budget.stop().catch(() => {})
+      await timers.stop().catch(() => {})
+      await worker.stop().catch(() => {})
+    }
+    runtimeWorkers.clear()
+  }
+  let sessions = null
   try {
     await store.open()
-    const sessions = new DshSessionAdapter(ctx.sessionController)
-    core = new CoreService({
+    sessions = new DshSessionAdapter(ctx.sessionController)
+    hub = new ProjectHub({
       storageDomain: ctx.storageDomain,
       sessions,
       structuredLogger,
@@ -85,8 +104,12 @@ export async function apply(ctx) {
       commandRateLimit: limits.commandRateLimit,
       maxPendingCommands: limits.maxPendingCommands,
       pluginVersion: CURRENT_VERSION,
+      maxProjects: limits.maxProjects,
+      onRuntimeOpened: runtime => {
+        if (workersEnabled) startRuntimeWorkers(runtime)
+      },
     })
-    await core.open()
+    await hub.open()
     const upgrader = new UpdateManager({
       getPluginManager: () => ctx.get('pluginManager'),
       currentVersion: CURRENT_VERSION,
@@ -98,35 +121,27 @@ export async function apply(ctx) {
       logger,
       structuredLogger,
       version: CURRENT_VERSION,
-      engine: core,
+      engine: hub,
     })
     http.install()
-    tools = new SeatToolManager({ ctx, core, logger })
+    tools = new SeatToolManager({ ctx, core: hub, logger })
     await tools.start()
-    worker = new OutboxWorker({ core, sessions, logger, structuredLogger })
-    worker.start()
-    timers = new TimerManager({ core, sessions, logger, structuredLogger })
-    timers.start()
-    budget = new BudgetManager({ core, sessions, logger, structuredLogger })
-    budget.start()
+    workersEnabled = true
+    for (const runtime of hub.runtimes.values()) startRuntimeWorkers(runtime)
     ctx.effect(() => async () => {
       await tools?.stop().catch(() => {})
-      await budget?.stop().catch(() => {})
-      await timers?.stop().catch(() => {})
-      await worker?.stop().catch(() => {})
+      await stopRuntimeWorkers().catch(() => {})
       notifications.close()
       http?.dispose()
-      await core?.close().catch(() => {})
+      await hub?.close().catch(() => {})
       await store.close().catch(() => {})
     }, 'session-matrix-next: host resources')
   } catch (error) {
     notifications.close()
     await tools?.stop().catch(() => {})
-    await budget?.stop().catch(() => {})
-    await timers?.stop().catch(() => {})
-    await worker?.stop().catch(() => {})
+    await stopRuntimeWorkers().catch(() => {})
     http?.dispose()
-    await core?.close().catch(() => {})
+    await hub?.close().catch(() => {})
     await store.close().catch(() => {})
     throw error
   }

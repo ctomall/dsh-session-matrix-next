@@ -396,6 +396,41 @@ export class CoreService {
   }
 
   /**
+   * Lightweight metadata for the project registry and list endpoints. These
+   * helpers read the loaded aggregate directly instead of cloning the whole
+   * snapshot through bootstrap().
+   */
+  projectMeta() {
+    if (this.store === null) return null
+    const project = this.store.peek().snapshot.project
+    if (project === null || project === undefined) return null
+    return {
+      id: project.id,
+      name: project.name,
+      rootPath: project.rootPath ?? '',
+    }
+  }
+
+  projectSummary() {
+    if (this.store === null) return null
+    const aggregate = this.store.peek()
+    return {
+      revision: aggregate.commitSeq,
+      lastSeq: aggregate.lastSeq,
+      schedule: aggregate.snapshot.project?.schedule === 'paused' ? 'paused' : 'running',
+      workItemCount: Object.keys(aggregate.snapshot.workItems ?? {}).length,
+      project: this.projectMeta(),
+    }
+  }
+
+  boundSeats() {
+    if (this.store === null) return []
+    return Object.values(this.store.peek().snapshot.seats ?? {})
+      .filter(seat => seat.state === 'bound' && typeof seat.sessionId === 'string' && seat.sessionId.length > 0)
+      .map(seat => ({ seatId: seat.id, sessionId: seat.sessionId }))
+  }
+
+  /**
    * Monotonic DSH tool guard for deny constraints. Only observable tool names
    * and arguments are inspected; the DSH sandbox and approvals remain the
    * underlying security boundary.

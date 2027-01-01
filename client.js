@@ -336,9 +336,13 @@ window.__ModuleLoader__.load({
     // work item without putting ids in the URL.
     let pendingWorkbenchRequest = null
     const workbenchRequestListeners = new Set()
+    let activeProjectId = ''
 
-    function requestWorkbench(itemId = null) {
-      const request = { itemId: typeof itemId === 'string' && itemId.length > 0 ? itemId : null }
+    function requestWorkbench(itemId = null, projectId = null) {
+      const request = {
+        itemId: typeof itemId === 'string' && itemId.length > 0 ? itemId : null,
+        projectId: typeof projectId === 'string' && projectId.length > 0 ? projectId : null,
+      }
       if (workbenchRequestListeners.size === 0) {
         pendingWorkbenchRequest = request
         return request
@@ -356,10 +360,14 @@ window.__ModuleLoader__.load({
       return request
     }
 
-    async function loadSessionWork(sessionId, signal) {
+    async function loadSessionWork(sessionId, signal, projectId) {
+      const query = new URLSearchParams()
+      query.set('sessionId', String(sessionId ?? ''))
+      if (typeof projectId === 'string' && projectId.length > 0) query.set('projectId', projectId)
       return request(
-        '/core/session-work?sessionId=' + encodeURIComponent(String(sessionId ?? '')),
+        '/core/session-work?' + query.toString(),
         signal ? { signal } : {},
+        { skipProject: true },
       )
     }
 
@@ -496,9 +504,13 @@ window.__ModuleLoader__.load({
       return base + path
     }
 
-    async function request(path, init = {}) {
+    async function request(path, init = {}, options = {}) {
       const headers = { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers || {}) }
-      const response = await fetch(apiUrl(path), { credentials: 'same-origin', ...init, headers })
+      let targetPath = path
+      if (!options?.skipProject && activeProjectId && path.startsWith('/core/') && !/[?&]projectId=/.test(path)) {
+        targetPath += (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(activeProjectId)
+      }
+      const response = await fetch(apiUrl(targetPath), { credentials: 'same-origin', ...init, headers })
       let body = null
       try { body = await response.json() } catch {}
       if (!response.ok || !body?.ok) {
@@ -530,6 +542,15 @@ window.__ModuleLoader__.load({
       .smn-eyebrow-version { font-variant-numeric: tabular-nums; }
       .smn-title { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: 0; }
       .smn-sub { max-width: 720px; margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
+      .smn-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .smn-project-switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+      .smn-project-select { width: auto; max-width: 240px; min-height: 32px; padding: 6px 28px 6px 8px; font-size: 12px; font-weight: 500; }
+      .smn-project-create { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-project-field { display: flex; flex-direction: column; gap: 4px; min-width: 140px; flex: 1 1 180px; }
+      .smn-project-field-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-project-create-actions { display: flex; align-items: center; gap: 8px; }
+      .smn-project-error { margin: 4px 0 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.45; }
+      .smn-project-create .smn-project-error { flex: 1 1 100%; margin: 0; }
       .smn-version { display: inline-flex; align-items: center; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .smn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), border-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease), transform var(--smn-duration-fast) var(--smn-ease); }
       .smn-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
@@ -3146,6 +3167,15 @@ window.__ModuleLoader__.load({
       const [coreError, setCoreError] = useState('')
       const [coreNotice, setCoreNotice] = useState('')
       const [sessionsError, setSessionsError] = useState('')
+      const [projects, setProjects] = useState([])
+      const [projectId, setProjectId] = useState('')
+      const [projectsLoading, setProjectsLoading] = useState(true)
+      const [projectsError, setProjectsError] = useState('')
+      const [showCreateProject, setShowCreateProject] = useState(false)
+      const [newProjectName, setNewProjectName] = useState('')
+      const [newProjectRoot, setNewProjectRoot] = useState('')
+      const [projectCreateBusy, setProjectCreateBusy] = useState(false)
+      const [projectCreateError, setProjectCreateError] = useState('')
 
       async function load() {
         setLoading(true)
@@ -3158,6 +3188,70 @@ window.__ModuleLoader__.load({
           setError(friendlyFailure(failed, '无法读取目标与任务，请检查 DSH 连接后重试。'))
         } finally {
           setLoading(false)
+        }
+      }
+
+      function rememberProject(id) {
+        try { window.localStorage?.setItem('smn-next-project', id) } catch {}
+      }
+
+      async function loadProjects({ preferId = null } = {}) {
+        setProjectsLoading(true)
+        try {
+          const data = await request('/projects', {}, { skipProject: true })
+          const list = Array.isArray(data?.projects) ? data.projects : []
+          setProjects(list)
+          setProjectsError('')
+          if (list.length === 0) return ''
+          let saved = ''
+          try { saved = window.localStorage?.getItem('smn-next-project') ?? '' } catch {}
+          const chosen = list.find(project => project.id === preferId)
+            ?? list.find(project => project.id === activeProjectId)
+            ?? (saved ? list.find(project => project.id === saved) : null)
+            ?? list.find(project => project.id === data.defaultProjectId)
+            ?? list[0]
+          return chosen?.id ?? ''
+        } catch (failed) {
+          setProjectsError(friendlyFailure(failed, '无法读取项目列表，请检查 DSH 连接后重试。'))
+          return activeProjectId || ''
+        } finally {
+          setProjectsLoading(false)
+        }
+      }
+
+      async function activateProject(nextId) {
+        if (!nextId) return
+        activeProjectId = nextId
+        setProjectId(nextId)
+        rememberProject(nextId)
+        setCore(null)
+        setCoreError('')
+        setCoreNotice('')
+        setFocusWorkItemId(null)
+        setCoreLoading(true)
+        await Promise.all([loadCore(), loadSessions()])
+      }
+
+      async function createProject(event) {
+        event.preventDefault()
+        if (projectCreateBusy || !newProjectName.trim()) return
+        setProjectCreateBusy(true)
+        setProjectCreateError('')
+        setProjectsError('')
+        try {
+          const data = await request('/projects', {
+            method: 'POST',
+            body: JSON.stringify({ name: newProjectName.trim(), rootPath: newProjectRoot.trim() }),
+          }, { skipProject: true })
+          if (Array.isArray(data?.projects)) setProjects(data.projects)
+          setShowCreateProject(false)
+          setNewProjectName('')
+          setNewProjectRoot('')
+          if (data?.project?.id) await activateProject(data.project.id)
+        } catch (failed) {
+          setProjectCreateError(friendlyFailure(failed, '创建项目失败，请检查 DSH 连接后重试。'))
+        } finally {
+          setProjectCreateBusy(false)
         }
       }
 
@@ -3235,6 +3329,12 @@ window.__ModuleLoader__.load({
       }
 
       async function refreshCore() {
+        const chosen = await loadProjects()
+        if (chosen && chosen !== activeProjectId) {
+          activeProjectId = chosen
+          setProjectId(chosen)
+          rememberProject(chosen)
+        }
         await Promise.all([loadCore(), loadSessions()])
       }
 
@@ -3424,34 +3524,59 @@ window.__ModuleLoader__.load({
       }
 
       useEffect(() => {
-        void load()
-        const pending = consumeWorkbenchRequest()
-        if (pending?.itemId) {
-          setTab('workbench')
-          setFocusWorkItemId(pending.itemId)
-          setFocusLoading(true)
-          void loadCore({ focusItemId: pending.itemId, quiet: true }).then(ok => {
-            setFocusLoading(false)
-            if (!ok) setFocusWorkItemId(null)
-          })
-        } else {
-          void loadCore()
+        async function initialize() {
+          const pending = consumeWorkbenchRequest()
+          const chosen = await loadProjects({ preferId: pending?.projectId ?? null })
+          if (chosen) {
+            activeProjectId = chosen
+            setProjectId(chosen)
+            rememberProject(chosen)
+          }
+          void load()
+          void loadSessions()
+          void checkUpdate(false)
+          if (pending?.itemId) {
+            setTab('workbench')
+            setFocusWorkItemId(pending.itemId)
+            setFocusLoading(true)
+            void loadCore({ focusItemId: pending.itemId, quiet: true }).then(ok => {
+              setFocusLoading(false)
+              if (!ok) setFocusWorkItemId(null)
+            })
+          } else {
+            void loadCore()
+          }
         }
-        void loadSessions()
-        void checkUpdate(false)
+        void initialize()
       }, [])
 
       useEffect(() => {
         const listener = request => {
           setTab('workbench')
-          if (request?.itemId) {
-            setFocusWorkItemId(request.itemId)
-            setFocusLoading(true)
-            void loadCore({ focusItemId: request.itemId, quiet: true }).then(ok => {
-              setFocusLoading(false)
-              if (!ok) setFocusWorkItemId(null)
-            })
+          const targetProjectId = typeof request?.projectId === 'string' && request.projectId.length > 0
+            ? request.projectId
+            : null
+          const apply = async () => {
+            if (targetProjectId && targetProjectId !== activeProjectId) {
+              activeProjectId = targetProjectId
+              setProjectId(targetProjectId)
+              rememberProject(targetProjectId)
+              setCore(null)
+              setCoreError('')
+              setCoreNotice('')
+            }
+            if (request?.itemId) {
+              setFocusWorkItemId(request.itemId)
+              setFocusLoading(true)
+              void loadCore({ focusItemId: request.itemId, quiet: true }).then(ok => {
+                setFocusLoading(false)
+                if (!ok) setFocusWorkItemId(null)
+              })
+            } else if (targetProjectId) {
+              void loadCore()
+            }
           }
+          void apply()
         }
         workbenchRequestListeners.add(listener)
         return () => { workbenchRequestListeners.delete(listener) }
@@ -3593,12 +3718,68 @@ window.__ModuleLoader__.load({
             h('div', { className: 'smn-eyebrow' },
               '会话矩阵 Next',
               version ? h('span', { className: 'smn-eyebrow-version' }, 'v' + version) : null),
-            h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : tab === 'goals' ? '目标与任务' : '设置'),
+            h('div', { className: 'smn-title-row' },
+              h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : tab === 'goals' ? '目标与任务' : '设置'),
+              tab !== 'goals' && projects.length > 0
+                ? h('select', {
+                    id: 'smn-project-select',
+                    className: 'smn-select smn-project-select',
+                    value: projectId,
+                    disabled: coreBusy || projectCreateBusy || projectsLoading,
+                    'aria-label': '切换项目',
+                    title: '切换项目',
+                    onChange: event => void activateProject(event.target.value),
+                  }, projects.map(project => h('option', { key: project.id, value: project.id }, project.name)))
+                : null,
+              tab !== 'goals'
+                ? h('button', {
+                    className: 'smn-btn quiet',
+                    type: 'button',
+                    disabled: coreBusy || projectCreateBusy,
+                    onClick: () => {
+                      setShowCreateProject(value => !value)
+                      setProjectCreateError('')
+                    },
+                  }, showCreateProject ? '取消新建' : '新建项目')
+                : null),
             h('p', { className: 'smn-sub' }, tab === 'workbench'
               ? '把目标拆成工作项，绑定会话席位后分派；运行、投递与待处理事项集中在这里。'
               : tab === 'goals'
                 ? '记录目标并拆成任务；点击任务状态切换 待开始 / 进行中 / 已完成。'
-                : '配置自动推进、项目规约与诊断；仅 owner 可修改。'))),
+                : '配置自动推进、项目规约与诊断；仅 owner 可修改。'),
+            projectsError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectsError) : null,
+            showCreateProject
+              ? h('form', { className: 'smn-project-create', onSubmit: createProject },
+                  h('label', { className: 'smn-project-field' },
+                    h('span', { className: 'smn-project-field-label' }, '项目名称'),
+                    h('input', {
+                      className: 'smn-input',
+                      value: newProjectName,
+                      maxLength: 120,
+                      disabled: projectCreateBusy,
+                      placeholder: '例如：ERP-12 发布验收',
+                      'aria-label': '新项目名称',
+                      onChange: event => setNewProjectName(event.target.value),
+                    })),
+                  h('label', { className: 'smn-project-field' },
+                    h('span', { className: 'smn-project-field-label' }, '项目目录（可选）'),
+                    h('input', {
+                      className: 'smn-input',
+                      value: newProjectRoot,
+                      maxLength: 400,
+                      disabled: projectCreateBusy,
+                      placeholder: '工作产物目录',
+                      'aria-label': '新项目目录',
+                      onChange: event => setNewProjectRoot(event.target.value),
+                    })),
+                  h('div', { className: 'smn-project-create-actions' },
+                    h('button', {
+                      className: 'smn-btn primary',
+                      type: 'submit',
+                      disabled: projectCreateBusy || !newProjectName.trim(),
+                    }, projectCreateBusy ? '创建中…' : '创建项目')),
+                  projectCreateError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectCreateError) : null)
+              : null)),
         h(Tabs, { active: tab, onChange: setTab }),
         renderUpdate(),
         tab === 'workbench'
@@ -3717,6 +3898,8 @@ window.__ModuleLoader__.load({
       const [joinNotice, setJoinNotice] = useState('')
       const [roleId, setRoleId] = useState('')
       const [seatName, setSeatName] = useState('')
+      const [projects, setProjects] = useState([])
+      const [projectId, setProjectId] = useState('')
 
       useEffect(() => {
         let cancelled = false
@@ -3727,13 +3910,18 @@ window.__ModuleLoader__.load({
         setJoinNotice('')
         setRoleId('')
         setSeatName('')
+        setProjectId('')
         setLoading(true)
         async function initial() {
+          const projectData = await request('/projects', {}, { skipProject: true }).catch(() => null)
+          if (cancelled) return
+          if (Array.isArray(projectData?.projects)) setProjects(projectData.projects)
           try {
             const fresh = await loadSessionWork(sessionId, controller.signal)
             if (cancelled) return
             setData(fresh)
             if (!fresh.bound) {
+              setProjectId(fresh.project?.id ?? '')
               setRoleId(fresh.defaults?.roleId ?? '')
               setSeatName(fresh.defaults?.label ?? '')
             }
@@ -3756,9 +3944,10 @@ window.__ModuleLoader__.load({
       async function refresh() {
         setLoading(true)
         try {
-          const fresh = await loadSessionWork(sessionId)
+          const fresh = await loadSessionWork(sessionId, undefined, projectId || undefined)
           setData(fresh)
           if (!fresh.bound) {
+            setProjectId(current => current || fresh.project?.id || '')
             setRoleId(current => current || fresh.defaults?.roleId || '')
             setSeatName(current => current || fresh.defaults?.label || '')
           }
@@ -3772,8 +3961,32 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function selectProject(nextProjectId) {
+        if (!nextProjectId || nextProjectId === projectId || joinBusy || loading) return
+        const previous = projectId
+        setProjectId(nextProjectId)
+        setData(null)
+        setJoinError('')
+        setJoinNotice('')
+        setLoading(true)
+        try {
+          const fresh = await loadSessionWork(sessionId, undefined, nextProjectId)
+          setData(fresh)
+          if (!fresh.bound) {
+            setRoleId(fresh.defaults?.roleId ?? '')
+            setSeatName(fresh.defaults?.label ?? '')
+          }
+          setError('')
+        } catch (failed) {
+          setProjectId(previous)
+          setError(friendlyFailure(failed, '无法读取所选项目的工作，请检查 DSH 连接后重试。'))
+        } finally {
+          setLoading(false)
+        }
+      }
+
       function openWorkbench(itemId = null) {
-        requestWorkbench(itemId)
+        requestWorkbench(itemId, data?.project?.id ?? null)
         if (typeof onOpenWorkbench === 'function') onOpenWorkbench(itemId)
       }
 
@@ -3787,12 +4000,13 @@ window.__ModuleLoader__.load({
         setJoinError('')
         setJoinNotice('')
         const operationId = newOperationId('seat.bind')
+        const targetProjectId = projectId || data.project?.id || ''
         try {
           let revision = data.revision
           let staleRetries = 0
           while (true) {
             try {
-              await request('/core/commands', {
+              await request('/core/commands' + (targetProjectId ? '?projectId=' + encodeURIComponent(targetProjectId) : ''), {
                 method: 'POST',
                 body: JSON.stringify({
                   type: 'seat.bind',
@@ -3805,21 +4019,21 @@ window.__ModuleLoader__.load({
                     capacity: { maxRuns: 1 },
                   },
                 }),
-              })
+              }, { skipProject: true })
               break
             } catch (failed) {
-              if (failed?.code === 'seat_conflict') {
+              if (failed?.code === 'seat_conflict' || failed?.code === 'session_bound_elsewhere') {
                 const fresh = await loadSessionWork(sessionId)
                 setData(fresh)
                 if (fresh.bound) {
-                  setJoinNotice('此会话已加入项目。')
+                  setJoinNotice(failed?.code === 'session_bound_elsewhere' ? '此会话已加入其他项目。' : '此会话已加入项目。')
                   return
                 }
                 throw failed
               }
               if (failed?.code !== 'stale_revision' || staleRetries >= 2) throw failed
               staleRetries += 1
-              const fresh = await loadSessionWork(sessionId)
+              const fresh = await loadSessionWork(sessionId, undefined, targetProjectId)
               setData(fresh)
               if (fresh.bound) {
                 setJoinNotice('此会话已加入项目。')
@@ -3920,6 +4134,9 @@ window.__ModuleLoader__.load({
 
       function renderJoin() {
         const roles = Array.isArray(data.roles) ? data.roles : []
+        const projectOptions = projects.length > 0
+          ? projects
+          : [{ id: data.project?.id ?? '', name: data.project?.name ?? '默认项目' }]
         const selectedRole = roles.find(role => role.id === roleId) ?? null
         const roleHint = selectedRole
           ? '能力：' + (selectedRole.capabilities?.length ? selectedRole.capabilities.join(' · ') : '—')
@@ -3930,9 +4147,15 @@ window.__ModuleLoader__.load({
           h('p', { className: 'smn-session-join-copy' },
             '加入后，这里只读显示当前席位与当前工作。审批、分派和对话仍在完整工作台与 DSH 原生界面进行。'),
           h('form', { className: 'smn-session-join-form', onSubmit: join },
-            h('div', { className: 'smn-session-field' },
+            h('label', { className: 'smn-session-field' },
               h('span', { className: 'smn-session-field-label' }, '项目'),
-              h('span', { className: 'smn-session-readonly' }, data.project?.name ?? '默认项目')),
+              h('select', {
+                className: 'smn-select',
+                value: projectId || data.project?.id || '',
+                disabled: joinBusy || loading,
+                'aria-label': '加入项目',
+                onChange: event => void selectProject(event.target.value),
+              }, projectOptions.map(project => h('option', { key: project.id, value: project.id }, project.name)))),
             h('label', { className: 'smn-session-field' },
               h('span', { className: 'smn-session-field-label' }, '角色'),
               h('select', {
@@ -3963,7 +4186,7 @@ window.__ModuleLoader__.load({
                 disabled,
               }, joinBusy ? '加入中…' : '加入项目'),
               h('p', { className: 'smn-session-join-note' },
-                '当前版本为单项目；加入会绑定此会话，角色与容量之后可在完整工作台调整。'))))
+                '加入会绑定此会话；一个会话同一时刻只能属于一个项目，角色与容量之后可在完整工作台调整。'))))
       }
 
       const stateName = data ? (data.bound ? 'bound' : 'unbound') : error ? 'error' : 'loading'
