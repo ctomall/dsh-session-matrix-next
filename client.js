@@ -112,6 +112,15 @@ window.__ModuleLoader__.load({
       return month + '-' + day + ' ' + formatClock(value)
     }
 
+    function formatDuration(ms) {
+      if (ms === null || ms === undefined || !Number.isFinite(Number(ms))) return '—'
+      const value = Math.max(0, Number(ms))
+      if (value < 1000) return Math.round(value) + 'ms'
+      if (value < 60_000) return (value / 1000).toFixed(1) + 's'
+      if (value < 3_600_000) return Math.round(value / 60_000) + 'm'
+      return (value / 3_600_000).toFixed(1) + 'h'
+    }
+
     const ACTOR_KIND_LABEL = {
       owner: '你',
       system: '系统',
@@ -846,6 +855,12 @@ window.__ModuleLoader__.load({
       .smn-diag-confirm-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
       .smn-diag-policy { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-diag-timeline { margin-top: 12px; }
+      .smn-diag-metrics { margin-top: 12px; }
+      .smn-metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; margin-top: 12px; }
+      .smn-metrics-item { min-width: 0; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-metrics-label { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-metrics-value { margin: 3px 0 0; font-size: 13px; line-height: 1.4; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      .smn-metrics-help { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-diag-timeline .smn-diag-card-head > .smn-diagnostics-filter { flex: 1 1 300px; justify-content: flex-end; margin-top: 0; }
       .smn-diagnostic-sub { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-diagnostics-filter { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
@@ -2371,6 +2386,64 @@ window.__ModuleLoader__.load({
               '更早的 ' + compactedEvents + ' 条事件已压缩到基线快照 #' + (events.baseSeq ?? retention.baseSeq ?? 0) + '；时间线只显示保留事件。')
           : null
 
+        const metrics = data.metrics ?? null
+        const metricItem = (label, value, help) => h('div', { className: 'smn-metrics-item' },
+          h('p', { className: 'smn-metrics-label' }, label),
+          h('p', { className: 'smn-metrics-value' }, value),
+          help ? h('p', { className: 'smn-metrics-help' }, help) : null)
+        const metricsCard = metrics
+          ? h('section', { className: 'smn-diag-card smn-diag-metrics', 'aria-label': '运行指标' },
+              h('div', { className: 'smn-diag-card-head' },
+                h('div', {},
+                  h('h3', { className: 'smn-diag-card-title' }, h(SettingsGlyph, { name: 'pulse' }), '运行指标'),
+                  h('p', { className: 'smn-diagnostic-sub' }, '运行与队列计数的只读摘要；不记录 Agent 报文与会话正文。')),
+                h('span', { className: 'smn-diag-card-hint' }, '只读')),
+              h('div', { className: 'smn-metrics-grid' },
+                metricItem(
+                  '工作项',
+                  (metrics.workItems?.total ?? 0) + ' 项',
+                  '就绪未分派 ' + (metrics.workItems?.readyUnassigned?.count ?? 0) + ' · 最久 ' + formatDuration(metrics.workItems?.readyUnassigned?.maxMs),
+                ),
+                metricItem(
+                  '运行与回执',
+                  (metrics.runs?.active ?? 0) + ' 活跃 / ' + (metrics.runs?.total ?? 0) + ' 次',
+                  '平均 ' + formatDuration(metrics.runs?.duration?.avgMs) + ' · P95 ' + formatDuration(metrics.runs?.duration?.p95Ms)
+                    + ' · 回执 ' + (metrics.runs?.receipt?.deliveredWithReceipt ?? 0) + '/' + ((metrics.runs?.receipt?.deliveredWithReceipt ?? 0) + (metrics.runs?.receipt?.deliveredWithoutReceipt ?? 0)),
+                ),
+                metricItem(
+                  '重试与异常',
+                  '重试 ' + (metrics.workItems?.retryAttempts ?? 0) + ' 次 · 异常 ' + (metrics.exceptions?.open ?? 0) + ' 待处理',
+                  '评审 ' + (metrics.reviews?.passed ?? 0) + ' 通过 / ' + (metrics.reviews?.failed ?? 0) + ' 驳回 · 异常累计 ' + (metrics.exceptions?.total ?? 0),
+                ),
+                metricItem(
+                  'Outbox',
+                  ((metrics.outbox?.pending ?? 0) + (metrics.outbox?.inflight ?? 0)) + ' 待处理 / ' + (metrics.outbox?.failed ?? 0) + ' 失败',
+                  '最老待处理 ' + formatDuration(metrics.outbox?.oldestPendingAgeMs),
+                ),
+                metricItem(
+                  '定时器',
+                  (metrics.timers?.active ?? 0) + ' 活动',
+                  (metrics.timers?.overdue ?? 0) > 0 ? (metrics.timers?.overdue ?? 0) + ' 过期 · 最久 ' + formatDuration(metrics.timers?.maxOverdueMs) : '无过期定时器',
+                ),
+                metricItem(
+                  'Actor 队列',
+                  '当前 ' + (metrics.actor?.queueDepth ?? 0) + ' · 峰值 ' + (metrics.actor?.maxQueueDepth ?? 0),
+                  '已处理 ' + (metrics.actor?.processed ?? 0) + ' · P95 ' + formatDuration(metrics.actor?.recent?.p95Ms) + ' · 失败 ' + (metrics.actor?.failed ?? 0),
+                ),
+                metricItem(
+                  '预算',
+                  formatBudgetNumber(metrics.budget?.usage?.projectTokens ?? 0) + ' / ' + ((metrics.budget?.limits?.projectDailyTokens ?? 0) > 0 ? formatBudgetNumber(metrics.budget.limits.projectDailyTokens) : '不限') + ' Token',
+                  '唤醒 ' + (metrics.budget?.usage?.projectWakeups ?? 0) + ' / ' + ((metrics.budget?.limits?.projectDailyWakeups ?? 0) > 0 ? formatBudgetNumber(metrics.budget.limits.projectDailyWakeups) : '不限') + ' · 告警 ' + ((metrics.budget?.warnings ?? 0) + (metrics.budget?.violations ?? 0)),
+                ),
+                metricItem(
+                  '通知',
+                  metrics.notifications?.enabled ? '已启用' : '未启用',
+                  metrics.notifications?.configured
+                    ? 'webhook · 已发送 ' + (metrics.notifications.delivered ?? 0) + ' · 失败 ' + (metrics.notifications.failed ?? 0) + ' · 丢弃 ' + (metrics.notifications.dropped ?? 0)
+                    : '可选 webhook 默认关闭',
+                )))
+          : null
+
         const timelineCard = h('section', { className: 'smn-diag-card smn-diag-timeline', 'aria-label': '事件时间线' },
           h('div', { className: 'smn-diag-card-head' },
             h('div', {},
@@ -2384,6 +2457,7 @@ window.__ModuleLoader__.load({
           errorBlock,
           tiles,
           h('div', { className: 'smn-diag-grid-2' }, errorsCard, maintenanceCard),
+          metricsCard,
           timelineCard)
       } else if (loading) {
         body = h('div', { className: 'smn-session-loading', role: 'status' }, '正在读取诊断…')

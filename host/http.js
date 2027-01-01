@@ -1,4 +1,5 @@
 import { PluginError } from './state.js'
+import { describeError } from './infra/structured-log.js'
 
 export const API_BASE = '/session-matrix-next/api'
 const MAX_JSON_BYTES = 256 * 1024
@@ -47,14 +48,22 @@ const CORE_BAD_REQUEST_CODES = new Set([
 const CORE_NOT_FOUND_CODES = new Set(['not_found'])
 const CORE_SERVER_CODES = new Set(['invariant_violation', 'operation_missing', 'invalid_aggregate'])
 
-function sendJson(response, status, body) {
+function sendJson(response, status, body, extraHeaders = {}) {
   if (response.writableEnded) return
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    ...extraHeaders,
   })
   response.end(JSON.stringify(body))
+}
+
+function errorHeaders(error) {
+  if (error?.code !== 'rate_limited') return {}
+  const retryAfterMs = Number(error?.details?.retryAfterMs)
+  if (!Number.isFinite(retryAfterMs) || retryAfterMs < 0) return {}
+  return { 'Retry-After': String(Math.max(1, Math.ceil(retryAfterMs / 1000))) }
 }
 
 function statusFor(error) {
@@ -67,6 +76,7 @@ function statusFor(error) {
   }
   const code = typeof error?.code === 'string' ? error.code : ''
   if (code === 'not_owner_command') return 403
+  if (code === 'rate_limited') return 429
   if (code === 'core_unavailable') return 503
   if (CORE_NOT_FOUND_CODES.has(code)) return 404
   if (CORE_CONFLICT_CODES.has(code)) return 409
@@ -105,11 +115,12 @@ function readJson(request) {
 }
 
 export class MatrixNextHttp {
-  constructor({ webServer, store, upgrader, logger, version, engine = null }) {
+  constructor({ webServer, store, upgrader, logger, structuredLogger = null, version, engine = null }) {
     this.webServer = webServer
     this.store = store
     this.upgrader = upgrader
     this.logger = logger
+    this.structuredLogger = structuredLogger
     this.version = version
     this.engine = engine
     this.disposeRoute = null
@@ -122,7 +133,13 @@ export class MatrixNextHttp {
       handler: (request, response, peer) => {
         void this.handle(request, response, peer).catch(error => {
           this.logger?.warn?.('session-matrix-next: API request failed', error)
-          sendJson(response, statusFor(error), errorBody(error))
+          const detail = describeError(error)
+          this.structuredLogger?.emit('error', 'http', 'api.error', {
+            ...detail,
+            correlationId: error?.details?.operationId ?? null,
+            status: statusFor(error),
+          })
+          sendJson(response, statusFor(error), errorBody(error), errorHeaders(error))
         })
       },
     })
@@ -241,7 +258,16 @@ export class MatrixNextHttp {
       }
       sendJson(response, 404, { ok: false, error: { code: 'not_found', message: '未知接口。' } })
     } catch (error) {
-      sendJson(response, statusFor(error), errorBody(error))
+      const detail = describeError(error)
+      const status = statusFor(error)
+      this.structuredLogger?.emit(status >= 500 ? 'error' : 'warn', 'http', 'api.error', {
+        ...detail,
+        method: request.method ?? null,
+        path,
+        status,
+        correlationId: error?.details?.operationId ?? null,
+      })
+      sendJson(response, status, errorBody(error), errorHeaders(error))
     }
   }
 }

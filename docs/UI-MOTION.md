@@ -1,6 +1,6 @@
 # 工作台界面动效与 unslop 记录
 
-按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨，M3-1 按 `原型图-v6` 对齐设置页与诊断页，M3-2 在既有工作台内加入有界分页与加载更多（不新增页面）。
+按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨，M3-1 按 `原型图-v6` 对齐设置页与诊断页，M3-2 在既有工作台内加入有界分页与加载更多（不新增页面），M3-3 在既有诊断页内加入只读运行指标区并实现日志/限流/可选通知（不新增页面）。
 
 实现时间：2027-01-01（Asia/Shanghai，UTC+8）  
 环境：DSH `0.4.0-alpha.1`、隔离 `DSH_HOME`、自定义 web profile `next-m05`。  
@@ -597,3 +597,27 @@
 3. 大规模项目新增工作项：1905ms 内提交并定位到新项所在页（50 行上下文），状态轨/进度变为 2001。
 4. 390px：首屏 50 行、分组计数 0/2001、按钮高度 44px、加载更多后 100 行、无横向溢出。
 5. 页面无 pageerror/console error。完整记录见 [VERIFICATION-M3-2.md](VERIFICATION-M3-2.md)，截图 `workbench-m3-2-first-screen.png`、`workbench-m3-2-load-more.png`、`workbench-m3-2-after-create.png`、`workbench-m3-2-mobile.png`、`workbench-m3-2-mobile-more.png`。
+
+
+## M3-3 诊断指标、日志、限流与通知（2027-01-01）
+
+本轮仍遵守“优先使用原型页面、禁止自行设计新页面”：没有新增页签、导航、弹窗或路由。运行指标以只读区块追加在既有“设置 → 诊断”页面内，位于“最近错误/维护操作”双卡与“事件时间线”之间，沿用同一诊断卡片样式。
+
+### 界面增量
+
+- “运行指标”卡片使用 `.smn-diag-card smn-diag-metrics`，标题带既有 `pulse` 线图标与“只读”提示；卡片内 8 个指标项：工作项、运行与回执、重试与异常、Outbox、定时器、Actor 队列、预算、通知。
+- 指标项使用既有字号与层级：12px secondary 标签/说明、13px/500 数值（等宽数字），1px `border-l1` 分隔线，卡片圆角 16px；1440px 每行自适应 5/3 列，390px 自动变为 2 列，无横向溢出。
+- 指标区只展示计数、时长、ID 与短状态，不显示报告正文、工作项说明或会话内容；诊断页原有 3 个设置分类、5 张摘要卡、最近错误、维护操作与时间线保持原结构。
+
+### 三行 token 契约（M3-3 增量）
+
+- **Palette.** 不新增颜色；指标卡片沿用 `--dsw-alias-bg-layer-1`、`--dsw-alias-border-l1`、`--dsw-alias-label-secondary` 与 primary 文本。
+- **Type.** 不新增字号；沿用 12px 说明与 13px 数值，数字使用 `tabular-nums`。
+- **Spacing / Motion.** 4px 网格；指标网格 10px/16px 间隙；不新增动画、过渡或关键帧；加载/刷新诊断仍使用既有文字状态与 `role=status`。
+
+### 验收总结（M3-3 UI）
+
+1. 真实 DSH 1440px：页签仍为“工作台 / 目标与任务 / 设置”，设置分类仍为 3 个，诊断页 5 张摘要卡 + 8 项运行指标；“工作项 2 项”“异常 1 待处理”“通知 已启用 / webhook · 已发送 1 · 失败 0 · 丢弃 0”等与服务端指标一致。
+2. 390px：三个设置分段高度均 44px，指标区可见且无横向溢出；诊断指标项仍为 8 项。
+3. 指标卡不包含工作项说明/验收标准/报文内容；页面无 pageerror/console error。
+4. 截图：`settings-m3-3-metrics.png`、`settings-m3-3-metrics-mobile.png`。完整记录见 [VERIFICATION-M3-3.md](VERIFICATION-M3-3.md)。

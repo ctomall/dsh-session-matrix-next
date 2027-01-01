@@ -1,0 +1,422 @@
+{
+  "generatedAt": "2027-01-01T06:11:03.000Z",
+  "checks": [
+    {
+      "name": "诊断接口返回完整运行指标（工作项/运行/异常/Outbox/定时器/预算/Actor/日志/通知）",
+      "passed": true,
+      "detail": "{\"asOf\":\"2027-01-01T06:11:03.256Z\",\"revision\":5,\"lastSeq\":6,\"workItems\":{\"total\":2,\"byState\":{\"ready\":1,\"waiting_human\":1},\"readyUnassigned\":{\"count\":1,\"avgMs\":41,\"p95Ms\":41,\"maxMs\":41},\"retryAttempts\":0,\"retryItems\":0,\"reviewCycles\":0},\"runs\":{\"total\":0,\"active\":0,\"byState\":{},\"duration\":{\"count\":0,\"avgMs\":null,\"p95Ms\":null,\"maxMs\":null},\"receipt\":{\"deliveredWithReceipt\":0,\"deliveredWithoutReceipt\":0}},\"reviews\":{\"verdicts\":0,\"passed\":0,\"failed\":0},\"exceptions\":{\"total\":1,\"open\":1,\"byKind\":{\"gate\":1}},\"outbox\":{\"total\":0,\"pending\":0,\"inflight\":0,\"done\":0,\"failed\":0,\"oldestPendingAt\":null,\"oldestPendingAgeMs\":null},\"timers\":{\"total\":0,\"active\":0,\"overdue\":0,\"maxOverdueMs\":null,\"nextDueAt\":null},\"budget\":{\"day\":\"2027-01-01\",\"exhausted\":false,\"warnings\":0,\"violations\":0,\"usage\":{\"projectTokens\":0,\"projectWakeups\":0,\"activeRuns\":0,\"seats\":{}},\"limits\":{\"projectDailyTokens\":2000000,\"projectDailyWakeups\":120,\"projectMaxConcurrentRuns\":4,\"seatDailyTokens\":500000,\"seatDailyWakeups\":60,\"contextHighWaterPercent\":80}},\"events\":{\"total\":6,\"retained\":6,\"compacted\":0,\"baseSeq\":0,\"compactions\":0,\"lastCompactedAt\":null},\"actor\":{\"queueDepth\":0,\"maxQueueDepth\":1,\"processed\":5,\"failed\":0,\"recent\":{\"count\":5,\"avgMs\":7,\"p95Ms\":12.391349999999875,\"maxMs\":12.391349999999875}},\"logs\":{\"buffered\":13,\"total\":13,\"byLevel\":{\"debug\":0,\"info\":12,\"warn\":1,\"error\":0}},\"notifications\":{\"enabled\":true,\"configured\":true,\"channel\":\"webhook\",\"pending\":0,\"queued\":1,\"delivered\":1,\"failed\":0,\"dropped\":0,\"lastAttemptAt\":\"2027-01-01T06:11:03.230Z\",\"lastError\":null}}"
+    },
+    {
+      "name": "可选 webhook 通知默认配置下送达一条门禁异常最小摘要",
+      "passed": true,
+      "detail": "[{\"method\":\"POST\",\"url\":\"/hook\",\"headers\":{\"host\":\"127.0.0.1:45620\",\"connection\":\"keep-alive\",\"content-type\":\"application/json\",\"accept\":\"*/*\",\"accept-language\":\"*\",\"sec-fetch-mode\":\"cors\",\"user-agent\":\"node\",\"accept-encoding\":\"gzip, deflate\",\"content-length\":\"467\"},\"body\":{\"source\":\"dsh-session-matrix-next\",\"type\":\"exception\",\"event\":\"exception.opened\",\"projectId\":\"project_default\",\"projectName\":\"默认项目\",\"workItemId\":\"workItem_375e8f34b9e7400e973e\",\"workItemTitle\":\"门禁工作项\",\"runId\":null,\"exceptionId\":\"exception_f1bf1832d5584d30a2a5\",\"kind\":\"gate\",\"reason\":\"execution\",\"revision\":5,\"summary\":\"[会话矩阵] 人工门禁：门禁工作项 · execution\",\"text\":\"[会话矩阵] 人工门禁：门禁工作项 · execution\"}}]"
+    },
+    {
+      "name": "通知摘要不包含说明/验收标准/报文与凭据字段",
+      "passed": true,
+      "detail": "{\"source\":\"dsh-session-matrix-next\",\"type\":\"exception\",\"event\":\"exception.opened\",\"projectId\":\"project_default\",\"projectName\":\"默认项目\",\"workItemId\":\"workItem_375e8f34b9e7400e973e\",\"workItemTitle\":\"门禁工作项\",\"runId\":null,\"exceptionId\":\"exception_f1bf1832d5584d30a2a5\",\"kind\":\"gate\",\"reason\":\"execution\",\"revision\":5,\"summary\":\"[会话矩阵] 人工门禁：门禁工作项 · execution\",\"text\":\"[会话矩阵] 人工门禁：门禁工作项 · execution\"}"
+    },
+    {
+      "name": "结构化日志文件写入 JSON 行并包含 command/event 关联字段",
+      "passed": true,
+      "detail": "{\"count\":13,\"exceptionLog\":{\"ts\":\"2027-01-01T06:11:03.229Z\",\"level\":\"warn\",\"component\":\"actor\",\"event\":\"event.committed\",\"projectId\":\"project_default\",\"eventId\":\"evt_541a957e9273ed95c1981e04\",\"eventType\":\"exception.opened\",\"seq\":6,\"actor\":{\"kind\":\"owner\",\"id\":\"owner\"},\"commandType\":\"workItem.create\",\"correlationId\":\"m33-item-gate\",\"revision\":5,\"exceptionId\":\"exception_f1bf1832d5584d30a2a5\",\"kind\":\"gate\",\"workItemId\":\"workItem_375e8f34b9e7400e973e\",\"reason\":\"execution\"}}"
+    },
+    {
+      "name": "结构化日志不包含工作项说明或验收标准原文",
+      "passed": true,
+      "detail": "{\"bytes\":4634}"
+    },
+    {
+      "name": "真实 DSH 诊断页在既有页面内显示只读运行指标区，不新增页签/页面",
+      "passed": true,
+      "detail": "{\"tabs\":[\"工作台\",\"目标与任务\",\"设置\"],\"nav\":[\"策略与自动化推进中\",\"项目规约0 条\",\"诊断只读\"],\"tiles\":5,\"metricItems\":[\"工作项 2 项 就绪未分派 1 · 最久 5.2s\",\"运行与回执 0 活跃 / 0 次 平均 — · P95 — · 回执 0/0\",\"重试与异常 重试 0 次 · 异常 1 待处理 评审 0 通过 / 0 驳回 · 异常累计 1\",\"Outbox 0 待处理 / 0 失败 最老待处理 —\",\"定时器 0 活动 无过期定时器\",\"Actor 队列 当前 0 · 峰值 1 已处理 5 · P95 12ms · 失败 0\",\"预算 0 / 2,000,000 Token 唤醒 0 / 120 · 告警 0\",\"通知 已启用 webhook · 已发送 1 · 失败 0 · 丢弃 0\"],\"heading\":\"诊断\",\"overflow\":[1440,1440]}"
+    },
+    {
+      "name": "390px 诊断指标区可见且无横向溢出，设置分段保持 44px",
+      "passed": true,
+      "detail": "{\"metricsVisible\":true,\"segments\":[{\"text\":\"策略与自动化\",\"selected\":\"false\",\"h\":44},{\"text\":\"项目规约\",\"selected\":\"false\",\"h\":44},{\"text\":\"诊断\",\"selected\":\"true\",\"h\":44}],\"metricItems\":8,\"overflow\":[390,390]}"
+    },
+    {
+      "name": "命令速率窗口触发 429 rate_limited 且不写事件/不改变 revision",
+      "passed": true,
+      "detail": "{\"accepted\":10,\"rateMs\":76,\"rejected\":{\"index\":10,\"status\":429,\"retryAfter\":\"3\",\"body\":{\"ok\":false,\"error\":{\"code\":\"rate_limited\",\"message\":\"项目命令提交过于频繁，请稍后重试。\",\"details\":{\"reason\":\"command_rate\",\"kind\":\"command\",\"windowMs\":3000,\"max\":10,\"retryAfterMs\":2933}}}},\"revisionAfterReject\":15,\"readStatus\":200,\"diagnosticsStatus\":200}"
+    },
+    {
+      "name": "被限流的 operationId 未被占用，窗口恢复后原 operationId 可提交一次",
+      "passed": true,
+      "detail": "{\"status\":200,\"revision\":16,\"replayed\":false}"
+    },
+    {
+      "name": "结构化日志记录限流拒绝（command.rejected / api.error）与窗口恢复后的提交",
+      "passed": true,
+      "detail": "{\"total\":37,\"rejected\":[{\"ts\":\"2027-01-01T06:11:10.258Z\",\"level\":\"warn\",\"component\":\"actor\",\"event\":\"command.rejected\",\"projectId\":\"project_default\",\"operationId\":\"m33-rate-10\",\"commandType\":\"policy.update\",\"actor\":{\"kind\":\"owner\",\"id\":\"owner\"},\"correlationId\":\"m33-rate-10\",\"kind\":\"command\",\"code\":\"rate_limited\",\"reason\":\"command_rate\",\"retryAfterMs\":2933,\"queueDepth\":0}],\"apiErrors\":[{\"ts\":\"2027-01-01T06:11:10.258Z\",\"level\":\"warn\",\"component\":\"http\",\"event\":\"api.error\",\"code\":\"rate_limited\",\"reason\":\"项目命令提交过于频繁，请稍后重试。\",\"method\":\"POST\",\"path\":\"/core/commands\",\"status\":429}],\"retriedCommitted\":[{\"ts\":\"2027-01-01T06:11:13.574Z\",\"level\":\"info\",\"component\":\"actor\",\"event\":\"command.committed\",\"projectId\":\"project_default\",\"operationId\":\"m33-rate-10\",\"correlationId\":\"m33-rate-10\",\"commandType\":\"policy.update\",\"revision\":16,\"lastSeq\":17,\"eventCount\":1,\"eventTypes\":[\"policy.updated\"],\"actor\":{\"kind\":\"owner\",\"id\":\"owner\"}}]}"
+    },
+    {
+      "name": "限流/通知/日志状态进入最终诊断指标",
+      "passed": true,
+      "detail": "{\"notifications\":{\"enabled\":true,\"configured\":true,\"channel\":\"webhook\",\"pending\":0,\"queued\":1,\"delivered\":1,\"failed\":0,\"dropped\":0,\"lastAttemptAt\":\"2027-01-01T06:11:03.230Z\",\"lastError\":null},\"logs\":{\"buffered\":37,\"total\":37,\"byLevel\":{\"debug\":0,\"info\":34,\"warn\":3,\"error\":0}},\"actor\":{\"queueDepth\":0,\"maxQueueDepth\":1,\"processed\":16,\"failed\":0,\"recent\":{\"count\":16,\"avgMs\":5,\"p95Ms\":12.391349999999875,\"maxMs\":12.391349999999875}}}"
+    },
+    {
+      "name": "页面无 pageerror",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "页面无 console error",
+      "passed": true,
+      "detail": "[]"
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": [],
+  "metrics": {
+    "setup": {
+      "initialRevision": 2,
+      "revision": 5,
+      "objectiveId": "objective_1df3d01af0174420b9be",
+      "readyItemId": "workItem_4ab9b7884a004e6b99b7",
+      "gatedItemId": "workItem_375e8f34b9e7400e973e",
+      "exceptionId": "exception_f1bf1832d5584d30a2a5",
+      "diagnostics": {
+        "workItems": {
+          "total": 2,
+          "byState": {
+            "ready": 1,
+            "waiting_human": 1
+          },
+          "readyUnassigned": {
+            "count": 1,
+            "avgMs": 41,
+            "p95Ms": 41,
+            "maxMs": 41
+          },
+          "retryAttempts": 0,
+          "retryItems": 0,
+          "reviewCycles": 0
+        },
+        "runs": {
+          "total": 0,
+          "active": 0,
+          "byState": {},
+          "duration": {
+            "count": 0,
+            "avgMs": null,
+            "p95Ms": null,
+            "maxMs": null
+          },
+          "receipt": {
+            "deliveredWithReceipt": 0,
+            "deliveredWithoutReceipt": 0
+          }
+        },
+        "reviews": {
+          "verdicts": 0,
+          "passed": 0,
+          "failed": 0
+        },
+        "exceptions": {
+          "total": 1,
+          "open": 1,
+          "byKind": {
+            "gate": 1
+          }
+        },
+        "outbox": {
+          "total": 0,
+          "pending": 0,
+          "inflight": 0,
+          "done": 0,
+          "failed": 0,
+          "oldestPendingAt": null,
+          "oldestPendingAgeMs": null
+        },
+        "timers": {
+          "total": 0,
+          "active": 0,
+          "overdue": 0,
+          "maxOverdueMs": null,
+          "nextDueAt": null
+        },
+        "budget": {
+          "day": "2027-01-01",
+          "exhausted": false,
+          "warnings": 0,
+          "violations": 0,
+          "usage": {
+            "projectTokens": 0,
+            "projectWakeups": 0,
+            "activeRuns": 0,
+            "seats": {}
+          },
+          "limits": {
+            "projectDailyTokens": 2000000,
+            "projectDailyWakeups": 120,
+            "projectMaxConcurrentRuns": 4,
+            "seatDailyTokens": 500000,
+            "seatDailyWakeups": 60,
+            "contextHighWaterPercent": 80
+          }
+        },
+        "actor": {
+          "queueDepth": 0,
+          "maxQueueDepth": 1,
+          "processed": 5,
+          "failed": 0,
+          "recent": {
+            "count": 5,
+            "avgMs": 7,
+            "p95Ms": 12.391349999999875,
+            "maxMs": 12.391349999999875
+          }
+        },
+        "logs": {
+          "buffered": 13,
+          "total": 13,
+          "byLevel": {
+            "debug": 0,
+            "info": 12,
+            "warn": 1,
+            "error": 0
+          }
+        },
+        "notifications": {
+          "enabled": true,
+          "configured": true,
+          "channel": "webhook",
+          "pending": 0,
+          "queued": 1,
+          "delivered": 1,
+          "failed": 0,
+          "dropped": 0,
+          "lastAttemptAt": "2027-01-01T06:11:03.230Z",
+          "lastError": null
+        }
+      },
+      "webhookRequests": [
+        {
+          "method": "POST",
+          "url": "/hook",
+          "headers": {
+            "host": "127.0.0.1:45620",
+            "connection": "keep-alive",
+            "content-type": "application/json",
+            "accept": "*/*",
+            "accept-language": "*",
+            "sec-fetch-mode": "cors",
+            "user-agent": "node",
+            "accept-encoding": "gzip, deflate",
+            "content-length": "467"
+          },
+          "body": {
+            "source": "dsh-session-matrix-next",
+            "type": "exception",
+            "event": "exception.opened",
+            "projectId": "project_default",
+            "projectName": "默认项目",
+            "workItemId": "workItem_375e8f34b9e7400e973e",
+            "workItemTitle": "门禁工作项",
+            "runId": null,
+            "exceptionId": "exception_f1bf1832d5584d30a2a5",
+            "kind": "gate",
+            "reason": "execution",
+            "revision": 5,
+            "summary": "[会话矩阵] 人工门禁：门禁工作项 · execution",
+            "text": "[会话矩阵] 人工门禁：门禁工作项 · execution"
+          }
+        }
+      ],
+      "logFile": "/tmp/smn-m33-home/logs/session-matrix-next.log",
+      "logCount": 13
+    },
+    "desktop": {
+      "tabs": [
+        "工作台",
+        "目标与任务",
+        "设置"
+      ],
+      "nav": [
+        "策略与自动化推进中",
+        "项目规约0 条",
+        "诊断只读"
+      ],
+      "tiles": 5,
+      "metricItems": [
+        "工作项 2 项 就绪未分派 1 · 最久 5.2s",
+        "运行与回执 0 活跃 / 0 次 平均 — · P95 — · 回执 0/0",
+        "重试与异常 重试 0 次 · 异常 1 待处理 评审 0 通过 / 0 驳回 · 异常累计 1",
+        "Outbox 0 待处理 / 0 失败 最老待处理 —",
+        "定时器 0 活动 无过期定时器",
+        "Actor 队列 当前 0 · 峰值 1 已处理 5 · P95 12ms · 失败 0",
+        "预算 0 / 2,000,000 Token 唤醒 0 / 120 · 告警 0",
+        "通知 已启用 webhook · 已发送 1 · 失败 0 · 丢弃 0"
+      ],
+      "heading": "诊断",
+      "overflow": [
+        1440,
+        1440
+      ]
+    },
+    "mobile": {
+      "metricsVisible": true,
+      "segments": [
+        {
+          "text": "策略与自动化",
+          "selected": "false",
+          "h": 44
+        },
+        {
+          "text": "项目规约",
+          "selected": "false",
+          "h": 44
+        },
+        {
+          "text": "诊断",
+          "selected": "true",
+          "h": 44
+        }
+      ],
+      "metricItems": 8,
+      "overflow": [
+        390,
+        390
+      ]
+    },
+    "rateLimit": {
+      "accepted": 10,
+      "rateMs": 76,
+      "rejected": {
+        "index": 10,
+        "status": 429,
+        "retryAfter": "3",
+        "body": {
+          "ok": false,
+          "error": {
+            "code": "rate_limited",
+            "message": "项目命令提交过于频繁，请稍后重试。",
+            "details": {
+              "reason": "command_rate",
+              "kind": "command",
+              "windowMs": 3000,
+              "max": 10,
+              "retryAfterMs": 2933
+            }
+          }
+        }
+      },
+      "revisionAfterReject": 15,
+      "readStatus": 200,
+      "diagnosticsStatus": 200
+    },
+    "rateRetry": {
+      "status": 200,
+      "revision": 16,
+      "replayed": false
+    },
+    "logsAfter": {
+      "total": 37,
+      "rejected": [
+        {
+          "ts": "2027-01-01T06:11:10.258Z",
+          "level": "warn",
+          "component": "actor",
+          "event": "command.rejected",
+          "projectId": "project_default",
+          "operationId": "m33-rate-10",
+          "commandType": "policy.update",
+          "actor": {
+            "kind": "owner",
+            "id": "owner"
+          },
+          "correlationId": "m33-rate-10",
+          "kind": "command",
+          "code": "rate_limited",
+          "reason": "command_rate",
+          "retryAfterMs": 2933,
+          "queueDepth": 0
+        }
+      ],
+      "apiErrors": [
+        {
+          "ts": "2027-01-01T06:11:10.258Z",
+          "level": "warn",
+          "component": "http",
+          "event": "api.error",
+          "code": "rate_limited",
+          "reason": "项目命令提交过于频繁，请稍后重试。",
+          "method": "POST",
+          "path": "/core/commands",
+          "status": 429
+        }
+      ],
+      "retriedCommitted": [
+        {
+          "ts": "2027-01-01T06:11:13.574Z",
+          "level": "info",
+          "component": "actor",
+          "event": "command.committed",
+          "projectId": "project_default",
+          "operationId": "m33-rate-10",
+          "correlationId": "m33-rate-10",
+          "commandType": "policy.update",
+          "revision": 16,
+          "lastSeq": 17,
+          "eventCount": 1,
+          "eventTypes": [
+            "policy.updated"
+          ],
+          "actor": {
+            "kind": "owner",
+            "id": "owner"
+          }
+        }
+      ]
+    },
+    "final": {
+      "notifications": {
+        "enabled": true,
+        "configured": true,
+        "channel": "webhook",
+        "pending": 0,
+        "queued": 1,
+        "delivered": 1,
+        "failed": 0,
+        "dropped": 0,
+        "lastAttemptAt": "2027-01-01T06:11:03.230Z",
+        "lastError": null
+      },
+      "logs": {
+        "buffered": 37,
+        "total": 37,
+        "byLevel": {
+          "debug": 0,
+          "info": 34,
+          "warn": 3,
+          "error": 0
+        }
+      },
+      "actor": {
+        "queueDepth": 0,
+        "maxQueueDepth": 1,
+        "processed": 16,
+        "failed": 0,
+        "recent": {
+          "count": 16,
+          "avgMs": 5,
+          "p95Ms": 12.391349999999875,
+          "maxMs": 12.391349999999875
+        }
+      }
+    }
+  },
+  "screenshots": [
+    "settings-m3-3-metrics.png",
+    "settings-m3-3-metrics-mobile.png"
+  ],
+  "error": null,
+  "finishedAt": "2027-01-01T06:11:13.931Z",
+  "summary": {
+    "total": 13,
+    "passed": 13,
+    "failed": 0
+  }
+}

@@ -1,3 +1,5 @@
+import { describeError } from '../infra/structured-log.js'
+
 function assert(condition, message) {
   if (!condition) throw new TypeError(message)
 }
@@ -56,6 +58,7 @@ export class BudgetManager {
     clock = () => new Date().toISOString(),
     intervalMs = 3000,
     logger = null,
+    structuredLogger = null,
   } = {}) {
     assert(core !== null && typeof core === 'object', 'BudgetManager 需要 core。')
     assert(typeof core.bootstrap === 'function', 'core 缺少 bootstrap。')
@@ -69,6 +72,7 @@ export class BudgetManager {
     this.clock = clock
     this.intervalMs = intervalMs
     this.logger = logger
+    this.structuredLogger = structuredLogger
     this.running = false
     this.ticking = false
     this.timer = null
@@ -79,6 +83,15 @@ export class BudgetManager {
   }
 
   log(level, message, error) {
+    if (this.structuredLogger) {
+      const detail = describeError(error)
+      this.structuredLogger.emit(level, 'budget', 'worker.log', {
+        projectId: this.core?.projectId ?? null,
+        ...detail,
+        reason: message,
+      })
+      return
+    }
     const logger = this.logger
     if (logger === null || logger === undefined) return
     const fn = typeof logger[level] === 'function' ? logger[level] : logger.warn
@@ -149,6 +162,13 @@ export class BudgetManager {
         type: 'budget.sample',
         operationId,
         payload: { samples },
+      })
+      this.structuredLogger?.info?.('budget', 'budget.sampled', {
+        projectId: this.core?.projectId ?? null,
+        correlationId: operationId,
+        sampleCount: samples.length,
+        seatIds: samples.map(sample => sample.seatId),
+        reason: 'sampled',
       })
       return true
     } catch (error) {

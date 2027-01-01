@@ -4,7 +4,7 @@
 
 **目标说明：** 按架构设计文档第 9 章实施路线推进，分四阶段：M0 基座 → M1 自动闭环 → M2 策略与体验 → M3 规模与生产化。v0.1.0/v0.1.1 已交付 GitHub 固定 commit 安装、目标/任务最小功能与 DSH 内一键更新。2026-12-31 已确认 v1 先按单 Host、单 owner 设计；自动创建普通会话默认关闭、项目级显式开启；协调者使用标准预设与当前默认模型；门禁保守；多 Host/多 owner 留待后续扩展，不纳入当前 M0–M3 验收。前端动效与界面打磨明确使用 `ui-motion` 与 `unslop` 两个技能（M2-7）。验收：领域不变量与幂等、提交崩溃恢复、真实 DSH 目标→完成自动闭环、门禁/约束/评审、390px 移动端、2000 工作项/1e5 事件与跨版本升级。
 
-**进度：** 已完成 28 / 32 项，待开始 4 项。**下一步：** M3-3 指标、日志、限流降级与可选通知。
+**进度：** 已完成 29 / 32 项，待开始 3 项。**下一步：** M3-4 跨版本升级与数据迁移规范。
 
 ## 已交付首版
 
@@ -62,13 +62,13 @@
 
 - [x] **M3-1 事件压缩、保留与读模型重建** — 策略新增 `retention`（默认 30 天 / 20000 条，0 关闭对应条件）；项目聚合升至 schemaVersion 2，自动/手动把超出年龄或数量上限的事件前缀折叠为基线快照（sha256）与摘要；压缩不拆分单个命令批次，操作回执可引用已压缩事件；新增 `diagnostics.rebuild`（从基线 + 保留事件重放并校验投影，不追加事件）、`diagnostics.reconcile`（结算终态/缺失运行并重新排队过期租约，不查询 DSH 会话回执）、`retention.refresh`（owner 手动刷新）；诊断投影返回压缩/保留计数与 `readModel`。界面新增顶部“设置”页签，按 `原型图-v6` 实现左侧分类（策略与自动化 / 项目规约 / 诊断）与移动端分段，迁移策略/预算/规约/诊断，诊断页改为 5 张摘要卡 + 最近错误/维护操作双卡 + 行内“执行”与二次确认（事件保留字段为 M3-1 新增；未新增“团队”一级页签、未整体重做工作台/目标页；M2-4 三视图与 M2-7 折叠设置被取代）。`pnpm test` 共 144 项通过（新增 `tests/retention.test.mjs` 6 项），`pnpm run check` 通过；真实 DSH 隔离 profile `next-m31` + 2 个真实会话 + 本地脚本化模型共 32 项检查通过：默认策略、UI 保存 0 天/6 条后自动压缩、诊断原型布局、三条维护操作、390px 设置页与分段、未认证 401、压缩后两次重启恢复（基线推进、数据与 `readModel` 保持）、重启后继续写入并受上限约束；无 pageerror/console error。记录见 `docs/VERIFICATION-M3-1.md`，界面记录见 `docs/UI-MOTION.md`。
 - [x] **M3-2 2000 工作项/1e5 事件压测与崩溃演练** — 新增 2000 工作项/100000 事件确定性夹具（20000 条保留事件、80000 基线）与批量事件应用（`applyEvents`/`applyEventInPlace`/`applyEventsInPlace`，20k 事件恢复从约 334 秒降至 0.44–0.65 秒）；`/core/bootstrap?view=workbench` 返回有界视图（分页 50 项、游标、聚焦页、全量计数与相关运行/工作项），全量 bootstrap 兼容保留；工作台内增加“加载更多工作项”（不新增页面），新建工作项自动定位所在页，诊断筛选通过 `includeOptions=1` 获取全量工作项选项。`pnpm test` 共 149 项通过，`pnpm run check` 通过；`pnpm run test:e2e:m3-2` 共 27 项检查通过：首屏载荷 33,588 字节（HTTP 33,690，全量 1,190,329）、恢复 646ms、GC 后 heap 18.9MB、读模型重放重建 845ms 且 `changed=false`、before-write/after-temp/after-rename 三方崩溃点 SIGKILL 与幂等重试、8 路并发 owner 命令（36 次尝试、commitSeq 100008、baseSeq 80008、保留 20000、无重复）；真实 DSH 隔离 profile `next-m32` 共 16 项检查通过：点击到工作台可见 162ms（试跑 389ms）、首屏 50 行/状态轨 2000 项、加载更多 100 行、新增工作项 1905ms 并定位、诊断筛选 2002 个选项、390px 无溢出。记录见 `docs/VERIFICATION-M3-2.md` 与 `tests-e2e/m3-2/evidence/`。
-- [ ] **M3-3 指标、日志、限流降级与可选通知** — 实现诊断指标与结构化日志、限流降级和可选通知渠道。
+- [x] **M3-3 指标、日志、限流降级与可选通知** — 新增 `buildMetrics` 并接入 `/core/diagnostics.metrics` 与既有诊断页内“运行指标”卡片（工作项就绪年龄、运行时长/回执阶段、重试/驳回/异常、Outbox 最老待处理、定时器过期、Actor 队列/耗时、预算、日志与通知统计；不新增页面）；结构化 JSON 日志带固定关联字段与敏感字段过滤，Actor/HTTP/Outbox/Timer/Budget 路径写入追加文件（`SMN_LOG_FILE`，默认 `<dshHome>/logs/session-matrix-next.log`）；Actor 增加命令速率窗口（默认 600/60s）与待处理队列上限（默认 64），超限返回 `rate_limited`/HTTP 429 + `Retry-After`，不写事件、不占 `operationId`，读取保持可用；新增默认关闭的 webhook 通知（`SMN_NOTIFY_WEBHOOK_URL`），仅对 `exception.opened` 发送最小摘要，队列/超时/失败不影响流程；通知/日志/Actor 统计进入诊断指标。`pnpm test` 共 157 项通过（新增 `tests/observability.test.mjs` 7 项与 HTTP 429 测试），`pnpm run check` 通过；真实 DSH 隔离 profile `next-m33` 共 13 项检查通过：诊断指标（工作项 2、就绪未分派 1、异常 gate 1、日志 13、通知 delivered 1）、webhook 收到不含说明/验收的最小门禁摘要、JSON 行日志含 command/event 关联字段且不含敏感标记、1440/390 诊断页内 8 项运行指标且无新增页面/溢出、快速提交 10 次成功后第 11 次 429（`Retry-After: 3`）、被拒后 revision/lastSeq 不变且读取 200、3.3 秒后同一 `operationId` 重试成功（revision 16、replayed=false）、日志记录 `command.rejected`/`api.error`/恢复后的 `command.committed`。记录见 `docs/VERIFICATION-M3-3.md` 与 `tests-e2e/m3-3/evidence/m3-3-ui-evidence.json`。
 - [ ] **M3-4 跨版本升级与数据迁移规范** — 建立插件数据版本、迁移和回滚规范，并验证跨版本升级。
 - [ ] **M3-5 多项目并发隔离与长期运行文档** — 验证多项目并发隔离、长跑运维与运行手册。
 - [ ] **M3-6 发布/回滚演练与 GitHub 更新链路回归** — 演练发布、升级、回滚，并回归固定 commit 安装和 GitHub 一键更新链路。
 
 ## 对应关系
 
-- 插件面板里的开发目标与任务使用同一份清单；首版已发布为 v0.1.0/v0.1.1，M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1、M2-2、M2-3、M2-4、M2-5、M2-6 与 M2-7、M3-1、M3-2 已在仓库 `main` 完成但尚未发布为新的 Release；M2 策略与体验阶段已全部完成，下一步进入 M3-3 指标、日志、限流降级与可选通知。
+- 插件面板里的开发目标与任务使用同一份清单；首版已发布为 v0.1.0/v0.1.1，M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1、M2-2、M2-3、M2-4、M2-5、M2-6 与 M2-7、M3-1、M3-2、M3-3 已在仓库 `main` 完成但尚未发布为新的 Release；M2 策略与体验阶段已全部完成，下一步进入 M3-4 跨版本升级与数据迁移规范。
 - DSH 的长期目标与 Timeline 按里程碑跟踪同一批工作；任何任务完成时，需要同步更新插件数据、Timeline 和本文档。
 - 设计依据：`架构设计文档-会话矩阵插件.md` 与 `会话矩阵插件-完整方案.md`（本地设计文档，不包含在本代码仓库中）。

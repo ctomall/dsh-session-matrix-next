@@ -1,3 +1,5 @@
+import { describeError } from '../infra/structured-log.js'
+
 function assert(condition, message) {
   if (!condition) throw new TypeError(message)
 }
@@ -61,6 +63,7 @@ export class TimerManager {
     promptTimeoutMs = 15_000,
     maxPerTick = 20,
     logger = null,
+    structuredLogger = null,
   } = {}) {
     assert(core !== null && typeof core === 'object', 'TimerManager 需要 core。')
     assert(typeof core.bootstrap === 'function', 'core 缺少 bootstrap。')
@@ -80,6 +83,7 @@ export class TimerManager {
     this.promptTimeoutMs = promptTimeoutMs
     this.maxPerTick = maxPerTick
     this.logger = logger
+    this.structuredLogger = structuredLogger
     this.running = false
     this.ticking = false
     this.timer = null
@@ -91,6 +95,15 @@ export class TimerManager {
   }
 
   log(level, message, error) {
+    if (this.structuredLogger) {
+      const detail = describeError(error)
+      this.structuredLogger.emit(level, 'timer', 'worker.log', {
+        projectId: this.core?.projectId ?? null,
+        ...detail,
+        reason: message,
+      })
+      return
+    }
     const logger = this.logger
     if (logger === null || logger === undefined) return
     const fn = typeof logger[level] === 'function' ? logger[level] : logger.warn
@@ -224,7 +237,7 @@ export class TimerManager {
   }
 
   async submitTimerFire(timer, sessionIdle) {
-    return this.core.submitTimer({
+    const result = await this.core.submitTimer({
       type: 'timer.fire',
       operationId: 'timer-fire:' + timer.id,
       payload: {
@@ -235,6 +248,19 @@ export class TimerManager {
         ...(timer.kind === 'seat.recover' ? { untilAt: timer.dueAt } : {}),
       },
     })
+    const isRunTimer = timer.kind === 'run.retry' || timer.kind === 'run.sla' || timer.kind === 'review.sla'
+    const nowMs = Date.parse(this.clock())
+    const dueMs = Date.parse(timer.dueAt)
+    this.structuredLogger?.info?.('timer', 'timer.fired', {
+      projectId: this.core?.projectId ?? null,
+      timerId: timer.id,
+      kind: timer.kind,
+      runId: isRunTimer ? timer.refId : null,
+      correlationId: timer.id,
+      reason: sessionIdle === true ? 'idle' : timer.kind,
+      overdueMs: Number.isFinite(nowMs) && Number.isFinite(dueMs) ? Math.max(0, nowMs - dueMs) : null,
+    })
+    return result
   }
 
   async fireTimer(timer, aggregate) {
@@ -338,6 +364,16 @@ export class TimerManager {
         mode: 'queue',
         requestId,
         signal: promptTimeout.signal,
+      })
+      this.structuredLogger?.info?.('timer', 'timer.nudged', {
+        projectId: this.core?.projectId ?? null,
+        timerId: timer.id,
+        kind: timer.kind,
+        runId: run.id,
+        workItemId: run.workItemId ?? null,
+        attempt: run.attemptNo ?? null,
+        correlationId: timer.id,
+        reason: 'active_session',
       })
     } catch (error) {
       this.log('warn', '发送催办失败：' + timer.id, error)

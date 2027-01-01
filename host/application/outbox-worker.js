@@ -1,4 +1,5 @@
 import { buildWorkOrderForRun, renderWorkOrderText } from './work-order.js'
+import { describeError } from '../infra/structured-log.js'
 
 const RUN_DELIVER_KIND = 'run.deliver'
 const ACCEPTED_RUN_STATES = new Set(['delivered', 'active', 'reported', 'settled'])
@@ -32,6 +33,7 @@ export class OutboxWorker {
     promptTimeoutMs = 15_000,
     maxPerTick = 20,
     logger = null,
+    structuredLogger = null,
   } = {}) {
     assert(core !== null && typeof core === 'object', 'OutboxWorker 需要 core。')
     assert(typeof core.bootstrap === 'function', 'core 缺少 bootstrap。')
@@ -53,6 +55,7 @@ export class OutboxWorker {
     this.promptTimeoutMs = promptTimeoutMs
     this.maxPerTick = maxPerTick
     this.logger = logger
+    this.structuredLogger = structuredLogger
     this.running = false
     this.ticking = false
     this.timer = null
@@ -61,6 +64,15 @@ export class OutboxWorker {
   }
 
   log(level, message, error) {
+    if (this.structuredLogger) {
+      const detail = describeError(error)
+      this.structuredLogger.emit(level, 'outbox', 'worker.log', {
+        projectId: this.core?.projectId ?? null,
+        ...detail,
+        reason: message,
+      })
+      return
+    }
     const logger = this.logger
     if (logger === null || logger === undefined) return
     const fn = typeof logger[level] === 'function' ? logger[level] : logger.warn
@@ -280,6 +292,17 @@ export class OutboxWorker {
           receiptSeq: receipt?.seq ?? null,
         },
       })
+      this.structuredLogger?.info?.('outbox', 'delivery.sent', {
+        projectId: this.core?.projectId ?? null,
+        effectId: effect.id,
+        runId: run.id,
+        workItemId: run.workItemId ?? null,
+        attempt: run.attemptNo ?? null,
+        effectAttempts: effect.attempts ?? null,
+        status: 'delivered',
+        correlationId: effect.id,
+        reason: receipt === null ? 'accepted_without_receipt' : 'receipt_found',
+      })
       return true
     } catch (error) {
       this.log('warn', '记录投递回执失败：' + effect.id, error)
@@ -301,6 +324,18 @@ export class OutboxWorker {
           error: { code, message },
         },
       })
+      this.structuredLogger?.warn?.('outbox', 'delivery.failed', {
+        projectId: this.core?.projectId ?? null,
+        effectId: effect.id,
+        runId: run.id,
+        workItemId: run.workItemId ?? null,
+        attempt: run.attemptNo ?? null,
+        effectAttempts: effect.attempts ?? null,
+        correlationId: effect.id,
+        code,
+        reason: message,
+        retryable,
+      })
       return true
     } catch (failure) {
       this.log('warn', '记录投递失败回执失败：' + effect.id, failure)
@@ -318,6 +353,13 @@ export class OutboxWorker {
       state: 'failed',
       leaseUntil: null,
       lastError: typeof reason === 'string' && reason.length > 0 ? reason : 'delivery_failed',
+    })
+    this.structuredLogger?.warn?.('outbox', 'effect.failed', {
+      projectId: this.core?.projectId ?? null,
+      effectId,
+      correlationId: effectId,
+      status: 'failed',
+      reason: typeof reason === 'string' && reason.length > 0 ? reason : 'delivery_failed',
     })
   }
 }

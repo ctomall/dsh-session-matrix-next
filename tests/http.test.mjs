@@ -181,6 +181,34 @@ test('core routes keep owner checks and preserve legacy bootstrap', async () => 
   assert.equal(legacy.json().data.version, '0.1.1')
 })
 
+test('rate-limited commands map to HTTP 429 with Retry-After while reads remain available', async () => {
+  const http = createHttp({
+    async bootstrap() {
+      return { project: { id: 'project_1', name: '项目' }, revision: 3, lastSeq: 8, snapshot: { project: { id: 'project_1', name: '项目' } }, outbox: [], timers: [] }
+    },
+    async submitCommand() {
+      const error = new Error('项目命令提交过于频繁，请稍后重试。')
+      error.code = 'rate_limited'
+      error.details = { reason: 'command_rate', retryAfterMs: 1500, windowMs: 60000, max: 600 }
+      throw error
+    },
+  })
+  const limited = new MockResponse()
+  await http.handle(postRequest('/core/commands', {
+    type: 'policy.update',
+    operationId: 'op_rate_limited',
+    expectedRevision: 3,
+    payload: { review: { maxCycles: 1 } },
+  }), limited, owner)
+  assert.equal(limited.status, 429)
+  assert.equal(limited.json().error.code, 'rate_limited')
+  assert.equal(limited.headers['Retry-After'], '2')
+  const read = new MockResponse()
+  await http.handle(getRequest('/core/bootstrap'), read, owner)
+  assert.equal(read.status, 200)
+  assert.equal(read.json().data.revision, 3)
+})
+
 test('core error responses map command conflicts and unavailable engines', async () => {
   const http = createHttp({
     async bootstrap() {

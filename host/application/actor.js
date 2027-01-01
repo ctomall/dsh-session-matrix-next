@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
 import { CommandError } from './errors.js'
 import { getCommandDefinition, generateId } from './commands.js'
 import { planDeliveryReconciliation } from './maintenance.js'
+import { buildExceptionNotification } from './notifications.js'
+import { describeError } from '../infra/structured-log.js'
 import {
   applyEvents,
   budgetStatus,
@@ -299,8 +302,187 @@ function publicResult(operation, replayed) {
   }
 }
 
+function normalizePositiveInteger(value, fallback = 0) {
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback
+}
+
+function normalizeRateLimit(value) {
+  if (value === null || value === undefined || value === false) return null
+  if (typeof value !== 'object' || Array.isArray(value)) return null
+  const windowMs = Number(value.windowMs)
+  const max = Number(value.max)
+  if (!Number.isSafeInteger(windowMs) || windowMs < 1) return null
+  if (!Number.isSafeInteger(max) || max < 1) return null
+  return { windowMs, max }
+}
+
+function eventLogFields(projectId, event, aggregate, operationId, commandType) {
+  const payload = event.payload ?? {}
+  const snapshot = aggregate?.snapshot ?? {}
+  const fields = {
+    projectId,
+    eventId: event.id ?? null,
+    eventType: event.type,
+    seq: event.seq ?? null,
+    actor: event.actor ?? null,
+    commandType: commandType ?? null,
+    correlationId: operationId ?? event.id ?? null,
+    revision: aggregate?.commitSeq ?? null,
+  }
+  let workItemId = null
+  let runId = null
+  let attempt = null
+  let reason = null
+  switch (event.type) {
+    case 'project.paused':
+    case 'project.resumed':
+      reason = typeof payload.reason === 'string' ? payload.reason : event.type
+      break
+    case 'objective.created':
+      if (typeof payload.id === 'string') fields.objectiveId = payload.id
+      break
+    case 'plan.accepted':
+      if (typeof payload.objectiveId === 'string') fields.objectiveId = payload.objectiveId
+      if (typeof payload.planId === 'string') fields.planId = payload.planId
+      break
+    case 'seat.bound':
+    case 'seat.rolesUpdated':
+      if (typeof payload.seatId === 'string') fields.seatId = payload.seatId
+      break
+    case 'workItem.created':
+      workItemId = typeof payload.id === 'string' ? payload.id : null
+      if (typeof payload.objectiveId === 'string') fields.objectiveId = payload.objectiveId
+      break
+    case 'workItem.ready':
+    case 'workItem.gateRequired':
+    case 'workItem.unblocked':
+    case 'workItem.cancelled':
+    case 'workItem.superseded':
+      workItemId = payload.workItemId ?? payload.id ?? null
+      break
+    case 'workItem.assigned':
+      workItemId = payload.id ?? payload.workItemId ?? null
+      runId = payload.runId ?? null
+      break
+    case 'workItem.gateResolved':
+      workItemId = payload.workItemId ?? payload.id ?? null
+      reason = typeof payload.decision === 'string' ? payload.decision : null
+      break
+    case 'run.dispatching':
+    case 'run.delivered':
+    case 'run.activated':
+    case 'run.reported':
+    case 'run.settled':
+    case 'run.failed':
+    case 'run.cancelled': {
+      runId = payload.runId ?? null
+      const run = runId === null ? null : snapshot.runs?.[runId]
+      workItemId = run?.workItemId ?? null
+      attempt = run?.attemptNo ?? null
+      if (event.type === 'run.reported') reason = payload.report?.status ?? null
+      if (event.type === 'run.failed') reason = payload.error?.code ?? null
+      if (event.type === 'run.cancelled') reason = typeof payload.reason === 'string' ? payload.reason : null
+      break
+    }
+    case 'review.requested':
+      workItemId = payload.workItemId ?? null
+      runId = payload.reviewRunId ?? null
+      attempt = runId === null ? null : (snapshot.runs?.[runId]?.attemptNo ?? null)
+      break
+    case 'review.completed':
+      workItemId = payload.workItemId ?? null
+      runId = payload.reviewRunId ?? null
+      reason = payload.verdict?.verdict ?? null
+      break
+    case 'exception.opened':
+      fields.exceptionId = payload.id ?? null
+      workItemId = payload.workItemId ?? null
+      runId = payload.runId ?? null
+      fields.kind = payload.kind ?? null
+      reason = typeof payload.reason === 'string' ? payload.reason : null
+      break
+    case 'exception.resolved': {
+      fields.exceptionId = payload.id ?? null
+      const exception = payload.id === undefined || payload.id === null ? null : snapshot.exceptions?.[payload.id]
+      workItemId = exception?.workItemId ?? null
+      runId = exception?.runId ?? null
+      reason = payload.value ?? payload.reason ?? null
+      break
+    }
+    case 'timer.fired': {
+      fields.timerId = payload.timerId ?? null
+      fields.kind = payload.kind ?? null
+      if (payload.kind === 'run.retry' || payload.kind === 'run.sla' || payload.kind === 'review.sla') {
+        runId = payload.refId ?? null
+        if (runId !== null) {
+          const run = snapshot.runs?.[runId]
+          workItemId = run?.workItemId ?? null
+          attempt = run?.attemptNo ?? null
+        }
+      }
+      reason = payload.kind ?? 'timer'
+      break
+    }
+    case 'timer.reconciled':
+      reason = 'reconciled'
+      break
+    case 'budget.sampled':
+      fields.sampleCount = Array.isArray(payload.samples) ? payload.samples.length : 0
+      break
+    default:
+      break
+  }
+  if (workItemId !== null && workItemId !== undefined) fields.workItemId = workItemId
+  if (runId !== null && runId !== undefined) fields.runId = runId
+  if (attempt !== null && attempt !== undefined) fields.attempt = attempt
+  if (reason !== null && reason !== undefined) fields.reason = reason
+  return fields
+}
+
+function eventLogLevel(event) {
+  if (event.type === 'run.failed' || event.type === 'exception.opened' || event.type === 'project.paused') return 'warn'
+  if (event.type === 'review.completed' && event.payload?.verdict?.verdict === 'fail') return 'warn'
+  return 'info'
+}
+
+function maintenanceLogSummary(type, result) {
+  if (result === null || result === undefined || typeof result !== 'object') return {}
+  if (type === 'diagnostics.rebuild') {
+    return {
+      changed: result.changed ?? null,
+      baseSeq: result.baseSeq ?? null,
+      eventsReplayed: result.eventsReplayed ?? null,
+    }
+  }
+  if (type === 'retention.refresh') {
+    return {
+      compacted: result.compacted ?? null,
+      droppedEvents: result.droppedEvents ?? null,
+      retainedEvents: result.retainedEvents ?? null,
+      baseSeq: result.baseSeq ?? null,
+    }
+  }
+  if (type === 'diagnostics.reconcile') {
+    return {
+      checked: result.checked ?? null,
+      updated: result.updated ?? null,
+      done: result.done ?? null,
+      failed: result.failed ?? null,
+      requeued: result.requeued ?? null,
+    }
+  }
+  return {}
+}
+
 export class ProjectActor {
-  constructor({ store, clock = () => new Date().toISOString() }) {
+  constructor({
+    store,
+    clock = () => new Date().toISOString(),
+    maxPendingCommands = 0,
+    commandRateLimit = null,
+    notifier = null,
+    structuredLogger = null,
+  }) {
     assert(store !== null && typeof store === 'object', 'invalid_actor', 'ProjectActor 需要 store。')
     assert(typeof store.open === 'function' && typeof store.ensureLoaded === 'function' && typeof store.commit === 'function' && typeof store.current === 'function', 'invalid_actor', 'store 接口不完整。')
     assert(typeof store.updateEffects === 'function', 'invalid_actor', 'store 缺少 updateEffects。')
@@ -308,6 +490,20 @@ export class ProjectActor {
     this.store = store
     this.clock = clock
     this.queue = Promise.resolve()
+    this.maxPendingCommands = normalizePositiveInteger(maxPendingCommands, 0)
+    this.commandRateLimit = normalizeRateLimit(commandRateLimit)
+    this.commandTimestamps = []
+    this.notifier = notifier
+    this.structuredLogger = structuredLogger
+    this.runtime = {
+      queueDepth: 0,
+      maxQueueDepth: 0,
+      processed: 0,
+      failed: 0,
+      durations: [],
+      lastError: null,
+      lastCommandAt: null,
+    }
   }
 
   async open() {
@@ -330,10 +526,144 @@ export class ProjectActor {
     return this.store.current()
   }
 
-  submit(command) {
-    const run = this.queue.then(() => this.handle(command))
+  admissionError(kind) {
+    if (this.maxPendingCommands > 0 && this.runtime.queueDepth >= this.maxPendingCommands) {
+      return new CommandError('rate_limited', '项目命令队列暂时已满，请稍后重试。', {
+        reason: 'queue_full',
+        kind,
+        queueDepth: this.runtime.queueDepth,
+        maxPendingCommands: this.maxPendingCommands,
+        retryAfterMs: 100,
+      })
+    }
+    if (kind !== 'command' && kind !== 'maintenance') return null
+    if (this.commandRateLimit === null) return null
+    const now = Date.now()
+    const cutoff = now - this.commandRateLimit.windowMs
+    while (this.commandTimestamps.length > 0 && this.commandTimestamps[0] <= cutoff) this.commandTimestamps.shift()
+    if (this.commandTimestamps.length >= this.commandRateLimit.max) {
+      const retryAfterMs = Math.max(1, this.commandTimestamps[0] + this.commandRateLimit.windowMs - now)
+      return new CommandError('rate_limited', '项目命令提交过于频繁，请稍后重试。', {
+        reason: 'command_rate',
+        kind,
+        windowMs: this.commandRateLimit.windowMs,
+        max: this.commandRateLimit.max,
+        retryAfterMs,
+      })
+    }
+    this.commandTimestamps.push(now)
+    return null
+  }
+
+  logRejected(kind, command, error) {
+    const detail = describeError(error)
+    this.structuredLogger?.warn?.('actor', 'command.rejected', {
+      projectId: this.store.projectId,
+      operationId: command?.operationId ?? null,
+      commandType: command?.type ?? kind,
+      actor: command?.actor ?? null,
+      correlationId: command?.operationId ?? null,
+      kind,
+      ...detail,
+      reason: error?.details?.reason ?? detail.reason,
+      retryAfterMs: error?.details?.retryAfterMs ?? null,
+      queueDepth: this.runtime.queueDepth,
+    })
+    return error
+  }
+
+  enqueue(fn) {
+    this.runtime.queueDepth += 1
+    if (this.runtime.queueDepth > this.runtime.maxQueueDepth) this.runtime.maxQueueDepth = this.runtime.queueDepth
+    const run = this.queue.then(async () => {
+      const startedAt = performance.now()
+      try {
+        return await fn()
+      } catch (error) {
+        this.runtime.failed += 1
+        this.runtime.lastError = typeof error?.code === 'string' ? error.code : 'error'
+        throw error
+      } finally {
+        const durationMs = Math.max(0, performance.now() - startedAt)
+        this.runtime.processed += 1
+        this.runtime.durations.push(durationMs)
+        if (this.runtime.durations.length > 200) this.runtime.durations.shift()
+        this.runtime.lastCommandAt = this.clock()
+        this.runtime.queueDepth = Math.max(0, this.runtime.queueDepth - 1)
+      }
+    })
     this.queue = run.catch(() => {})
     return run
+  }
+
+  logCommandCompleted(command, result) {
+    if (!this.structuredLogger) return
+    const aggregate = this.store.peek()
+    const eventIds = Array.isArray(result.eventIds) ? result.eventIds : []
+    const idSet = new Set(eventIds)
+    const events = aggregate.events.filter(event => idSet.has(event.id))
+    const operationId = result.operationId ?? command?.operationId ?? null
+    const commandType = result.type ?? command?.type ?? null
+    this.structuredLogger.info('actor', 'command.committed', {
+      projectId: this.store.projectId,
+      operationId,
+      correlationId: operationId,
+      commandType,
+      revision: result.revision ?? aggregate.commitSeq,
+      lastSeq: result.lastSeq ?? aggregate.lastSeq,
+      eventCount: events.length,
+      eventTypes: [...new Set(events.map(event => event.type))],
+      actor: command?.actor ?? null,
+    })
+    for (const event of events) {
+      this.structuredLogger.emit(
+        eventLogLevel(event),
+        'actor',
+        'event.committed',
+        eventLogFields(this.store.projectId, event, aggregate, operationId, commandType),
+      )
+      if (event.type === 'exception.opened' && this.notifier && typeof this.notifier.notify === 'function') {
+        try {
+          this.notifier.notify(buildExceptionNotification(aggregate, event))
+        } catch {
+          // Notification is optional and must never affect the committed flow.
+        }
+      }
+    }
+  }
+
+  logCommandFailed(command, error) {
+    if (!this.structuredLogger) return
+    const detail = describeError(error)
+    const level = typeof error?.code === 'string' ? 'warn' : 'error'
+    this.structuredLogger.emit(level, 'actor', 'command.failed', {
+      projectId: this.store.projectId,
+      operationId: command?.operationId ?? null,
+      correlationId: command?.operationId ?? null,
+      commandType: command?.type ?? null,
+      actor: command?.actor ?? null,
+      ...detail,
+    })
+  }
+
+  submit(command) {
+    const rejection = this.admissionError('command')
+    if (rejection !== null) {
+      try { this.logRejected('command', command, rejection) } catch {}
+      return Promise.reject(rejection)
+    }
+    return this.enqueue(async () => {
+      try {
+        const result = await this.handle(command)
+        if (!result.replayed) {
+          try { this.logCommandCompleted(command, result) } catch {}
+        }
+        return result
+      } catch (error) {
+        try { this.logCommandFailed(command, error) } catch {}
+        throw error
+      }
+    })
   }
 
   /**
@@ -342,9 +672,52 @@ export class ProjectActor {
    * expectedRevision is checked after the queue turn begins.
    */
   maintain(command) {
-    const run = this.queue.then(() => this.handleMaintenance(command))
-    this.queue = run.catch(() => {})
-    return run
+    const rejection = this.admissionError('maintenance')
+    if (rejection !== null) {
+      try { this.logRejected('maintenance', command, rejection) } catch {}
+      return Promise.reject(rejection)
+    }
+    return this.enqueue(async () => {
+      try {
+        const result = await this.handleMaintenance(command)
+        try {
+          this.structuredLogger?.info?.('actor', 'maintenance.completed', {
+            projectId: this.store.projectId,
+            operationId: command?.operationId ?? null,
+            commandType: command?.type ?? null,
+            correlationId: command?.operationId ?? null,
+            reason: command?.type ?? 'maintenance',
+            revision: command?.expectedRevision ?? null,
+            ...maintenanceLogSummary(command?.type, result),
+          })
+        } catch {}
+        return result
+      } catch (error) {
+        try { this.logCommandFailed(command, error) } catch {}
+        throw error
+      }
+    })
+  }
+
+  runtimeMetrics() {
+    const durations = [...this.runtime.durations].sort((left, right) => left - right)
+    const count = durations.length
+    const total = durations.reduce((sum, value) => sum + value, 0)
+    const index = count === 0 ? 0 : Math.min(count - 1, Math.ceil(count * 0.95) - 1)
+    return {
+      queueDepth: this.runtime.queueDepth,
+      maxQueueDepth: this.runtime.maxQueueDepth,
+      processed: this.runtime.processed,
+      failed: this.runtime.failed,
+      lastError: this.runtime.lastError,
+      lastCommandAt: this.runtime.lastCommandAt,
+      recent: {
+        count,
+        avgMs: count === 0 ? null : Math.round(total / count),
+        p95Ms: count === 0 ? null : durations[Math.max(0, index)],
+        maxMs: count === 0 ? null : durations[count - 1],
+      },
+    }
   }
 
   async handleMaintenance(command) {
@@ -374,9 +747,12 @@ export class ProjectActor {
   }
 
   updateOutbox(effectUpdates) {
-    const run = this.queue.then(() => this.handleOutboxUpdate(effectUpdates))
-    this.queue = run.catch(() => {})
-    return run
+    const rejection = this.admissionError('outbox')
+    if (rejection !== null) {
+      try { this.logRejected('outbox', null, rejection) } catch {}
+      return Promise.reject(rejection)
+    }
+    return this.enqueue(() => this.handleOutboxUpdate(effectUpdates))
   }
 
   async handleOutboxUpdate(effectUpdates) {

@@ -10,6 +10,7 @@ import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
 import { buildDiagnostics } from './application/diagnostics.js'
 import { buildWorkbenchView } from './application/workbench-view.js'
+import { buildMetrics } from './application/metrics.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
 export const CORE_TABLE_NAME = 'projects'
@@ -108,6 +109,10 @@ export class CoreService {
     projectName = DEFAULT_PROJECT_NAME,
     rootPath = '',
     clock = () => new Date().toISOString(),
+    structuredLogger = null,
+    notifications = null,
+    commandRateLimit = { windowMs: 60_000, max: 600 },
+    maxPendingCommands = 64,
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
       throw new TypeError('CoreService 需要 DSH storageDomain 服务。')
@@ -129,6 +134,10 @@ export class CoreService {
     this.projectName = projectName
     this.rootPath = rootPath
     this.clock = clock
+    this.structuredLogger = structuredLogger
+    this.notifications = notifications
+    this.commandRateLimit = commandRateLimit
+    this.maxPendingCommands = maxPendingCommands
     this.storageHandle = null
     this.store = null
     this.actor = null
@@ -146,7 +155,14 @@ export class CoreService {
     this.storageHandle = handle
     try {
       const store = new CommitStore({ storage: handle.storage, projectId: this.projectId, now: this.clock })
-      const actor = new ProjectActor({ store, clock: this.clock })
+      const actor = new ProjectActor({
+        store,
+        clock: this.clock,
+        maxPendingCommands: this.maxPendingCommands,
+        commandRateLimit: this.commandRateLimit,
+        notifier: this.notifications,
+        structuredLogger: this.structuredLogger,
+      })
       this.store = store
       this.actor = actor
       await actor.open()
@@ -218,12 +234,23 @@ export class CoreService {
     if (itemId !== null && itemId !== undefined && typeof itemId !== 'string') {
       throw new CommandError('invalid_command', '诊断时间线的 itemId 必须是字符串。')
     }
-    return buildDiagnostics(this.store.peek(), {
+    const aggregate = this.store.peek()
+    const now = this.clock()
+    const diagnostics = buildDiagnostics(aggregate, {
       itemId: itemId ?? null,
       limit,
-      now: this.clock(),
+      now,
       includeOptions: includeOptions === true,
     })
+    return {
+      ...diagnostics,
+      metrics: buildMetrics(aggregate, {
+        now,
+        runtime: this.actor.runtimeMetrics(),
+        logs: this.structuredLogger?.stats?.() ?? null,
+        notifications: this.notifications?.stats?.() ?? null,
+      }),
+    }
   }
 
   async submitCommand(command) {
@@ -251,6 +278,7 @@ export class CoreService {
       }
       return this.actor.maintain({
         type: command.type,
+        operationId: command.operationId,
         expectedRevision: command.expectedRevision,
         payload: {},
       })
