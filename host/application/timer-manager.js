@@ -145,6 +145,7 @@ export class TimerManager {
     let processed = 0
     this.lastError = null
     try {
+      if (typeof this.core.isReadOnly === 'function' && this.core.isReadOnly()) return processed
       if (!this.reconciled) {
         await this.reconcile()
         this.reconciled = true

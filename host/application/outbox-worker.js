@@ -114,6 +114,7 @@ export class OutboxWorker {
     let processed = 0
     this.lastError = null
     try {
+      if (typeof this.core.isReadOnly === 'function' && this.core.isReadOnly()) return processed
       for (let index = 0; index < this.maxPerTick; index += 1) {
         const progressed = await this.processOne()
         if (!progressed) break

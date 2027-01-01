@@ -23,6 +23,9 @@ const CORE_CONFLICT_CODES = new Set([
   'capacity_below_load',
   'role_in_use',
   'role_catalog_conflict',
+  'schema_too_new',
+  'read_only',
+  'rollback_unavailable',
 ])
 
 const CORE_BAD_REQUEST_CODES = new Set([
@@ -70,7 +73,7 @@ function statusFor(error) {
   if (error instanceof PluginError) {
     if (['invalid_request', 'goal_limit', 'task_limit'].includes(error.code)) return 400
     if (['goal_not_found', 'task_not_found'].includes(error.code)) return 404
-    if (['update_in_progress', 'upgrade_not_available', 'upgrade_unavailable'].includes(error.code)) return 409
+    if (['update_in_progress', 'upgrade_not_available', 'upgrade_unavailable', 'schema_too_new'].includes(error.code)) return 409
     if (error.code.startsWith('update_manifest_')) return 502
     return 400
   }
@@ -176,7 +179,11 @@ export class MatrixNextHttp {
       if (request.method === 'GET' && path === '/bootstrap') {
         sendJson(response, 200, {
           ok: true,
-          data: { state: this.store.snapshot(), version: this.version },
+          data: {
+            state: this.store.snapshot(),
+            ...(typeof this.store.dataVersionInfo === 'function' ? { dataVersion: this.store.dataVersionInfo() } : {}),
+            version: this.version,
+          },
         })
         return
       }

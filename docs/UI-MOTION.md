@@ -1,6 +1,6 @@
 # 工作台界面动效与 unslop 记录
 
-按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨，M3-1 按 `原型图-v6` 对齐设置页与诊断页，M3-2 在既有工作台内加入有界分页与加载更多（不新增页面），M3-3 在既有诊断页内加入只读运行指标区并实现日志/限流/可选通知（不新增页面）。
+按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨，M3-1 按 `原型图-v6` 对齐设置页与诊断页，M3-2 在既有工作台内加入有界分页与加载更多（不新增页面），M3-3 在既有诊断页内加入只读运行指标区并实现日志/限流/可选通知（不新增页面），M3-4 在既有诊断页“维护操作”卡片内加入数据版本行与条件回滚入口（不新增页面、不新增动效）。
 
 实现时间：2027-01-01（Asia/Shanghai，UTC+8）  
 环境：DSH `0.4.0-alpha.1`、隔离 `DSH_HOME`、自定义 web profile `next-m05`。  
@@ -621,3 +621,27 @@
 2. 390px：三个设置分段高度均 44px，指标区可见且无横向溢出；诊断指标项仍为 8 项。
 3. 指标卡不包含工作项说明/验收标准/报文内容；页面无 pageerror/console error。
 4. 截图：`settings-m3-3-metrics.png`、`settings-m3-3-metrics-mobile.png`。完整记录见 [VERIFICATION-M3-3.md](VERIFICATION-M3-3.md)。
+
+
+## M3-4 数据版本与条件回滚（2027-01-01）
+
+本轮仍遵守“优先使用原型页面、禁止自行设计新页面”：没有新增页签、导航、弹窗或路由。数据版本信息与条件回滚入口追加在既有“设置 → 诊断 → 维护操作”卡片内，位于该卡片标题与维护动作列表之间。
+
+### 界面增量
+
+- 维护操作卡片内新增 `.smn-diag-data-version` 信息块：第一行 `.smn-diag-data-version-title` 显示“数据版本：聚合 v3 · 读写”或“聚合 v3 · 存储 v2 · 只读”；第二行沿用 `.smn-diagnostic-sub` 显示迁移状态、备份可用性与回滚条件说明。信息块为 1px `border-l1`、8px 圆角、`--dsw-alias-bg-base` 背景，12px 字号与现有诊断卡片一致。
+- “回滚迁移”仅在 `dataVersion.rollback.available` 为真时出现在维护动作列表末尾，复用现有“执行”按钮、行内 `.smn-diag-confirm` 二次确认与 `runMaintenance`/notice 反馈；不可用时完全不显示，不用禁用按钮占位。
+- 回滚后同一位置显示只读版本行、提示“已回滚迁移，请切换到上一版本插件后重启”，维护动作列表恢复原有三项；诊断页原有 5 张摘要卡、最近错误、维护操作、运行指标与事件时间线保持。
+
+### 三行 token 契约（M3-4 增量）
+
+- **Palette.** 不新增颜色；信息块沿用 `--dsw-alias-bg-base`、`--dsw-alias-border-l1`、`--dsw-alias-label-primary`、`--dsw-alias-label-secondary`。
+- **Type.** 不新增字号；标题 12px/500、说明 12px，沿用既有行高。
+- **Spacing / Motion.** 4px 网格，12px 内边距与 8px 圆角；不新增动画、过渡或关键帧；回滚确认与结果提示沿用既有诊断交互，加载/刷新文案仍不引入新动效。
+
+### 验收总结（M3-4 UI）
+
+1. 真实 DSH 1440px：页签仍为“工作台 / 目标与任务 / 设置”，设置分类仍为 3 个；诊断页显示“数据版本：聚合 v3 · 读写”、迁移说明与“回滚迁移”入口，无横向溢出。
+2. 390px：数据版本信息块可见，无横向溢出；维护按钮保持 44px 触控目标。
+3. 回滚确认后：提示“迁移已回滚”，版本行变为“聚合 v3 · 存储 v2 · 只读”，回滚入口消失；无 pageerror/console error。
+4. 截图：`settings-m3-4-data-version.png`、`settings-m3-4-data-version-mobile.png`、`settings-m3-4-rollback.png`。完整记录见 [VERIFICATION-M3-4.md](VERIFICATION-M3-4.md)，规范见 [DATA-VERSIONING.md](DATA-VERSIONING.md)。

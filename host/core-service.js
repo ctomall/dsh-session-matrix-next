@@ -5,7 +5,8 @@ import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
-import { budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict } from './domain/model.js'
+import { SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION, budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict } from './domain/model.js'
+import { LEGACY_STATE_SCHEMA_VERSION } from './infra/data-version.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
 import { buildDiagnostics } from './application/diagnostics.js'
@@ -64,6 +65,7 @@ export const MAINTENANCE_COMMAND_TYPES = new Set([
   'diagnostics.reconcile',
   'diagnostics.rebuild',
   'retention.refresh',
+  'data.rollback',
 ])
 
 const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles'])
@@ -113,6 +115,7 @@ export class CoreService {
     notifications = null,
     commandRateLimit = { windowMs: 60_000, max: 600 },
     maxPendingCommands = 64,
+    pluginVersion = null,
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
       throw new TypeError('CoreService 需要 DSH storageDomain 服务。')
@@ -138,6 +141,7 @@ export class CoreService {
     this.notifications = notifications
     this.commandRateLimit = commandRateLimit
     this.maxPendingCommands = maxPendingCommands
+    this.pluginVersion = pluginVersion
     this.storageHandle = null
     this.store = null
     this.actor = null
@@ -154,7 +158,12 @@ export class CoreService {
     })
     this.storageHandle = handle
     try {
-      const store = new CommitStore({ storage: handle.storage, projectId: this.projectId, now: this.clock })
+      const store = new CommitStore({
+        storage: handle.storage,
+        projectId: this.projectId,
+        now: this.clock,
+        pluginVersion: this.pluginVersion,
+      })
       const actor = new ProjectActor({
         store,
         clock: this.clock,
@@ -166,7 +175,7 @@ export class CoreService {
       this.store = store
       this.actor = actor
       await actor.open()
-      if (actor.snapshot().project === null) {
+      if (store.readOnly === null && actor.snapshot().project === null) {
         await actor.submit({
           type: 'project.create',
           operationId: 'bootstrap-project',
@@ -244,6 +253,11 @@ export class CoreService {
     })
     return {
       ...diagnostics,
+      dataVersion: {
+        ...this.store.dataVersionInfo(),
+        legacyStateSchemaVersion: LEGACY_STATE_SCHEMA_VERSION,
+        projectionSchemaVersion: PROJECTION_SCHEMA_VERSION,
+      },
       metrics: buildMetrics(aggregate, {
         now,
         runtime: this.actor.runtimeMetrics(),
@@ -360,6 +374,15 @@ export class CoreService {
         // A tool registry refresh must never fail an already committed command.
       }
     }
+  }
+
+  /**
+   * True while the loaded aggregate was written by a newer plugin version or
+   * was rolled back to an older record. Background workers use this to avoid
+   * retrying writes that the store is guaranteed to reject.
+   */
+  isReadOnly() {
+    return this.store !== null && this.store !== undefined && this.store.readOnly !== null
   }
 
   /**

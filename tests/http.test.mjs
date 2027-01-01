@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { MatrixNextHttp, API_BASE } from '../host/http.js'
+import { PluginError } from '../host/state.js'
 
 class MockResponse {
   constructor() {
@@ -179,6 +180,41 @@ test('core routes keep owner checks and preserve legacy bootstrap', async () => 
   assert.equal(legacy.status, 200)
   assert.deepEqual(legacy.json().data.state, { goals: [], tasks: [] })
   assert.equal(legacy.json().data.version, '0.1.1')
+})
+
+test('schema and read-only errors map to HTTP 409 without changing stored data', async () => {
+  const http = createHttp({
+    async submitCommand() {
+      const error = new Error('数据由更高版本插件写入，当前处于只读模式。')
+      error.code = 'schema_too_new'
+      error.details = { storedVersion: 4, supportedVersion: 3, reason: 'schema_too_new' }
+      throw error
+    },
+  }, {
+    store: {
+      snapshot: () => ({ goals: [], tasks: [] }),
+      async addGoal() {
+        throw new PluginError('schema_too_new', '目标与任务数据由更高版本插件写入，当前处于只读模式。', {
+          storedVersion: 2,
+          supportedVersion: 1,
+        })
+      },
+    },
+  })
+  const command = new MockResponse()
+  await http.handle(postRequest('/core/commands', {
+    type: 'objective.create',
+    operationId: 'op_schema_new',
+    expectedRevision: 1,
+    payload: { title: 'Blocked' },
+  }), command, owner)
+  assert.equal(command.status, 409)
+  assert.equal(command.json().error.code, 'schema_too_new')
+
+  const legacy = new MockResponse()
+  await http.handle(postRequest('/goals', { title: 'Blocked' }), legacy, owner)
+  assert.equal(legacy.status, 409)
+  assert.equal(legacy.json().error.code, 'schema_too_new')
 })
 
 test('rate-limited commands map to HTTP 429 with Retry-After while reads remain available', async () => {

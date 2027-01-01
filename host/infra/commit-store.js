@@ -7,9 +7,25 @@ import {
   snapshotDigest,
   stableStringify,
 } from './retention.js'
+import {
+  AGGREGATE_SCHEMA_VERSION,
+  EVENT_SCHEMA_VERSION,
+  LEGACY_AGGREGATE_SCHEMA_VERSION,
+  SUPPORTED_AGGREGATE_SCHEMA_VERSIONS,
+} from './data-version.js'
+import {
+  createMigrationBackup,
+  createMigrationRecord,
+  MIGRATION_BACKUP_FORMAT,
+  migrationBackupKey,
+  readMigrationRecord,
+  rollbackAvailability,
+  summarizeMigrationRecord,
+  valueDigest,
+  writeMigrationRecord,
+} from './data-migrations.js'
 
-export const AGGREGATE_SCHEMA_VERSION = 2
-const LEGACY_AGGREGATE_SCHEMA_VERSION = 1
+export { AGGREGATE_SCHEMA_VERSION }
 
 const EFFECT_STATES = ['pending', 'inflight', 'done', 'failed']
 const EFFECT_STATE_SET = new Set(EFFECT_STATES)
@@ -30,10 +46,11 @@ function timerKeyCanRepeat(kind) {
 }
 
 export class CommitError extends Error {
-  constructor(code, message) {
+  constructor(code, message, details) {
     super(message)
     this.name = 'CommitError'
     this.code = code
+    if (details !== undefined) this.details = details
   }
 }
 
@@ -84,6 +101,7 @@ export function createEmptyAggregate(projectId) {
   assertNonEmptyString(projectId, '项目 ID')
   return {
     schemaVersion: AGGREGATE_SCHEMA_VERSION,
+    eventSchemaVersion: EVENT_SCHEMA_VERSION,
     projectId,
     commitSeq: 0,
     lastSeq: 0,
@@ -111,6 +129,13 @@ function validateEventsForCommit(events, startSeq, projectId) {
     assertPlainObject(event, '事件', 'invalid_event')
     assert(event.projectId === projectId, 'wrong_project', '事件不属于当前项目。')
     assert(event.seq === startSeq + index, 'sequence_gap', '事件序号必须从 ' + startSeq + ' 连续递增。')
+    if (event.schemaVersion !== undefined) {
+      assert(
+        Number.isSafeInteger(event.schemaVersion) && event.schemaVersion >= 1 && event.schemaVersion <= EVENT_SCHEMA_VERSION,
+        'schema_too_new',
+        '事件使用了更高版本的 schema（v' + String(event.schemaVersion) + '），当前仅支持 v' + EVENT_SCHEMA_VERSION + '。',
+      )
+    }
     if (event.id !== undefined) {
       assertNonEmptyString(event.id, '事件 ID', 'invalid_event')
       assert(!seenIds.has(event.id), 'duplicate_event_id', '同一批次的事件 ID 不能重复：' + event.id)
@@ -186,11 +211,21 @@ function validateStoredOperation(operation, raw, eventIds, baseSeq) {
 export function recoverProjectAggregate(raw) {
   assertPlainObject(raw, '项目聚合', 'invalid_aggregate')
   assert(
-    raw.schemaVersion === AGGREGATE_SCHEMA_VERSION || raw.schemaVersion === LEGACY_AGGREGATE_SCHEMA_VERSION,
+    raw.schemaVersion === AGGREGATE_SCHEMA_VERSION
+      || raw.schemaVersion === 2
+      || raw.schemaVersion === LEGACY_AGGREGATE_SCHEMA_VERSION,
     'invalid_aggregate',
     '项目聚合版本不匹配。',
   )
   const legacy = raw.schemaVersion === LEGACY_AGGREGATE_SCHEMA_VERSION
+  const eventSchemaVersion = raw.eventSchemaVersion === undefined || raw.eventSchemaVersion === null
+    ? EVENT_SCHEMA_VERSION
+    : raw.eventSchemaVersion
+  assert(
+    Number.isSafeInteger(eventSchemaVersion) && eventSchemaVersion >= 1 && eventSchemaVersion <= EVENT_SCHEMA_VERSION,
+    'schema_too_new',
+    '项目聚合使用了更高版本的事件 schema（v' + String(eventSchemaVersion) + '），当前仅支持 v' + EVENT_SCHEMA_VERSION + '。',
+  )
   assertNonEmptyString(raw.projectId, '项目 ID', 'invalid_aggregate')
   assert(Number.isSafeInteger(raw.commitSeq) && raw.commitSeq >= 0, 'invalid_aggregate', 'commitSeq 无效。')
   assert(Number.isSafeInteger(raw.lastSeq) && raw.lastSeq >= 0, 'invalid_aggregate', 'lastSeq 无效。')
@@ -293,6 +328,7 @@ export function recoverProjectAggregate(raw) {
 
   return {
     schemaVersion: AGGREGATE_SCHEMA_VERSION,
+    eventSchemaVersion: EVENT_SCHEMA_VERSION,
     projectId: raw.projectId,
     commitSeq: raw.commitSeq,
     lastSeq: snapshot.lastSeq,
@@ -478,8 +514,48 @@ function normalizeNewOperation(input, context) {
   return record
 }
 
+/**
+ * Build a read-only view of a record written by a newer plugin version. Only
+ * the already-materialized projection is exposed; the record is never
+ * rewritten and all write entry points refuse commands. Unknown records
+ * without a readable snapshot fail loudly instead of guessing.
+ */
+function readOnlyAggregateFromRaw(raw, projectId) {
+  assertPlainObject(raw, '项目聚合', 'invalid_aggregate')
+  assert(raw.projectId === projectId, 'invalid_aggregate', '存储记录属于其他项目。')
+  const storedVersion = Number.isSafeInteger(raw.schemaVersion) ? raw.schemaVersion : null
+  if (!isPlainObject(raw.snapshot)) {
+    throw new CommitError(
+      'schema_too_new',
+      '数据由更高版本插件写入（v' + String(storedVersion) + '，当前支持 v' + AGGREGATE_SCHEMA_VERSION + '），且缺少可读快照，无法只读加载。',
+      { reason: 'snapshot_unavailable', storedVersion, supportedVersion: AGGREGATE_SCHEMA_VERSION },
+    )
+  }
+  return {
+    schemaVersion: raw.schemaVersion,
+    eventSchemaVersion: raw.eventSchemaVersion ?? null,
+    projectId,
+    commitSeq: Number.isSafeInteger(raw.commitSeq) ? raw.commitSeq : 0,
+    lastSeq: Number.isSafeInteger(raw.lastSeq) ? raw.lastSeq : 0,
+    events: Array.isArray(raw.events) ? structuredClone(raw.events) : [],
+    snapshot: structuredClone(raw.snapshot),
+    baseSeq: Number.isSafeInteger(raw.baseSeq) ? raw.baseSeq : 0,
+    baseSnapshot: raw.baseSnapshot ?? null,
+    baseSnapshotHash: raw.baseSnapshotHash ?? null,
+    compaction: raw.compaction ?? null,
+    retentionSummary: raw.retentionSummary === undefined || raw.retentionSummary === null
+      ? createEmptyRetentionSummary()
+      : structuredClone(raw.retentionSummary),
+    readModel: raw.readModel ?? null,
+    outbox: Array.isArray(raw.outbox) ? structuredClone(raw.outbox) : [],
+    timers: Array.isArray(raw.timers) ? structuredClone(raw.timers) : [],
+    operations: Array.isArray(raw.operations) ? structuredClone(raw.operations) : [],
+    committedAt: raw.committedAt ?? null,
+  }
+}
+
 export class CommitStore {
-  constructor({ storage, projectId, key, now = () => new Date().toISOString() }) {
+  constructor({ storage, projectId, key, now = () => new Date().toISOString(), pluginVersion = null }) {
     assert(storage !== null && typeof storage === 'object', 'invalid_storage', 'CommitStore 需要 storage。')
     assert(typeof storage.read === 'function' && typeof storage.write === 'function', 'invalid_storage', 'storage 必须提供 read/write。')
     assertNonEmptyString(projectId, '项目 ID')
@@ -489,26 +565,214 @@ export class CommitStore {
     this.projectId = projectId
     this.key = key ?? ('project/' + projectId)
     this.now = now
+    this.pluginVersion = pluginVersion ?? null
     this.aggregate = createEmptyAggregate(projectId)
+    this.readOnly = null
+    this.migrationRecord = null
     this.loaded = false
     this.queue = Promise.resolve()
   }
 
   /**
-   * Load the committed aggregate. A missing record is an empty aggregate;
-   * an existing record always rebuilds its projection from the event log.
+   * Load the committed aggregate. A missing record is an empty aggregate; an
+   * older aggregate is backed up and migrated before commands are accepted; a
+   * newer aggregate is loaded read-only and all writes are refused.
    */
   async open() {
     const raw = await this.storage.read(this.key)
+    this.readOnly = null
+    this.migrationRecord = null
     if (raw === undefined || raw === null) {
       this.aggregate = createEmptyAggregate(this.projectId)
+      this.loaded = true
+      return structuredClone(this.aggregate)
+    }
+    assertPlainObject(raw, '项目聚合', 'invalid_aggregate')
+    const storedVersion = raw.schemaVersion
+    if (Number.isSafeInteger(storedVersion) && storedVersion > AGGREGATE_SCHEMA_VERSION) {
+      const aggregate = readOnlyAggregateFromRaw(raw, this.projectId)
+      this.migrationRecord = await readMigrationRecord(this.storage, this.projectId)
+      this.readOnly = {
+        reason: 'schema_too_new',
+        storedVersion,
+        supportedVersion: AGGREGATE_SCHEMA_VERSION,
+      }
+      this.aggregate = aggregate
+      this.loaded = true
+      return structuredClone(aggregate)
+    }
+    const recovered = recoverProjectAggregate(raw)
+    assert(recovered.projectId === this.projectId, 'project_mismatch', '存储记录属于其他项目。')
+    const record = await readMigrationRecord(this.storage, this.projectId)
+    if (storedVersion < AGGREGATE_SCHEMA_VERSION) {
+      this.migrationRecord = await this.persistMigration(raw, recovered)
+    } else if (record?.status === 'in_progress' && record.toVersion === AGGREGATE_SCHEMA_VERSION) {
+      const completed = {
+        ...record,
+        status: 'complete',
+        completedAt: this.now(),
+        toCommitSeq: recovered.commitSeq,
+        toLastSeq: recovered.lastSeq,
+      }
+      await writeMigrationRecord(this.storage, this.projectId, completed)
+      this.migrationRecord = completed
     } else {
-      const recovered = recoverProjectAggregate(raw)
-      assert(recovered.projectId === this.projectId, 'project_mismatch', '存储记录属于其他项目。')
-      this.aggregate = recovered
+      this.migrationRecord = record
+    }
+    this.aggregate = recovered
+    this.loaded = true
+    return structuredClone(recovered)
+  }
+
+  /**
+   * Write the backup and migration record before replacing the stored record
+   * with the migrated aggregate, then mark the record complete. A crash between
+   * steps leaves either the old record (retried next open) or a complete
+   * migration with an in-progress record that the next open reconciles.
+   */
+  async persistMigration(raw, recovered) {
+    const at = this.now()
+    const fromVersion = raw.schemaVersion
+    const backupKey = migrationBackupKey(this.projectId)
+    const backup = createMigrationBackup(raw, {
+      projectId: this.projectId,
+      fromVersion,
+      toVersion: AGGREGATE_SCHEMA_VERSION,
+      at,
+      pluginVersion: this.pluginVersion,
+    })
+    const record = createMigrationRecord({
+      projectId: this.projectId,
+      fromVersion,
+      toVersion: AGGREGATE_SCHEMA_VERSION,
+      fromCommitSeq: Number.isSafeInteger(raw.commitSeq) ? raw.commitSeq : 0,
+      fromLastSeq: Number.isSafeInteger(raw.lastSeq) ? raw.lastSeq : 0,
+      toCommitSeq: recovered.commitSeq,
+      toLastSeq: recovered.lastSeq,
+      startedAt: at,
+      pluginVersion: this.pluginVersion,
+      backup: { key: backupKey, digest: backup.digest, bytes: backup.bytes },
+      outboxDigest: valueDigest(recovered.outbox ?? []),
+      timersDigest: valueDigest(recovered.timers ?? []),
+    })
+    try {
+      await this.storage.write(backupKey, backup)
+      await writeMigrationRecord(this.storage, this.projectId, record)
+      await this.storage.write(this.key, structuredClone(recovered))
+      const completed = { ...record, status: 'complete', completedAt: this.now() }
+      await writeMigrationRecord(this.storage, this.projectId, completed)
+      return completed
+    } catch (error) {
+      this.loaded = false
+      throw error
+    }
+  }
+
+  assertWritable() {
+    if (this.readOnly === null) return
+    if (this.readOnly.reason === 'schema_too_new') {
+      throw new CommitError(
+        'schema_too_new',
+        '数据由更高版本插件写入（v' + this.readOnly.storedVersion + '，当前支持 v' + this.readOnly.supportedVersion + '），当前处于只读模式，已拒绝写入。',
+        { ...this.readOnly },
+      )
+    }
+    throw new CommitError(
+      'read_only',
+      '当前数据处于只读模式（' + (this.readOnly.reason === 'rolled_back' ? '已回滚迁移，请切换到上一版本插件后重启' : this.readOnly.reason) + '），已拒绝写入。',
+      { ...this.readOnly },
+    )
+  }
+
+  dataVersionInfo() {
+    if (!this.loaded) throw new CommitError('not_loaded', '项目聚合尚未加载。')
+    const storedVersion = this.readOnly?.storedVersion ?? this.aggregate.schemaVersion
+    const rollback = this.readOnly === null
+      ? rollbackAvailability(this.aggregate, this.migrationRecord)
+      : { available: false, reason: this.readOnly.reason }
+    return {
+      aggregateSchemaVersion: AGGREGATE_SCHEMA_VERSION,
+      supportedAggregateSchemaVersions: [...SUPPORTED_AGGREGATE_SCHEMA_VERSIONS],
+      eventSchemaVersion: EVENT_SCHEMA_VERSION,
+      storedAggregateVersion: storedVersion,
+      mode: this.readOnly === null ? 'read_write' : 'read_only',
+      readOnlyReason: this.readOnly?.reason ?? null,
+      migration: summarizeMigrationRecord(this.migrationRecord),
+      backupAvailable: Boolean(this.migrationRecord?.backup),
+      rollback,
+    }
+  }
+
+  /**
+   * Restore the pre-migration backup only while no commit happened after the
+   * migration. The current process then stays read-only until the owner
+   * switches to the previous plugin version or restarts on the old record.
+   */
+  rollbackMigration({ reason = 'owner' } = {}) {
+    const run = this.queue.then(() => this.rollbackMigrationInternal({ reason }))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  async rollbackMigrationInternal({ reason }) {
+    if (!this.loaded) await this.open()
+    const record = this.migrationRecord
+    const availability = this.readOnly === null
+      ? rollbackAvailability(this.aggregate, record)
+      : { available: false, reason: this.readOnly.reason }
+    if (!availability.available) {
+      throw new CommitError(
+        'rollback_unavailable',
+        '当前无法在插件内回滚迁移（' + availability.reason + '）；请停止 DSH 并从 DSH_HOME 备份恢复。',
+        availability,
+      )
+    }
+    this.assertWritable()
+    const backup = await this.storage.read(record.backup.key)
+    if (!isPlainObject(backup) || backup.format !== MIGRATION_BACKUP_FORMAT || backup.projectId !== this.projectId || !isPlainObject(backup.raw)) {
+      throw new CommitError('rollback_unavailable', '迁移前备份缺失或格式无效。', { reason: 'backup_missing' })
+    }
+    if (typeof backup.digest === 'string' && valueDigest(backup.raw) !== backup.digest) {
+      throw new CommitError('rollback_unavailable', '迁移前备份摘要不匹配，已拒绝回滚。', { reason: 'backup_digest_mismatch' })
+    }
+    let restoredView
+    try {
+      restoredView = recoverProjectAggregate(backup.raw)
+    } catch (error) {
+      throw new CommitError('rollback_unavailable', '迁移前备份无法读取：' + (error?.message ?? String(error)), { reason: 'backup_invalid' })
+    }
+    assert(restoredView.projectId === this.projectId, 'project_mismatch', '迁移前备份属于其他项目。')
+    const at = this.now()
+    const pending = { ...record, status: 'rollback_pending', rollbackStartedAt: at, rollbackReason: reason }
+    const rolledBack = {
+      ...pending,
+      status: 'rolled_back',
+      rolledBackAt: at,
+      rolledBackToVersion: backup.raw.schemaVersion ?? record.fromVersion,
+    }
+    try {
+      await writeMigrationRecord(this.storage, this.projectId, pending)
+      await this.storage.write(this.key, structuredClone(backup.raw))
+      await writeMigrationRecord(this.storage, this.projectId, rolledBack)
+    } catch (error) {
+      this.loaded = false
+      throw error
+    }
+    this.aggregate = restoredView
+    this.migrationRecord = rolledBack
+    this.readOnly = {
+      reason: 'rolled_back',
+      storedVersion: backup.raw.schemaVersion ?? record.fromVersion,
+      supportedVersion: AGGREGATE_SCHEMA_VERSION,
     }
     this.loaded = true
-    return structuredClone(this.aggregate)
+    return {
+      rolledBack: true,
+      fromVersion: record.fromVersion,
+      toVersion: backup.raw.schemaVersion ?? record.fromVersion,
+      at,
+      readOnly: true,
+    }
   }
 
   current() {
@@ -552,6 +816,7 @@ export class CommitStore {
 
   async commitInternal(input) {
     if (!this.loaded) await this.open()
+    this.assertWritable()
     assertPlainObject(input, '提交请求')
     const events = input.events
     assertArray(events, '事件批次')
@@ -652,6 +917,7 @@ export class CommitStore {
 
   async updateEffectsInternal(effectUpdates) {
     if (!this.loaded) await this.open()
+    this.assertWritable()
     assertArray(effectUpdates, 'Outbox 更新批次')
     assert(effectUpdates.length > 0, 'empty_outbox_update', 'Outbox 更新批次不能为空。')
     const updatedAt = this.now()
@@ -690,6 +956,7 @@ export class CommitStore {
 
   async compactInternal({ now, trigger }) {
     if (!this.loaded) await this.open()
+    this.assertWritable()
     const at = now ?? this.now()
     assertTimestamp(at, '压缩时间')
     const result = compactAggregate(this.aggregate, {
@@ -739,6 +1006,7 @@ export class CommitStore {
 
   async rebuildReadModelInternal({ now }) {
     if (!this.loaded) await this.open()
+    this.assertWritable()
     const at = now ?? this.now()
     assertTimestamp(at, '重建时间')
     let rebuilt

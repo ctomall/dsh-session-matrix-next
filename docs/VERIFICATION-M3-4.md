@@ -1,0 +1,58 @@
+# M3-4 验证记录：跨版本升级、数据迁移与回滚
+
+## 目标
+
+建立插件数据版本、迁移和回滚规范，并验证跨版本升级。数据版本与回滚操作规范见 [DATA-VERSIONING.md](DATA-VERSIONING.md)。
+
+## 实现范围
+
+- 数据版本显式化：聚合 v1/v2 → v3、事件 `schemaVersion: 1`、旧目标/任务状态 v1；支持列表与版本定义在 `host/infra/data-version.js`。
+- 启动迁移：`CommitStore.open()` 在接受命令前把 v1/v2 迁移到 v3；先写迁移前备份、再写 `in_progress` 记录、再写 v3 聚合、最后标记 `complete`。任一步失败不重写当前聚合，下一次启动重试或补全。
+- 迁移记录与备份：`data-migration/<projectId>` 与 `data-migration-backup/<projectId>`；记录来源/目标版本、步骤、源/目标 revision 与 lastSeq、插件版本、备份 sha256 与字节数。
+- 只读降级：更高版本聚合以 `schema_too_new` 只读加载，要求存在可读 snapshot；旧目标/任务状态同样只读；写入 HTTP 409；后台 Timer/Budget/Outbox 在 `CoreService.isReadOnly()` 时跳过 tick，不再反复写入报错。
+- 回滚：`data.rollback` owner 维护命令与既有设置-诊断页“维护操作”卡片内条件入口；仅在迁移后无业务提交、仅允许启动 `timer.reconciled` 审计事件、Outbox/Timer 未变化且未发生压缩时可用；恢复原始记录并进入只读。
+- 诊断页在既有“维护操作”卡片内显示“数据版本：聚合 v3 / 存储 v2 / 读写/只读”、迁移状态、备份可用性与条件回滚入口；没有新增页面、页签或导航。
+- 事件信封新增 `schemaVersion: 1`；缺失该字段的旧事件按 v1 重放；当前读取器拒绝事件 schema 高于 v1 的提交。
+
+## 单元测试与静态检查
+
+`pnpm run check` 通过。`pnpm test` 共 **168 项通过**：
+
+- `tests/migration.test.mjs` 10 项：v2→v3 迁移保留策略/暂停/活动运行；v1→v3 两步迁移；备份写入失败不重写聚合；v4 只读与写入拒绝；无新提交回滚；新提交后回滚拒绝；备份摘要不匹配/缺失拒绝；启动 `timer.reconciled` 审计事件仍允许回滚；中断的 `in_progress` 记录在下次打开补全；新事件携带 schemaVersion 且旧事件可重放；旧目标/任务未来版本只读。
+- `tests/http.test.mjs` 新增 1 项：`schema_too_new` 在 core 命令与旧目标写入上映射 HTTP 409。
+- 其余 157 项保持通过。
+
+## 真实 DSH 演练
+
+运行 `node tests-e2e/m3-4/run.mjs --keep --out tests-e2e/m3-4/evidence/m3-4-upgrade-evidence.json`，隔离 profile `next-m34`、临时 `DSH_HOME`、无模型调用、loopback HTTP。旧插件为 commit `c2b52a9`，通过 `git archive` 展开并链接当前依赖；升级/回滚通过替换 profile link 并重启 DSH 模拟。
+
+**结果：29 / 29 检查通过**，无 pageerror、无 console error，证据见 `tests-e2e/m3-4/evidence/m3-4-upgrade-evidence.json`。关键数据：
+
+| 阶段 | revision / lastSeq | 关键结果 |
+|---|---|---|
+| 旧版本写入 | 7 / 8 | 聚合 v2、事件 8 条均无 schemaVersion；手动分派策略、暂停、就绪项、门禁项（waiting_human）与 1 个 open gate 异常写入；无迁移记录/备份 |
+| 升级到当前版本 | 8 / 9 | 状态、策略、暂停、工作项、目标与门禁异常保持不变；启动定时器对账追加 1 条 `timer.reconciled`；聚合 v3/`eventSchemaVersion: 1`；旧 8 条事件保留且无 schemaVersion，新事件带 schemaVersion 1；备份 raw 为 v2；迁移记录 complete、步骤含 `aggregate.v2-to-v3`、备份摘要匹配；诊断 `dataVersion` 为聚合/存储 v3、读写、迁移完成、备份可用、可回滚；1440 与 390 诊断页显示数据版本且无横向溢出，回滚入口可见，页签仍 3 个、设置分类仍 3 个 |
+| 诊断页回滚 | 7 / 8 | 点击“回滚迁移”并确认后页面显示存储 v2、只读，回滚入口消失；诊断 `read_only/rolled_back`；当前版本 owner 写入 HTTP 409 `read_only`；存储恢复为原始 v2 记录且迁移记录 rolled_back |
+| 旧版本继续使用 | 9 / 10 | 切回旧插件后状态保持；旧插件成功写入新目标，存储仍为 v2、新事件无 schemaVersion |
+| 再次升级 | 11 / 12 | 再次迁移 v2→v3；新备份包含旧插件写入的目标；当前版本写入使用 schemaVersion 1 |
+| 未来版本 v4 | 11 / 12（只读） | 手动把聚合版本改为 4 后重启：只读加载，诊断 `read_only/schema_too_new`、存储 v4；owner 写入 HTTP 409 `schema_too_new`；lastSeq 与 v4 存储未被改写；插件日志无 `timer tick failed` 重复错误 |
+
+截图：
+
+- [桌面诊断页：数据版本 v3 与回滚入口](settings-m3-4-data-version.png)
+- [移动端 390px：数据版本与回滚入口](settings-m3-4-data-version-mobile.png)
+- [诊断页回滚后：存储 v2 只读](settings-m3-4-rollback.png)
+
+## 边界与限制
+
+- 真实 DSH 场景没有启动模型执行运行；活动 Run 的迁移保持由 `tests/migration.test.mjs` 的 v2 活动运行夹具覆盖。跨版本升级不重置策略/暂停由真实 DSH 验证。
+- 未来版本 v4 通过把 v3 记录版本号改为 4 模拟；只读加载依赖未来版本仍保留可读的 `snapshot`；没有真实 v4 插件。
+- 插件内回滚仅迁移后无业务提交时可用（允许启动 `timer.reconciled` 审计事件）；任何其它提交、预算采样、Outbox/Timer 变化或事件压缩后都需要用 DSH_HOME 备份恢复。
+- 迁移前备份只在同一个核心存储域内按项目保存，不是 DSH_HOME 级备份，也不包含会话文件、旧目标/任务状态或其它插件。
+- 插件内回滚后当前进程保持只读；若继续用当前版本重启，会重新迁移 v2 数据。要退回上一版本，需回滚后停止 DSH 并切换上一版本插件；旧版本插件本身没有未来版本只读守卫，直接读取 v3 会加载失败。
+- 真实 DSH 升级以替换 profile link 并重启模拟；GitHub Release 的一键升级与回滚链路留给 M3-6。
+- 旧目标/任务状态仍为 v1，没有新数据迁移；未来更高版本仅做只读降级。事件类型未知（未提高聚合版本）时当前 reducer 仍会拒绝，不会静默跳过。
+
+## 结论
+
+M3-4 已完成：插件具备明确的数据版本、启动前迁移、迁移前备份、可审计迁移记录、条件回滚与更高版本只读降级；跨版本升级、回滚、旧版本继续写入、再次升级与 v4 只读在真实 DSH 中通过 29/29 检查，单测 168 项通过。下一步为 M3-5 多项目并发隔离与长期运行文档。

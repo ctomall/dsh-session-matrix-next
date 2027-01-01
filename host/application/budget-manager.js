@@ -132,6 +132,7 @@ export class BudgetManager {
   async sample() {
     this.lastError = null
     try {
+      if (typeof this.core.isReadOnly === 'function' && this.core.isReadOnly()) return false
       const view = await this.core.bootstrap()
       if (view.project === null) return false
       if (view.budget?.day !== this.clock().slice(0, 10)) {

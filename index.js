@@ -84,6 +84,7 @@ export async function apply(ctx) {
       notifications,
       commandRateLimit: limits.commandRateLimit,
       maxPendingCommands: limits.maxPendingCommands,
+      pluginVersion: CURRENT_VERSION,
     })
     await core.open()
     const upgrader = new UpdateManager({

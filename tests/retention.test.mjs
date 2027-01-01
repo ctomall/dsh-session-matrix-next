@@ -276,7 +276,7 @@ test('safe compaction base never splits one command batch and legacy v1 aggregat
   storage.replaceRaw(legacy)
 
   const recovered = recoverProjectAggregate(storage.peek())
-  assert.equal(recovered.schemaVersion, 2)
+  assert.equal(recovered.schemaVersion, 3)
   assert.equal(recovered.baseSeq, 0)
   assert.equal(recovered.baseSnapshot, null)
   assert.equal(recovered.snapshot.objectives.objective_legacy.title, 'Goal objective_legacy')
@@ -287,7 +287,7 @@ test('safe compaction base never splits one command batch and legacy v1 aggregat
   const opened = await upgraded.open()
   assert.equal(opened.snapshot.objectives.objective_legacy.title, 'Goal objective_legacy')
   const next = await upgraded.commit({ events: [objectiveEvent(3, 'objective_after_upgrade')] })
-  assert.equal(next.aggregate.schemaVersion, 2)
+  assert.equal(next.aggregate.schemaVersion, 3)
   assert.equal(next.aggregate.events.length, 3)
 })
 

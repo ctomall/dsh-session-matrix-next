@@ -5,6 +5,7 @@ import { getCommandDefinition, generateId } from './commands.js'
 import { planDeliveryReconciliation } from './maintenance.js'
 import { buildExceptionNotification } from './notifications.js'
 import { describeError } from '../infra/structured-log.js'
+import { EVENT_SCHEMA_VERSION } from '../infra/data-version.js'
 import {
   applyEvents,
   budgetStatus,
@@ -471,6 +472,14 @@ function maintenanceLogSummary(type, result) {
       requeued: result.requeued ?? null,
     }
   }
+  if (type === 'data.rollback') {
+    return {
+      rolledBack: result.rolledBack ?? null,
+      fromVersion: result.fromVersion ?? null,
+      toVersion: result.toVersion ?? null,
+      readOnly: result.readOnly ?? null,
+    }
+  }
   return {}
 }
 
@@ -743,6 +752,9 @@ export class ProjectActor {
       if (plan.effectUpdates.length > 0) await this.store.updateEffects(plan.effectUpdates)
       return plan.summary
     }
+    if (command.type === 'data.rollback') {
+      return this.store.rollbackMigration({ reason: 'owner' })
+    }
     throw new CommandError('unknown_command', '未知维护命令：' + command.type)
   }
 
@@ -793,6 +805,7 @@ export class ProjectActor {
       projectId: this.store.projectId,
       seq: aggregate.lastSeq + offset + index + 1,
       type: spec.type,
+      schemaVersion: EVENT_SCHEMA_VERSION,
       payload: structuredClone(spec.payload),
       actor: structuredClone(actor),
       at: now,

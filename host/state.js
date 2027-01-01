@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { LEGACY_STATE_SCHEMA_VERSION } from './infra/data-version.js'
 
 export const DOMAIN_NAME = 'dsh_session_matrix_next'
 export const STATE_KEY = 'current'
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = LEGACY_STATE_SCHEMA_VERSION
 
 export const LIMITS = {
   maxGoals: 200,
@@ -13,10 +14,11 @@ export const LIMITS = {
 }
 
 export class PluginError extends Error {
-  constructor(code, message) {
+  constructor(code, message, details) {
     super(message)
     this.name = 'PluginError'
     this.code = code
+    if (details !== undefined) this.details = details
   }
 }
 
@@ -136,6 +138,7 @@ export class StateStore {
     this.domain = null
     this.table = null
     this.value = emptyState()
+    this.readOnly = null
     this.queue = Promise.resolve()
   }
 
@@ -148,14 +151,39 @@ export class StateStore {
       },
     })
     this.table = this.domain.table('state')
-    this.value = sanitizeState(this.table.get(STATE_KEY))
+    const raw = this.table.get(STATE_KEY)
+    const storedVersion = Number.isSafeInteger(raw?.schemaVersion) ? raw.schemaVersion : SCHEMA_VERSION
+    this.value = sanitizeState(raw)
+    this.readOnly = storedVersion > SCHEMA_VERSION
+      ? {
+          reason: 'schema_too_new',
+          storedVersion,
+          supportedVersion: SCHEMA_VERSION,
+        }
+      : null
   }
 
   snapshot() {
     return structuredClone(this.value)
   }
 
+  dataVersionInfo() {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      storedSchemaVersion: this.readOnly?.storedVersion ?? SCHEMA_VERSION,
+      mode: this.readOnly === null ? 'read_write' : 'read_only',
+      readOnlyReason: this.readOnly?.reason ?? null,
+    }
+  }
+
   async mutate(mutator) {
+    if (this.readOnly !== null) {
+      throw new PluginError(
+        'schema_too_new',
+        '目标与任务数据由更高版本插件写入（v' + this.readOnly.storedVersion + '，当前支持 v' + this.readOnly.supportedVersion + '），当前处于只读模式，已拒绝写入。',
+        { ...this.readOnly },
+      )
+    }
     const run = this.queue.then(async () => {
       const next = mutator(structuredClone(this.value))
       next.revision = (this.value.revision ?? 0) + 1

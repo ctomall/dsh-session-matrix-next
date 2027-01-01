@@ -853,6 +853,8 @@ window.__ModuleLoader__.load({
       .smn-diag-confirm { margin-top: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); }
       .smn-diag-confirm-copy { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }
       .smn-diag-confirm-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+      .smn-diag-data-version { margin: 0 0 12px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); }
+      .smn-diag-data-version-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; font-weight: 500; overflow-wrap: anywhere; }
       .smn-diag-policy { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-diag-timeline { margin-top: 12px; }
       .smn-diag-metrics { margin-top: 12px; }
@@ -2141,6 +2143,41 @@ window.__ModuleLoader__.load({
       },
     ]
 
+    const DATA_ROLLBACK_ACTION = {
+      type: 'data.rollback',
+      label: '回滚迁移',
+      desc: '恢复迁移前备份；仅在迁移后尚无新提交时可用，回滚后当前版本进入只读。',
+      confirm: '确认回滚迁移？将恢复迁移前备份并进入只读；请随后切换到上一版本插件再重启，若继续用当前版本重启会重新迁移。',
+    }
+
+    function describeDataVersion(value) {
+      if (!value) return null
+      const stored = value.storedAggregateVersion ?? value.aggregateSchemaVersion
+      const parts = ['数据版本：聚合 v' + value.aggregateSchemaVersion]
+      if (stored !== value.aggregateSchemaVersion) parts.push('存储 v' + stored)
+      parts.push(value.mode === 'read_only' ? '只读' : '读写')
+      const details = []
+      if (value.mode === 'read_only') {
+        details.push(value.readOnlyReason === 'schema_too_new'
+          ? '数据由更高版本插件写入，写入已拒绝；请使用匹配版本'
+          : value.readOnlyReason === 'rolled_back'
+            ? '已回滚迁移，请切换到上一版本插件后重启'
+            : '当前只读')
+      }
+      if (value.migration) {
+        const migration = value.migration
+        details.push(migration.status === 'rolled_back'
+          ? '迁移 v' + migration.fromVersion + ' → v' + migration.toVersion + ' 已回滚'
+          : '迁移 v' + migration.fromVersion + ' → v' + migration.toVersion + (migration.status === 'complete' ? ' 已完成' : ' 进行中'))
+      } else {
+        details.push('尚未发生数据迁移')
+      }
+      if (value.rollback?.available) details.push('可在插件内回滚到迁移前备份（仅限迁移后只有启动对账审计事件）')
+      else if (value.migration?.status === 'complete') details.push('迁移后已有新提交时需从 DSH_HOME 备份恢复')
+      if (value.backupAvailable) details.push('迁移备份可用')
+      return { line: parts.join(' · '), help: details.join('。') + '。' }
+    }
+
     function describeMaintenance(type, result) {
       if (type === 'diagnostics.reconcile') {
         const parts = ['检查 ' + (result?.checked ?? 0) + ' 项']
@@ -2158,6 +2195,9 @@ window.__ModuleLoader__.load({
           return '保留策略已刷新：压缩 ' + (result?.droppedEvents ?? 0) + ' 条事件，保留 ' + (result?.retainedEvents ?? 0) + ' 条。'
         }
         return '保留策略已刷新：' + (result?.retainedEvents ?? 0) + ' 条事件均保留。'
+      }
+      if (type === 'data.rollback') {
+        return '迁移已回滚：数据恢复到 v' + (result?.toVersion ?? '?') + '，当前版本进入只读；请切换到上一版本插件后重启。'
       }
       return '维护操作完成。'
     }
@@ -2292,15 +2332,24 @@ window.__ModuleLoader__.load({
                   h('p', { className: 'smn-diagnostics-error-message' }, entry.message))))
             : h('p', { className: 'smn-diag-card-empty' }, '没有记录到错误；不显示会话正文。'))
 
-        const pendingAction = DIAGNOSTIC_ACTIONS.find(action => action.type === confirmAction) ?? null
+        const dataVersion = describeDataVersion(data.dataVersion)
+        const availableActions = data.dataVersion?.rollback?.available
+          ? [...DIAGNOSTIC_ACTIONS, DATA_ROLLBACK_ACTION]
+          : DIAGNOSTIC_ACTIONS
+        const pendingAction = availableActions.find(action => action.type === confirmAction) ?? null
         const maintenanceCard = h('section', { className: 'smn-diag-card', 'aria-label': '维护操作' },
           h('div', { className: 'smn-diag-card-head' },
             h('h3', { className: 'smn-diag-card-title' },
               h(SettingsGlyph, { name: 'refresh' }),
               '维护操作'),
             h('span', { className: 'smn-diag-card-hint' }, '需 owner')),
+          dataVersion
+            ? h('div', { className: 'smn-diag-data-version' },
+                h('p', { className: 'smn-diag-data-version-title' }, dataVersion.line),
+                h('p', { className: 'smn-diagnostic-sub' }, dataVersion.help))
+            : null,
           h('div', { className: 'smn-diag-actions' },
-            DIAGNOSTIC_ACTIONS.map(action => h('div', { key: action.type, className: 'smn-diag-action' },
+            availableActions.map(action => h('div', { key: action.type, className: 'smn-diag-action' },
               h('div', { className: 'smn-diag-action-copy' },
                 h('div', { className: 'smn-diag-action-title' }, action.label),
                 h('p', { className: 'smn-diag-action-desc' }, action.desc)),
