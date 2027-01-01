@@ -342,8 +342,11 @@ window.__ModuleLoader__.load({
       return request
     }
 
-    async function loadSessionWork(sessionId) {
-      return request('/core/session-work?sessionId=' + encodeURIComponent(String(sessionId ?? '')))
+    async function loadSessionWork(sessionId, signal) {
+      return request(
+        '/core/session-work?sessionId=' + encodeURIComponent(String(sessionId ?? '')),
+        signal ? { signal } : {},
+      )
     }
 
     function sortByCreatedAt(items) {
@@ -568,6 +571,7 @@ window.__ModuleLoader__.load({
       .smn-task-form .smn-input { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 8px 12px; font-size: 12px; }
       .smn-task-form .smn-btn { min-height: 36px; flex: none; font-size: 12px; }
       .smn-empty { margin: 16px 0 0; padding: 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
+      .smn-empty-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
       .smn-foot { margin-top: 24px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
       .smn-loading { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
       .smn-wb { margin-top: 16px; }
@@ -1132,7 +1136,7 @@ window.__ModuleLoader__.load({
           }, '添加工作项')))
     }
 
-    function SeatPanel({ seats, sessions, sessionsLoading, sessionsError, busy, onBindSeat, onUpdateSeat }) {
+    function SeatPanel({ seats, sessions, sessionsLoading, sessionsError, busy, onBindSeat, onUpdateSeat, onRefresh }) {
       const [sessionId, setSessionId] = useState('')
       const [label, setLabel] = useState('')
       const [rolesText, setRolesText] = useState('member')
@@ -1188,8 +1192,24 @@ window.__ModuleLoader__.load({
                     + ' · 并发 ' + (seat.capacity?.maxRuns ?? 1)
                     + (failureLabel ? ' · ' + failureLabel : '')))
               }))
-          : h('p', { className: 'smn-wb-empty' }, '还没有席位。绑定一个普通 DSH 会话后，才能把工作项分派给它。'),
-        sessionsError ? h('div', { className: 'smn-error', role: 'alert' }, sessionsError) : null,
+          : sessionsLoading
+            ? h('p', { className: 'smn-wb-empty-line', role: 'status' }, '正在读取 DSH 会话…')
+            : sessionsError
+              ? null
+              : h('p', { className: 'smn-wb-empty' }, '还没有席位。绑定一个普通 DSH 会话后，才能把工作项分派给它。'),
+        sessionsError
+          ? h('div', { className: 'smn-error smn-session-error', role: 'alert' },
+              h('span', null, sessionsError),
+              h('button', {
+                className: 'smn-btn',
+                type: 'button',
+                disabled: busy || sessionsLoading,
+                onClick: onRefresh,
+              }, sessionsLoading ? '重试中…' : '重试'))
+          : null,
+        !sessionsLoading && !sessionsError && items.length > 0 && candidates.length === 0
+          ? h('p', { className: 'smn-wb-empty-line' }, '当前没有可绑定的普通会话：已有会话都已绑定，或会话带有父级/来源。')
+          : null,
         h('form', { className: 'smn-wb-stack-form', onSubmit: submit },
           h('select', {
             className: 'smn-select',
@@ -1298,6 +1318,7 @@ window.__ModuleLoader__.load({
 
       return h('form', { className: 'smn-wb-objective-form', onSubmit: submit },
         h('input', {
+          id: 'smn-objective-title',
           className: 'smn-input',
           value: title,
           maxLength: 160,
@@ -1344,7 +1365,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'smn-muted' }, '需要你决定的异常和门禁；处理后引擎会继续推进。')),
         h('span', { className: 'smn-wb-inbox-count' }, count === 0 ? '没有待处理' : count + ' 项待处理')),
       count === 0
-        ? h('p', { className: 'smn-wb-inbox-empty' }, '没有需要你处理的事项')
+        ? h('p', { className: 'smn-wb-inbox-empty' }, '没有需要你处理的事')
         : h('ul', { className: 'smn-wb-inbox-list' },
             exceptions.map((exception, index) => {
               const item = workItemsById.get(exception.workItemId)
@@ -1963,25 +1984,29 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         let cancelled = false
+        const controller = new AbortController()
         async function loadDiagnostics() {
           setLoading(true)
           try {
             const query = new URLSearchParams()
             query.set('limit', '100')
             if (itemId) query.set('itemId', itemId)
-            const fresh = await request('/core/diagnostics?' + query.toString())
+            const fresh = await request('/core/diagnostics?' + query.toString(), { signal: controller.signal })
             if (cancelled) return
             setData(fresh)
             setError('')
           } catch (failed) {
-            if (cancelled) return
+            if (cancelled || failed?.name === 'AbortError') return
             setError(friendlyFailure(failed, '无法读取诊断时间线，请检查 DSH 连接后重试。'))
           } finally {
             if (!cancelled) setLoading(false)
           }
         }
         void loadDiagnostics()
-        return () => { cancelled = true }
+        return () => {
+          cancelled = true
+          controller.abort()
+        }
       }, [revision, itemId, refreshKey])
 
       const meta = 'revision ' + revision + ' · 事件 ' + (data?.events?.total ?? '—') + (itemId ? ' · 已筛选' : '')
@@ -2315,7 +2340,7 @@ window.__ModuleLoader__.load({
       if (!core) {
         return h('div', { className: 'smn-wb' + (mobile ? ' smn-mobile' : '') },
           errorBlock,
-          loading ? h('div', { className: 'smn-loading' }, '正在读取工作台…') : null,
+          loading ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取工作台…') : null,
           !loading && !error ? h('div', { className: 'smn-wb-empty' }, '还没有可用的项目数据。') : null,
           error ? h('div', { className: 'smn-wb-actions' },
             h('button', { className: 'smn-btn', type: 'button', disabled: busy || loading, onClick: onRefresh }, '重试')) : null,
@@ -2406,6 +2431,7 @@ window.__ModuleLoader__.load({
         busy: controlsBusy,
         onBindSeat,
         onUpdateSeat,
+        onRefresh,
       })
       const createObjectivePanel = h('section', { className: 'smn-wb-panel', 'aria-label': '新建工作目标' },
         h('div', { className: 'smn-wb-panel-head' },
@@ -2429,7 +2455,20 @@ window.__ModuleLoader__.load({
         onAddWorkItem,
         onAssign,
       }))
-      const objectiveEmpty = h('div', { className: 'smn-wb-empty' }, '当前项目没有工作目标。先创建第一个目标，再为它添加工作项。')
+      const objectiveEmpty = h('div', { className: 'smn-wb-empty' },
+        h('span', null, '当前项目没有工作目标。先创建第一个目标，再为它添加工作项。'),
+        h('div', { className: 'smn-empty-actions' },
+          h('button', {
+            className: 'smn-btn',
+            type: 'button',
+            disabled: controlsBusy,
+            onClick: () => {
+              const input = document.getElementById('smn-objective-title')
+              if (!input) return
+              input.scrollIntoView({ block: 'center' })
+              input.focus()
+            },
+          }, '新建第一个目标')))
 
       const mobileWorkbenchView = h('div', { className: 'smn-mobile-view', 'data-mobile-view': 'workbench' },
         inboxPanel,
@@ -2956,7 +2995,16 @@ window.__ModuleLoader__.load({
                 onFocusHandled: () => setFocusWorkItemId(null),
               }))
           : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
-              error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,
+              error
+                ? h('div', { className: 'smn-error smn-session-error', role: 'alert' },
+                    h('span', null, error),
+                    h('button', {
+                      className: 'smn-btn',
+                      type: 'button',
+                      disabled: loading,
+                      onClick: () => void load(),
+                    }, loading ? '重试中…' : '重试'))
+                : null,
               notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
               h('section', { className: 'smn-card' },
                 h('div', { className: 'smn-card-head' },
@@ -2965,6 +3013,7 @@ window.__ModuleLoader__.load({
                     h('p', { className: 'smn-muted' }, '目标是要达成的结果，任务挂在目标下。点击任务状态可切换 待开始 / 进行中 / 已完成。'))),
                 h('form', { className: 'smn-goal-form', onSubmit: createGoal },
                   h('input', {
+                    id: 'smn-goal-title',
                     className: 'smn-input',
                     value: goalTitle,
                     maxLength: 160,
@@ -2983,8 +3032,23 @@ window.__ModuleLoader__.load({
                     onChange: event => setGoalNote(event.target.value),
                   }),
                   h('button', { className: 'smn-btn primary', type: 'submit', disabled: busy || !goalTitle.trim() }, busy ? '处理中…' : '创建目标'))),
-              loading && !state ? h('div', { className: 'smn-loading' }, '正在读取目标与任务…') : null,
-              !loading && state && goals.length === 0 ? h('div', { className: 'smn-empty' }, '还没有目标。创建第一个目标后，再在下面拆成任务。') : null,
+              loading && !state ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取目标与任务…') : null,
+              !loading && state && goals.length === 0
+                ? h('div', { className: 'smn-empty' },
+                    h('span', null, '还没有目标。创建第一个目标后，再拆成任务。'),
+                    h('div', { className: 'smn-empty-actions' },
+                      h('button', {
+                        className: 'smn-btn',
+                        type: 'button',
+                        disabled: busy,
+                        onClick: () => {
+                          const input = document.getElementById('smn-goal-title')
+                          if (!input) return
+                          input.scrollIntoView({ block: 'center' })
+                          input.focus()
+                        },
+                      }, '创建第一个目标')))
+                : null,
               goals.map(goal => h(GoalCard, {
                 key: goal.id,
                 goal,
@@ -3008,6 +3072,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         let cancelled = false
+        const controller = new AbortController()
         setData(null)
         setError('')
         setJoinError('')
@@ -3017,7 +3082,7 @@ window.__ModuleLoader__.load({
         setLoading(true)
         async function initial() {
           try {
-            const fresh = await loadSessionWork(sessionId)
+            const fresh = await loadSessionWork(sessionId, controller.signal)
             if (cancelled) return
             setData(fresh)
             if (!fresh.bound) {
@@ -3026,13 +3091,18 @@ window.__ModuleLoader__.load({
             }
             setError('')
           } catch (failed) {
-            if (!cancelled) setError(friendlyFailure(failed, '无法读取当前会话的工作，请检查 DSH 连接后重试。'))
+            if (!cancelled && failed?.name !== 'AbortError') {
+              setError(friendlyFailure(failed, '无法读取当前会话的工作，请检查 DSH 连接后重试。'))
+            }
           } finally {
             if (!cancelled) setLoading(false)
           }
         }
         void initial()
-        return () => { cancelled = true }
+        return () => {
+          cancelled = true
+          controller.abort()
+        }
       }, [sessionId])
 
       async function refresh() {
