@@ -16,7 +16,7 @@
 - **团队**新增独立页签，复用席位列表与会话绑定/容量维护；
 - **设置**的“新增约束/编辑约束”改为 v6 的右侧抽屉（手机底部 Sheet 样式）。
 
-剩余项已登记为 `原型对齐补充` 后续任务（面板任务 33–40、Timeline 的 `proto-remaining`）：其中收件箱处理抽屉与“稍后”、独立工作项详情页、团队选择会话/筛选/席位详情、工作台“全部项目”聚合、约束作用域扩展与文档预览、会话策略与自动轮换已完成并通过真实 DSH 26/26 检查；历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并分别重跑 29/29、21/21、22/22 通过；仍待继续的是任务 40 的最终验证与文档同步。差异与证据见 [原型对齐验证记录](docs/VERIFICATION-PROTO-ALIGNMENT.md)；验证脚本见 [tests-e2e/proto-alignment](tests-e2e/proto-alignment/README.md)。
+`原型对齐补充` 的 8 项后续任务（面板任务 33–40、Timeline 的 `proto-remaining`）已全部完成：收件箱处理抽屉与“稍后”、独立工作项详情页、团队选择会话/筛选/席位详情、工作台“全部项目”聚合、约束作用域扩展与文档预览、会话策略与自动新增席位/自动与手动换新会话、历史 e2e 更新、以及最终验证与文档同步。真实 DSH 原型对齐脚本 26/26、M3-4 29/29、M3-5 21/21、M3-6 22/22 全部通过；`pnpm test` 190 项通过、`pnpm run check` 通过；未创建新 Release，生产 profile 未改动。差异与证据见 [原型对齐验证记录](docs/VERIFICATION-PROTO-ALIGNMENT.md)；验证脚本见 [tests-e2e/proto-alignment](tests-e2e/proto-alignment/README.md)。
 
 ![v3 工作台](docs/proto-workbench-desktop.png)
 

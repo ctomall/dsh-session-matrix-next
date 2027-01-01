@@ -740,7 +740,7 @@
 1. 真实 DSH 1440×1000：工作台可切到“全部项目”，显示 6 个聚合 KPI、2 个项目状态和带 2 个项目标签的收件箱；“稍后”隐藏后刷新恢复；“处理”切换到所属项目并打开对应处理抽屉。
 2. 真实 DSH 390×844：工作台与目标流程仍无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
 3. 页面无 pageerror/console error；`pnpm test` 179 项通过，`pnpm run check` 通过；原型对齐脚本 21/21 通过。
-4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并重跑通过；仍待继续：任务 36 的自动轮换部分、40。
+4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并重跑通过；任务 36 的自动轮换也已完成。
 
 
 ## 原型剩余项第三批：约束作用域与文档预览（2027-01-01，面板任务 37）
@@ -761,7 +761,7 @@
 1. 真实 DSH 1440×1000：切换到 `deny` 时显示动作/路径输入；预览含“动作 write, apply_*”“路径 secrets/*”“任务类型 deploy”和工具守卫说明；切回 `guideline` 后填写 `AGENTS.md` / `sha256-demo-agent`，预览显示文档 path 与 hash；保存后 API 约束与列表均含 `taskTypes: ['deploy']` 和 `docRef`。
 2. 真实 DSH 390×844：工作台与目标流程无横向溢出；前 4 个 KPI 与隐藏右侧数据列保持。
 3. 页面无 pageerror/console error；`pnpm test` 182 项通过，`pnpm run check` 通过；原型对齐脚本 23/23 通过。
-4. 截图：`proto-rule-drawer-desktop.png`（含作用域、生效预览、文档 path/hash）。仍待继续：任务 36 的自动轮换部分、40。
+4. 截图：`proto-rule-drawer-desktop.png`（含作用域、生效预览、文档 path/hash）。任务 36 的自动轮换也已完成。
 
 
 
@@ -784,4 +784,12 @@
 1. 真实 DSH 1440×1000：策略页会话与成员字段（含可用的按工作项/按阶段选项）；对空闲席位手动“换新会话继续”创建真实新会话，`bindingEpoch=2`，旧会话进入历史；另建项目验证按工作项自动轮换：真实 DSH 创建新会话，旧会话入历史，工作项保持待分派（manual 模式，无模型调用）。
 2. 真实 DSH 390×844：工作台与目标流程无横向溢出；前 4 个 KPI 与隐藏右侧数据列规则保持。
 3. 页面无 pageerror/console error；`pnpm test` 190 项通过，`pnpm run check` 通过；原型对齐脚本 26/26 通过；单测覆盖自动新增席位、自动轮换门禁与 ProjectHub/Worker 行为。
-4. 新截图：`proto-team-rotate-session.png`。任务 36 已完成，仅余任务 40 最终验证与文档同步。
+4. 新截图：`proto-team-rotate-session.png`。任务 36 已完成。
+
+
+## 最终验证与文档同步（2027-01-01，面板任务 33–40 全部完成）
+
+- 真实 DSH 隔离环境：原型对齐脚本 26/26、M3-4 29/29、M3-5 21/21、M3-6 22/22 全部通过，均无 pageerror/console error。
+- `pnpm test` 190 项通过，`pnpm run check` 通过。
+- 证据与截图已刷新到 `docs/` 与 `tests-e2e/**/evidence/`；未创建新 Release（最新仍为 v0.1.1），生产 profile 的 `package.json` sha256 未变。
+- 任务 33–40、Timeline `proto-remaining` 与长期目标全部完成。
