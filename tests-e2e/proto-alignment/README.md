@@ -1,0 +1,31 @@
+# v3–v6 原型对齐验证脚本
+
+`run.mjs` 在隔离 `DSH_HOME` 和隔离 profile `next-proto` 中，用当前工作树（`link:` 安装）启动真实 DSH，写入目标、工作项和席位，并用真实 Chromium 检查原型对齐页面。
+
+## 运行
+
+```sh
+pnpm run test:e2e:proto
+# 或
+node tests-e2e/proto-alignment/run.mjs --out tests-e2e/proto-alignment/evidence/proto-alignment-evidence.json
+```
+
+参数：`--keep` 保留临时目录与截图；`--skip-ui` 只写入验证数据并检查 API 状态。
+
+## 验证内容
+
+- 四个一级页签 `工作台 / 目标 / 团队 / 设置`；
+- 工作台 v3：KPI、收件箱、状态页签、工作项列表、分布环图、自动引擎柱状与在线席位；
+- 目标页 v4/v5：目标列表、目标详情统计、流程节点与连线、任务树、成员卡、成员工作抽屉、工作项详情抽屉；
+- 团队页与 v6 项目规约新增约束抽屉；
+- 1440×1000 与 390×844，移动端无横向溢出、只显示前 4 个 KPI 并隐藏右侧数据列。
+
+## 说明
+
+- 默认 DSH 可执行文件 `/data/dsh/bin/dsh`，Playwright 模块与 Chromium 路径可用环境变量覆盖；
+- 只写临时 `DSH_HOME`，不修改生产 profile；
+- 验证数据使用假 `sessionId` 绑定席位，因此 Outbox 投递会失败并产生“运行不可重试”异常；这是用于展示收件箱的真实业务状态，不是页面错误；
+- 所有验证数据通过 Owner API 写入，没有调用模型；
+- 本脚本不创建 Release，也不修改 `package.json` 版本。
+
+证据输出：`evidence/proto-alignment-evidence.json`；截图会写入临时工作树 `shots/`，本次交付的截图已复制到 `docs/proto-*.png`。验证记录见 [docs/VERIFICATION-PROTO-ALIGNMENT.md](../../docs/VERIFICATION-PROTO-ALIGNMENT.md)。

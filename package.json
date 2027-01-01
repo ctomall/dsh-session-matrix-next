@@ -53,12 +53,13 @@
     }
   },
   "scripts": {
-    "check": "node --check index.js && node --check client.js && for f in host/*.js host/domain/*.js host/infra/*.js host/application/*.js host/adapters/*.js tests-support/*.mjs tests-e2e/m1-8/*.mjs tests-e2e/m1-8/probe/*.js tests-e2e/m3-2/*.mjs tests-e2e/m3-4/*.mjs tests-e2e/m3-5/*.mjs tests-e2e/m3-6/*.mjs; do node --check \"$f\"; done",
+    "check": "node --check index.js && node --check client.js && for f in host/*.js host/domain/*.js host/infra/*.js host/application/*.js host/adapters/*.js tests-support/*.mjs tests-e2e/m1-8/*.mjs tests-e2e/m1-8/probe/*.js tests-e2e/m3-2/*.mjs tests-e2e/m3-4/*.mjs tests-e2e/m3-5/*.mjs tests-e2e/m3-6/*.mjs tests-e2e/proto-alignment/*.mjs; do node --check \"$f\"; done",
     "test": "node --test tests/*.test.mjs",
     "test:e2e:m1-8": "node tests-e2e/m1-8/run.mjs",
     "test:e2e:m3-2": "node --expose-gc tests-e2e/m3-2/run.mjs",
     "test:e2e:m3-4": "node tests-e2e/m3-4/run.mjs",
     "test:e2e:m3-5": "node tests-e2e/m3-5/run.mjs",
-    "test:e2e:m3-6": "node tests-e2e/m3-6/run.mjs"
+    "test:e2e:m3-6": "node tests-e2e/m3-6/run.mjs",
+    "test:e2e:proto": "node tests-e2e/proto-alignment/run.mjs"
   }
 }

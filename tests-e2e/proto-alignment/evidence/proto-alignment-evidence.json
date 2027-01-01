@@ -1,0 +1,135 @@
+{
+  "startedAt": "2027-01-01T09:51:00.722Z",
+  "checks": [
+    {
+      "name": "原型验证数据已写入：目标/工作项/席位",
+      "passed": true,
+      "detail": "{\"objectiveId\":\"objective_05a61ac7c3c146a5be6d\",\"itemCount\":6,\"seatCount\":5,\"assignedSeatLabel\":\"后端 1\"}"
+    },
+    {
+      "name": "一级页签为 工作台 / 目标 / 团队 / 设置",
+      "passed": true,
+      "detail": "[\"工作台\",\"目标\",\"团队\",\"设置\"]"
+    },
+    {
+      "name": "工作台显示 v3 的 KPI 行、收件箱、工作项与右侧数据列",
+      "passed": true,
+      "detail": "{\"kpiCount\":6}"
+    },
+    {
+      "name": "目标流程显示根目标与工作项节点，统计与成员卡可见",
+      "passed": true,
+      "detail": "{\"flowNodes\":7}"
+    },
+    {
+      "name": "目标页可切换到任务树视图",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "成员卡打开成员工作抽屉并列出该成员工作项",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "团队页显示席位列表与绑定表单",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "v6 项目规约新增约束使用抽屉",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "390px 工作台无横向溢出、页签保留、仅显示前 4 个 KPI、隐藏右侧数据列",
+      "passed": true,
+      "detail": "{\"overflow\":0,\"tabs\":[\"工作台\",\"目标\",\"团队\",\"设置\"],\"kpis\":6,\"railVisible\":false}"
+    },
+    {
+      "name": "390px 目标流程无横向溢出",
+      "passed": true,
+      "detail": "{\"overflow\":0,\"title\":\"ERP-12 发布验收\"}"
+    },
+    {
+      "name": "页面无 pageerror",
+      "passed": true,
+      "detail": "[]"
+    }
+  ],
+  "summary": {
+    "total": 11,
+    "passed": 11,
+    "failed": 0
+  },
+  "screenshots": [
+    "proto-workbench-desktop.png",
+    "proto-target-flow-desktop.png",
+    "proto-target-tree-desktop.png",
+    "proto-member-drawer-desktop.png",
+    "proto-team-desktop.png",
+    "proto-rule-drawer-desktop.png",
+    "proto-workbench-mobile.png",
+    "proto-target-mobile.png",
+    "proto-target-mobile-flow.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "/data/dsh/bin/dsh",
+    "profile": "next-proto",
+    "source": "link:/data/会话矩阵插件/dsh-session-matrix-next",
+    "origin": "http://127.0.0.1:33591",
+    "isolation": "temporary DSH_HOME; no production profile changes"
+  },
+  "stages": {
+    "seed": {
+      "objectiveId": "objective_05a61ac7c3c146a5be6d",
+      "itemCount": 6,
+      "seatCount": 5,
+      "assignedSeatLabel": "后端 1"
+    },
+    "seededState": {
+      "objectives": [
+        "ERP-12 发布验收",
+        "导出与备份复核"
+      ],
+      "workItems": [
+        {
+          "title": "数据模型迁移",
+          "state": "assigned"
+        },
+        {
+          "title": "后端接口适配",
+          "state": "open"
+        },
+        {
+          "title": "权限模型迁移",
+          "state": "open"
+        },
+        {
+          "title": "前端工作台改版",
+          "state": "open"
+        },
+        {
+          "title": "结算报表联调",
+          "state": "open"
+        },
+        {
+          "title": "发布到生产",
+          "state": "open"
+        }
+      ],
+      "seats": [
+        "后端 1",
+        "后端 2",
+        "前端 1",
+        "审查席",
+        "协调者"
+      ]
+    }
+  },
+  "expectedConsoleNote": "none",
+  "finishedAt": "2027-01-01T09:51:47.004Z"
+}

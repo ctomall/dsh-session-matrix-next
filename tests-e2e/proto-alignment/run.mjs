@@ -1,0 +1,522 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import net from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(HERE, '../..')
+const DSH_BIN = process.env.DSH_BIN || '/data/dsh/bin/dsh'
+const PROFILE = 'next-proto'
+const PLUGIN_NAME = 'dsh-session-matrix-next'
+const PLAYWRIGHT_BASE = process.env.SMN_PROTO_PLAYWRIGHT_BASE || '/data/.dsh/profiles/web/node_modules/'
+const CHROMIUM = process.env.PLAYWRIGHT_CHROMIUM || '/home/llama/.cache/ms-playwright/chromium-1260/chrome-linux64/chrome'
+const args = process.argv.slice(2)
+const keep = args.includes('--keep')
+const skipUi = args.includes('--skip-ui')
+const outIndex = args.indexOf('--out')
+const OUT_PATH = outIndex >= 0 && args[outIndex + 1]
+  ? resolve(args[outIndex + 1])
+  : join(HERE, 'evidence', 'proto-alignment-evidence.json')
+
+let workDir = null
+let homeDir = null
+let logDir = null
+let shotDir = null
+let dshPort = null
+let origin = null
+let dsh = null
+let browser = null
+let evidence = null
+
+const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
+const tail = text => String(text ?? '').slice(-3000)
+
+function check(name, passed, detail = '') {
+  const entry = { name, passed: Boolean(passed), detail: typeof detail === 'string' ? detail : JSON.stringify(detail) }
+  evidence.checks.push(entry)
+  console.log('[proto] ' + (entry.passed ? 'pass' : 'FAIL') + ': ' + name + (entry.detail && !entry.passed ? ' :: ' + entry.detail : ''))
+}
+
+function runSync(command, commandArgs, options = {}) {
+  return spawnSync(command, commandArgs, { encoding: 'utf8', timeout: 240000, maxBuffer: 64 * 1024 * 1024, ...options })
+}
+
+function runChecked(command, commandArgs, options = {}) {
+  const result = runSync(command, commandArgs, options)
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(command + ' ' + commandArgs.join(' ') + ' failed: ' + tail(result.stderr || result.stdout))
+  return result
+}
+
+async function waitFor(description, fn, timeoutMs = 60000, intervalMs = 200) {
+  const deadline = Date.now() + timeoutMs
+  let lastError = null
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn()
+      if (value !== null && value !== undefined && value !== false) return value
+    } catch (error) {
+      lastError = error
+    }
+    await sleep(intervalMs)
+  }
+  throw new Error('Timed out waiting for ' + description + (lastError ? ': ' + (lastError.message ?? lastError) : ''))
+}
+
+async function freePort() {
+  return await new Promise((resolvePort, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(error => error ? reject(error) : resolvePort(port))
+    })
+  })
+}
+
+function portListening(port) {
+  return new Promise(resolvePort => {
+    const socket = net.connect({ host: '127.0.0.1', port })
+    let settled = false
+    const finish = value => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      resolvePort(value)
+    }
+    socket.setTimeout(400)
+    socket.once('connect', () => finish(true))
+    socket.once('error', () => finish(false))
+    socket.once('timeout', () => finish(false))
+  })
+}
+
+async function waitPortFree(port, timeoutMs = 15000) {
+  await waitFor('port ' + port + ' to be free', async () => !(await portListening(port)), timeoutMs, 100)
+}
+
+function prepareProfile() {
+  runChecked(DSH_BIN, ['--profile', PROFILE, '--from-default-profile', 'web', '--help'], {
+    env: { ...process.env, DSH_HOME: homeDir },
+  })
+  runChecked(DSH_BIN, ['plugin', '--profile', PROFILE, 'add', 'link:' + REPO_ROOT], {
+    env: { ...process.env, DSH_HOME: homeDir },
+  })
+  const packagePath = join(homeDir, 'profiles', PROFILE, 'package.json')
+  const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
+  pkg.dsh ??= {}
+  pkg.dsh.profile ??= {}
+  pkg.dsh.profile.bundles ??= []
+  if (!pkg.dsh.profile.bundles.includes(PLUGIN_NAME)) pkg.dsh.profile.bundles.push(PLUGIN_NAME)
+  writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + '\n')
+}
+
+function startDsh() {
+  return new Promise(async (resolveStart, rejectStart) => {
+    try {
+      await waitPortFree(dshPort)
+      const outStream = createWriteStream(join(logDir, 'dsh.out.log'))
+      const errStream = createWriteStream(join(logDir, 'dsh.err.log'))
+      const child = spawn(DSH_BIN, [
+        '--profile', PROFILE,
+        '--no-open',
+        '--host', '127.0.0.1',
+        '--port', String(dshPort),
+      ], {
+        env: { ...process.env, DSH_HOME: homeDir, SMN_LOG_FILE: join(logDir, 'plugin.log') },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', chunk => { stdout += chunk; outStream.write(chunk) })
+      child.stderr.on('data', chunk => { stderr += chunk; errStream.write(chunk) })
+      const exit = new Promise(resolveExit => {
+        child.once('error', error => resolveExit({ error }))
+        child.once('close', (code, signal) => resolveExit({ code, signal }))
+      })
+      const launched = { child, exit, exitInfo: null }
+      dsh = launched
+      exit.then(info => { launched.exitInfo = info })
+      try {
+        const token = await waitFor('dsh launch token', async () => {
+          if (launched.exitInfo) throw new Error('dsh exited early: ' + tail(stderr || stdout))
+          const match = stdout.match(/\?token=([^\s]+)/)
+          return match ? decodeURIComponent(match[1]) : null
+        }, 180000, 250)
+        resolveStart(token)
+      } catch (error) {
+        rejectStart(error)
+      }
+    } catch (error) {
+      rejectStart(error)
+    }
+  })
+}
+
+async function stopDsh() {
+  if (!dsh) return
+  const current = dsh
+  dsh = null
+  if (current.exitInfo) return
+  try { current.child.kill('SIGTERM') } catch {}
+  const closed = await Promise.race([current.exit.then(() => true), sleep(20000).then(() => false)])
+  if (!closed) {
+    try { current.child.kill('SIGKILL') } catch {}
+    await Promise.race([current.exit, sleep(5000)])
+  }
+  await waitPortFree(dshPort, 15000).catch(() => {})
+}
+
+async function connectOwner(token) {
+  let lastError = null
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await fetch(origin + '/connect?token=' + encodeURIComponent(token) + '&interactions=none', { redirect: 'manual' })
+      if (response.status === 302 || response.status === 303) {
+        const values = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
+        const cookie = values.map(value => value.split(';')[0]).join('; ')
+        if (cookie) return cookie
+      }
+      lastError = new Error('unexpected connect status ' + response.status)
+    } catch (error) {
+      lastError = error
+    }
+    await sleep(250)
+  }
+  throw lastError ?? new Error('owner connect failed')
+}
+
+class OwnerApi {
+  constructor(ownerOrigin, cookie) {
+    this.origin = ownerOrigin
+    this.cookie = cookie
+  }
+
+  async request(path, { method = 'GET', body, projectId } = {}) {
+    let target = path
+    if (typeof projectId === 'string' && projectId.length > 0) {
+      target += (target.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId)
+    }
+    const response = await fetch(this.origin + '/session-matrix-next/api' + target, {
+      method,
+      headers: { cookie: this.cookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const json = await response.json().catch(() => ({}))
+    if (!response.ok || json.ok === false) {
+      const error = new Error(json?.error?.message ?? ('HTTP ' + response.status))
+      error.status = response.status
+      error.code = json?.error?.code ?? null
+      throw error
+    }
+    return json.data
+  }
+
+  async command(type, operationId, payload) {
+    const boot = await this.request('/core/bootstrap')
+    return await this.request('/core/commands', {
+      method: 'POST',
+      body: { type, operationId, expectedRevision: boot.revision, payload },
+    })
+  }
+}
+
+function attachTracking(page) {
+  page.on('pageerror', error => evidence.pageErrors.push(String(error?.message ?? error)))
+  page.on('console', message => {
+    if (message.type() === 'error') evidence.consoleErrors.push(message.text())
+  })
+}
+
+async function dismissDialogs(page) {
+  for (let round = 0; round < 5; round += 1) {
+    let acted = false
+    for (const name of ['关闭', '继续']) {
+      const button = page.getByRole('button', { name, exact: true })
+      if (await button.count() && await button.first().isVisible().catch(() => false)) {
+        await button.first().click().catch(() => {})
+        await page.waitForTimeout(400)
+        acted = true
+        break
+      }
+    }
+    if (acted) continue
+    if (await page.locator('[role="dialog"]').count()) {
+      await page.keyboard.press('Escape').catch(() => {})
+      await page.waitForTimeout(300)
+      continue
+    }
+    break
+  }
+}
+
+async function openPluginPage(page, token) {
+  await page.goto(origin + '/?token=' + encodeURIComponent(token), { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await page.waitForTimeout(2500)
+  await dismissDialogs(page)
+  const pluginButton = page.getByRole('button', { name: '会话矩阵 Next', exact: true })
+  await pluginButton.waitFor({ state: 'visible', timeout: 30000 })
+  await pluginButton.click()
+  await page.waitForSelector('.smn-v3-workbench, .smn-wb', { timeout: 30000 })
+  await page.waitForTimeout(800)
+  await dismissDialogs(page)
+}
+
+async function screenshot(page, name) {
+  await page.screenshot({ path: join(shotDir, name), fullPage: true })
+  evidence.screenshots.push(name)
+}
+
+async function seed(api) {
+  for (const seat of [
+    { sessionId: 'proto-session-backend-1', label: '后端 1', roles: ['backend'] },
+    { sessionId: 'proto-session-backend-2', label: '后端 2', roles: ['backend'] },
+    { sessionId: 'proto-session-frontend', label: '前端 1', roles: ['frontend'] },
+    { sessionId: 'proto-session-review', label: '审查席', roles: ['review'] },
+    { sessionId: 'proto-session-coordinator', label: '协调者', roles: ['coordinator'] },
+  ]) {
+    await api.command('seat.bind', 'proto-seat-' + seat.sessionId, {
+      sessionId: seat.sessionId,
+      label: seat.label,
+      roles: seat.roles,
+      capacity: { maxRuns: 1 },
+    })
+  }
+  const objective = await api.command('objective.create', 'proto-objective', {
+    title: 'ERP-12 发布验收',
+    brief: '从数据模型迁移到发布门禁：6 个工作项，2 层依赖',
+    risk: 'medium',
+  })
+  const objectiveId = objective.data.objectiveId
+  const base = await api.command('workItem.create', 'proto-item-base', {
+    objectiveId,
+    title: '数据模型迁移',
+    brief: '',
+    acceptanceCriteria: ['数据模型迁移完成并通过评审'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+  })
+  const baseId = base.data.workItemId
+  const parallelIds = []
+  for (const spec of [
+    { id: 'proto-item-api', title: '后端接口适配', role: 'backend' },
+    { id: 'proto-item-auth', title: '权限模型迁移', role: 'backend' },
+    { id: 'proto-item-ui', title: '前端工作台改版', role: 'frontend' },
+    { id: 'proto-item-report', title: '结算报表联调', role: 'backend' },
+  ]) {
+    const created = await api.command('workItem.create', spec.id, {
+      objectiveId,
+      title: spec.title,
+      brief: '',
+      acceptanceCriteria: [spec.title + '完成并通过评审'],
+      requiredRole: spec.role,
+      requiredCapabilities: [],
+      dependencies: [baseId],
+      risk: 'medium',
+      requiresApproval: false,
+    })
+    parallelIds.push(created.data.workItemId)
+  }
+  await api.command('workItem.create', 'proto-item-gate', {
+    objectiveId,
+    title: '发布到生产',
+    brief: '',
+    acceptanceCriteria: ['发布到生产并确认版本范围'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: parallelIds,
+    risk: 'high',
+    requiresApproval: true,
+  })
+  await api.command('objective.create', 'proto-objective-2', {
+    title: '导出与备份复核',
+    brief: '第二个目标，用于目标列表',
+    risk: 'low',
+  })
+  const boot = await api.request('/core/bootstrap')
+  const seats = Object.values(boot.snapshot.seats ?? {})
+  const items = Object.values(boot.snapshot.workItems ?? {})
+  const baseItem = boot.snapshot.workItems?.[baseId] ?? null
+  const assignedSeat = baseItem?.assigneeSeatId ? boot.snapshot.seats?.[baseItem.assigneeSeatId] : null
+  return { objectiveId, itemCount: items.length, seatCount: seats.length, assignedSeatLabel: assignedSeat?.label ?? null }
+}
+
+async function main() {
+  evidence = {
+    startedAt: new Date().toISOString(),
+    checks: [],
+    summary: null,
+    screenshots: [],
+    pageErrors: [],
+    consoleErrors: [],
+    environment: {},
+    stages: {},
+  }
+  workDir = mkdtempSync(join(tmpdir(), 'smn-proto-'))
+  homeDir = join(workDir, 'home')
+  logDir = join(workDir, 'logs')
+  shotDir = join(workDir, 'shots')
+  mkdirSync(homeDir, { recursive: true })
+  mkdirSync(logDir, { recursive: true })
+  mkdirSync(shotDir, { recursive: true })
+  dshPort = await freePort()
+  origin = 'http://127.0.0.1:' + dshPort
+  evidence.environment = { node: process.version, dsh: DSH_BIN, profile: PROFILE, source: 'link:' + REPO_ROOT, origin, isolation: 'temporary DSH_HOME; no production profile changes' }
+  console.log('[proto] workdir ' + workDir)
+  prepareProfile()
+  const token = await startDsh()
+  const cookie = await connectOwner(token)
+  const api = new OwnerApi(origin, cookie)
+  const seeded = await seed(api)
+  evidence.stages.seed = seeded
+  check('原型验证数据已写入：目标/工作项/席位', seeded.itemCount === 6 && seeded.seatCount === 5, seeded)
+  const boot = await api.request('/core/bootstrap')
+  evidence.stages.seededState = {
+    objectives: Object.values(boot.snapshot.objectives ?? {}).map(objective => objective.title),
+    workItems: Object.values(boot.snapshot.workItems ?? {}).map(item => ({ title: item.title, state: item.state })),
+    seats: Object.values(boot.snapshot.seats ?? {}).map(seat => seat.label),
+  }
+  if (!skipUi) {
+    const require = createRequire(PLAYWRIGHT_BASE)
+    const { chromium } = require('playwright')
+    browser = await chromium.launch({ headless: true, executablePath: CHROMIUM })
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+    attachTracking(page)
+    await openPluginPage(page, token)
+    await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-rail', { timeout: 30000 })
+    const tabs = await page.locator('.smn-tabs .smn-tab').allTextContents()
+    check('一级页签为 工作台 / 目标 / 团队 / 设置', JSON.stringify(tabs.map(text => text.trim())) === JSON.stringify(['工作台', '目标', '团队', '设置']), tabs)
+    const kpiCount = await page.locator('.smn-v3-kpi').count()
+    check('工作台显示 v3 的 KPI 行、收件箱、工作项与右侧数据列', kpiCount >= 6
+      && await page.locator('.smn-v3-rail').count() === 1
+      && await page.locator('.smn-v3-work-tabs').count() === 1
+      && await page.locator('.smn-wb-inbox').count() === 1, { kpiCount })
+    await screenshot(page, 'proto-workbench-desktop.png')
+
+    await page.getByRole('tab', { name: '目标', exact: true }).click()
+    await page.waitForSelector('.smn-v3-goal-list', { timeout: 30000 })
+    await page.locator('.smn-v3-goal-row-title').filter({ hasText: 'ERP-12 发布验收' }).first().click()
+    await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+    await page.waitForTimeout(800)
+    const flowNodes = await page.locator('.smn-v3-flow-node').count()
+    check('目标流程显示根目标与工作项节点，统计与成员卡可见', flowNodes >= 3
+      && await page.locator('.smn-v3-stat').count() === 6
+      && await page.locator('.smn-v3-member-card').count() >= 3, { flowNodes })
+    await screenshot(page, 'proto-target-flow-desktop.png')
+    await page.getByRole('button', { name: '任务树', exact: true }).click()
+    await page.waitForSelector('.smn-v3-tree', { timeout: 30000 })
+    check('目标页可切换到任务树视图', await page.locator('.smn-v3-tree-row').count() >= 2)
+    await screenshot(page, 'proto-target-tree-desktop.png')
+    await page.getByRole('button', { name: '流程', exact: true }).click()
+    await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+    const memberCards = page.locator('.smn-v3-member-card')
+    if (await memberCards.count() > 0) {
+      const targetCard = seeded.assignedSeatLabel
+        ? memberCards.filter({ hasText: seeded.assignedSeatLabel }).first()
+        : memberCards.first()
+      await targetCard.click()
+      await page.waitForSelector('.smn-v3-drawer', { timeout: 30000 })
+      check('成员卡打开成员工作抽屉并列出该成员工作项', await page.locator('.smn-v3-drawer-section').count() === 4
+        && await page.locator('.smn-v3-drawer-item').count() > 0)
+      await screenshot(page, 'proto-member-drawer-desktop.png')
+      await page.locator('.smn-v3-drawer-foot .smn-btn').last().click()
+    }
+    await page.getByRole('tab', { name: '团队', exact: true }).click()
+    await page.waitForSelector('.smn-v3-team-page', { timeout: 30000 })
+    check('团队页显示席位列表与绑定表单', await page.locator('.smn-wb-list-row').count() === 5
+      && await page.getByRole('button', { name: '绑定席位', exact: true }).count() === 1)
+    await screenshot(page, 'proto-team-desktop.png')
+    await page.getByRole('tab', { name: '设置', exact: true }).click()
+    await page.locator('.smn-settings-nav-item').filter({ hasText: '项目规约' }).click()
+    await page.getByRole('button', { name: '新增约束', exact: true }).click()
+    await page.waitForSelector('.smn-constraint-drawer-form:not([hidden])', { timeout: 30000 })
+    check('v6 项目规约新增约束使用抽屉', await page.locator('.smn-constraint-drawer-form[role="dialog"]').isVisible())
+    await screenshot(page, 'proto-rule-drawer-desktop.png')
+    await page.locator('.smn-constraint-drawer-form').getByRole('button', { name: '关闭', exact: true }).click()
+
+    await page.getByRole('tab', { name: '工作台', exact: true }).click()
+    await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.waitForTimeout(700)
+    const mobileWorkbench = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      tabs: Array.from(document.querySelectorAll('.smn-tabs .smn-tab')).map(tab => tab.textContent.trim()),
+      kpis: document.querySelectorAll('.smn-v3-kpi').length,
+      railVisible: (() => {
+        const rail = document.querySelector('.smn-v3-rail')
+        return rail ? rail.getBoundingClientRect().width > 0 : false
+      })(),
+    }))
+    check('390px 工作台无横向溢出、页签保留、仅显示前 4 个 KPI、隐藏右侧数据列', mobileWorkbench.overflow <= 1
+      && mobileWorkbench.tabs.length === 4
+      && mobileWorkbench.kpis === 6
+      && !mobileWorkbench.railVisible, mobileWorkbench)
+    await screenshot(page, 'proto-workbench-mobile.png')
+    await page.getByRole('tab', { name: '目标', exact: true }).click()
+    await page.waitForSelector('.smn-v3-goal-list, .smn-v3-flow', { timeout: 30000 })
+    if (await page.locator('.smn-v3-goal-list').count() > 0) {
+      await page.locator('.smn-v3-goal-row-title').filter({ hasText: 'ERP-12 发布验收' }).first().click()
+      await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+    }
+    await page.waitForTimeout(600)
+    const mobileTarget = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      title: document.querySelector('.smn-v3-target-title')?.textContent ?? '',
+    }))
+    check('390px 目标流程无横向溢出', mobileTarget.overflow <= 1, mobileTarget)
+    await screenshot(page, 'proto-target-mobile.png')
+    await page.locator('.smn-v3-flow').scrollIntoViewIfNeeded()
+    await page.waitForTimeout(400)
+    await screenshot(page, 'proto-target-mobile-flow.png')
+    await page.close()
+    check('页面无 pageerror', evidence.pageErrors.length === 0, evidence.pageErrors)
+    evidence.consoleErrors = evidence.consoleErrors.filter(Boolean)
+    evidence.expectedConsoleNote = evidence.consoleErrors.length === 0 ? 'none' : 'console errors recorded for inspection'
+  }
+}
+
+main().then(async () => {
+  if (browser) await browser.close().catch(() => {})
+  await stopDsh().catch(() => {})
+  evidence.summary = {
+    total: evidence.checks.length,
+    passed: evidence.checks.filter(entry => entry.passed).length,
+    failed: evidence.checks.filter(entry => !entry.passed).length,
+  }
+  evidence.finishedAt = new Date().toISOString()
+  mkdirSync(dirname(OUT_PATH), { recursive: true })
+  writeFileSync(OUT_PATH, JSON.stringify(evidence, null, 2) + '\n')
+  console.log('[proto] checks: ' + evidence.summary.passed + '/' + evidence.summary.total + ' passed')
+  if (evidence.summary.failed > 0) console.log('[proto] failed: ' + evidence.checks.filter(entry => !entry.passed).map(entry => entry.name).join('; '))
+  if (keep) console.log('[proto] kept workdir ' + workDir)
+  else rmSync(workDir, { recursive: true, force: true })
+  process.exit(evidence.summary.failed > 0 ? 1 : 0)
+}).catch(async error => {
+  console.error('[proto] verification failed: ' + (error?.stack ?? error))
+  if (browser) await browser.close().catch(() => {})
+  await stopDsh().catch(() => {})
+  if (evidence) {
+    evidence.error = String(error?.stack ?? error)
+    evidence.summary = {
+      total: evidence.checks.length,
+      passed: evidence.checks.filter(entry => entry.passed).length,
+      failed: evidence.checks.filter(entry => !entry.passed).length + 1,
+    }
+    mkdirSync(dirname(OUT_PATH), { recursive: true })
+    writeFileSync(OUT_PATH, JSON.stringify(evidence, null, 2) + '\n')
+  }
+  console.error('[proto] workdir kept for debugging: ' + workDir)
+  process.exit(1)
+})

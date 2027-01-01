@@ -121,6 +121,15 @@ window.__ModuleLoader__.load({
       return (value / 3_600_000).toFixed(1) + 'h'
     }
 
+    function formatCompactNumber(value) {
+      if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—'
+      const number = Number(value)
+      if (Math.abs(number) >= 1_000_000_000) return (number / 1_000_000_000).toFixed(1) + 'B'
+      if (Math.abs(number) >= 1_000_000) return (number / 1_000_000).toFixed(1) + 'M'
+      if (Math.abs(number) >= 1_000) return (number / 1_000).toFixed(1) + 'K'
+      return String(Math.round(number))
+    }
+
     const ACTOR_KIND_LABEL = {
       owner: '你',
       system: '系统',
@@ -438,6 +447,146 @@ window.__ModuleLoader__.load({
       return ''
     }
 
+    function v3ToneForItem(item) {
+      if (item.state === 'done') return 'success'
+      if (item.state === 'running' || item.state === 'assigned') return 'brand'
+      if (item.state === 'review' || item.state === 'blocked' || item.state === 'waiting_human') return 'warn'
+      if (item.state === 'failed') return 'error'
+      return 'neutral'
+    }
+
+    function v3BadgeForItem(item) {
+      if (item.requiresApproval || item.waitingOn?.kind === 'gate') return '门'
+      if (item.state === 'review' || item.reviewerSeatId || item.reviewCycles > 0) return '审'
+      return '任'
+    }
+
+    function v3Counts(workItems) {
+      const counts = {}
+      for (const item of workItems) counts[item.state] = (counts[item.state] ?? 0) + 1
+      return counts
+    }
+
+    function v3StateCounts(core, workItems) {
+      const fromServer = core?.counts?.workItems?.byState
+      if (fromServer && typeof fromServer === 'object') return fromServer
+      return v3Counts(workItems)
+    }
+
+    function v3TargetItems(workItems, objectiveId) {
+      return sortByCreatedAt(workItems.filter(item => item.objectiveId === objectiveId))
+    }
+
+    function v3TargetStats(items) {
+      const counts = v3Counts(items)
+      const total = items.length
+      const done = counts.done ?? 0
+      const running = (counts.assigned ?? 0) + (counts.running ?? 0)
+      const review = counts.review ?? 0
+      const blocked = (counts.blocked ?? 0) + (counts.waiting_human ?? 0)
+      const pending = (counts.open ?? 0) + (counts.ready ?? 0)
+      return { total, done, running, review, blocked, pending, counts }
+    }
+
+    function v3TargetStatus(stats) {
+      if (stats.total === 0) return '待拆解'
+      if (stats.done >= stats.total) return '已完成'
+      return '进行中'
+    }
+
+    function v3FlowLayers(objective, items) {
+      const gate = items.filter(item => item.requiresApproval || item.waitingOn?.kind === 'gate')
+      const rest = items.filter(item => !gate.includes(item))
+      const dependedOn = new Set()
+      for (const item of rest) {
+        for (const dependency of item.dependencies ?? []) dependedOn.add(dependency)
+      }
+      const foundation = rest.filter(item => dependedOn.has(item.id))
+      let parallel = rest.filter(item => !dependedOn.has(item.id))
+      if (foundation.length === 0 && parallel.length === 0) parallel = []
+      const layers = []
+      let y = 112
+      if (foundation.length > 0) {
+        layers.push({ kind: 'foundation', items: foundation, y })
+        y += 104
+      }
+      if (parallel.length > 0) {
+        layers.push({ kind: 'parallel', items: parallel, y })
+        y += 104
+      }
+      if (gate.length > 0) {
+        layers.push({ kind: 'gate', items: gate, y })
+        y += 104
+      }
+      return { layers, height: Math.max(180, y + 40) }
+    }
+
+    function v3InvolvedItems(items, seat) {
+      const direct = items.filter(item => item.assigneeSeatId === seat.id || item.reviewerSeatId === seat.id)
+      const roles = new Set(seat.roles ?? [])
+      const waitingQueue = items.filter(item => !direct.includes(item)
+        && !item.assigneeSeatId && !item.reviewerSeatId
+        && !['done', 'cancelled', 'superseded', 'review', 'blocked', 'waiting_human'].includes(item.state)
+        && item.requiredRole && roles.has(item.requiredRole))
+      return [...direct, ...waitingQueue]
+    }
+
+    function v3MemberGroups(items, seat, runsById, openExceptions) {
+      const involved = v3InvolvedItems(items, seat)
+      const involvedIds = new Set(involved.map(item => item.id))
+      const activeRun = item => (item.runIds ?? [])
+        .map(id => runsById.get(id))
+        .some(run => run && run.seatId === seat.id && ACTIVE_RUN_STATES.has(run.state))
+      const hasException = item => openExceptions.some(exception => exception.workItemId === item.id)
+      const doing = involved.filter(item => item.state !== 'done' && activeRun(item))
+      const blocked = involved.filter(item => item.state !== 'done' && !doing.includes(item) && (
+        item.state === 'blocked' || item.state === 'waiting_human' || hasException(item)
+      ))
+      const done = involved.filter(item => item.state === 'done')
+      const todo = involved.filter(item => item.state !== 'done' && !doing.includes(item) && !blocked.includes(item))
+      return {
+        all: involved,
+        done,
+        open: involved.length - done.length,
+        groups: [
+          { id: 'doing', label: '正在做', items: doing },
+          { id: 'todo', label: '待开始', items: todo },
+          { id: 'blocked', label: '卡住', items: blocked },
+          { id: 'done', label: '已完成', items: done },
+        ],
+      }
+    }
+
+    function v3FlowMeta(item, seatsById, runsById) {
+      const assignee = item.assigneeSeatId ? seatsById.get(item.assigneeSeatId) : null
+      const reviewer = item.reviewerSeatId ? seatsById.get(item.reviewerSeatId) : null
+      const state = workItemDisplayState(item)
+      const parts = [state.label]
+      const waiting = waitingOnRowText(item)
+      if (waiting) parts.push(waiting)
+      if (assignee) parts.push(assignee.label)
+      else if (reviewer) parts.push(reviewer.label)
+      if (item.reviewCycles > 0) parts.push('第 ' + item.reviewCycles + ' 轮')
+      if ((item.runIds ?? []).length > 0) {
+        const lastRun = (item.runIds ?? []).map(id => runsById?.get?.(id)).filter(Boolean).slice(-1)[0]
+        if (lastRun) parts.push('运行 ' + (RUN_STATE[lastRun.state]?.label ?? lastRun.state))
+      }
+      return parts.join(' · ')
+    }
+
+    function v3ActivityForObjective(activity, objectiveId, items, objectiveTitle = '') {
+      const ids = new Set(items.map(item => item.id))
+      const timeline = Array.isArray(activity?.timeline) ? activity.timeline : []
+      return timeline.filter(event => ids.has(event.workItemId)
+        || (event.type === 'objective.created' && objectiveTitle && event.summary === objectiveTitle))
+        .slice(-12)
+    }
+
+    function v3BuildTree(items, parentId = null) {
+      return items.filter(item => (item.parentId ?? null) === parentId)
+        .map(item => ({ item, children: v3BuildTree(items, item.id) }))
+    }
+
     function exceptionSummary(exception, workItemsById, runsById) {
       const run = exception.runId ? runsById.get(exception.runId) : null
       if (exception.kind === 'blocked') return exception.reason
@@ -748,6 +897,11 @@ window.__ModuleLoader__.load({
       .smn-budget-row > span:last-child { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
       .smn-budget-row strong { font-weight: 600; }
       .smn-constraint { margin-top: 16px; }
+      .smn-constraint-drawer-form { position: fixed; z-index: 91; top: 0; right: 0; width: min(440px, 100%); height: 100%; margin: 0; padding: 0 16px 16px; overflow-y: auto; border-left: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); box-shadow: -10px 0 28px rgba(0, 0, 0, .2); }
+      .smn-constraint-drawer-form .smn-v3-drawer-head { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: 16px; background: var(--dsw-alias-bg-base); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .smn-constraint-drawer-form .smn-policy-fields { margin-top: 0; }
+      .smn-constraint-drawer-form .smn-policy-actions { margin-top: 4px; }
+      .smn-constraint-drawer-form[hidden] { display: none; }
       .smn-constraint-list { margin: 12px 0 0; padding: 0; list-style: none; }
       .smn-constraint-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-constraint-main { flex: 1 1 320px; min-width: 0; }
@@ -990,6 +1144,178 @@ window.__ModuleLoader__.load({
         .smn-wb-inbox-item { animation: none; }
         .smn-sheet, .smn-sheet-backdrop { animation: none; }
       }
+
+      /* Prototype-aligned pages (v3–v6). These classes intentionally mirror
+         the prototypes' hierarchy without importing their demo tokens. */
+      .smn-v3-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+      .smn-v3-kpi { min-width: 0; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-v3-kpi-label { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-v3-kpi-value { margin-top: 8px; font-size: 24px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .smn-v3-kpi-sub { margin-top: 6px; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
+      .smn-v3-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, .9fr); gap: 16px; align-items: start; margin-top: 16px; }
+      .smn-v3-main, .smn-v3-rail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+      .smn-v3-card { min-width: 0; padding: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-v3-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .smn-v3-card-title { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 1.4; font-weight: 600; }
+      .smn-v3-card-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-v3-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-v3-work-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .smn-v3-work-tab { min-height: 32px; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+      .smn-v3-work-tab[aria-selected="true"] { border-bottom-color: var(--dsw-alias-label-primary); color: var(--dsw-alias-label-primary); font-weight: 500; }
+      .smn-v3-work-tab-count { margin-left: 4px; font-variant-numeric: tabular-nums; opacity: .8; }
+      .smn-v3-work-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+      .smn-v3-work-toolbar .smn-input { flex: 1 1 200px; min-height: 32px; padding: 6px 10px; font-size: 12px; }
+      .smn-v3-work-list { margin: 0; padding: 0; list-style: none; }
+      .smn-v3-work-list .smn-wb-item:first-child { border-top: 0; }
+      .smn-v3-work-empty { margin: 14px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-v3-dist-body { display: flex; align-items: center; gap: 16px; margin-top: 14px; }
+      .smn-v3-donut-wrap { position: relative; flex: 0 0 112px; width: 112px; height: 112px; }
+      .smn-v3-donut { width: 112px; height: 112px; transform: rotate(-90deg); }
+      .smn-v3-donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+      .smn-v3-donut-num { font-size: 22px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .smn-v3-donut-label { margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+      .smn-v3-dist-list { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+      .smn-v3-dist-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; font-size: 12px; line-height: 1.4; }
+      .smn-v3-swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
+      .smn-v3-dist-count { font-variant-numeric: tabular-nums; }
+      .smn-v3-dist-pct { width: 38px; color: var(--dsw-alias-label-secondary); text-align: right; font-variant-numeric: tabular-nums; }
+      .smn-v3-chart { display: flex; align-items: flex-end; gap: 8px; height: 100px; margin-top: 16px; }
+      .smn-v3-bar-col { display: flex; flex: 1 1 0; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 0; }
+      .smn-v3-bar-stack { display: flex; flex-direction: column-reverse; justify-content: flex-start; gap: 2px; height: 100%; }
+      .smn-v3-bar-seg { min-height: 2px; border-radius: 3px; }
+      .smn-v3-chart-labels { display: flex; gap: 8px; margin-top: 6px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-v3-chart-labels span { flex: 1 1 0; text-align: center; }
+      .smn-v3-feed { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.45; }
+      .smn-v3-feed li { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--dsw-alias-label-secondary); }
+      .smn-v3-feed-time { flex: none; font-variant-numeric: tabular-nums; }
+      .smn-v3-feed-text { min-width: 0; overflow-wrap: anywhere; }
+      .smn-v3-seat-list { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
+      .smn-v3-seat-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 4px 8px; align-items: baseline; font-size: 12px; line-height: 1.45; }
+      .smn-v3-seat-row .smn-wb-dot { align-self: center; }
+      .smn-v3-seat-name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+      .smn-v3-seat-state { color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+      .smn-v3-seat-task { grid-column: 2 / -1; min-width: 0; overflow: hidden; color: var(--dsw-alias-label-secondary); white-space: nowrap; text-overflow: ellipsis; }
+      .smn-v3-empty { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-v3-goal-page { display: flex; flex-direction: column; gap: 16px; }
+      .smn-v3-target-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      .smn-v3-target-title { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 650; }
+      .smn-v3-target-meta { margin: 6px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-v3-stat-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+      .smn-v3-stat { padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); }
+      .smn-v3-stat-label { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-v3-stat-value { margin-top: 4px; font-size: 20px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .smn-v3-member-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
+      .smn-v3-member-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); text-align: left; font: inherit; cursor: pointer; }
+      .smn-v3-member-card:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); }
+      .smn-v3-member-avatar { flex: 0 0 32px; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); color: var(--dsw-alias-brand-primary); font-size: 12px; font-weight: 600; }
+      .smn-v3-member-info { min-width: 0; display: block; flex: 1 1 auto; }
+      .smn-v3-member-name { display: block; font-size: 13px; line-height: 1.4; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .smn-v3-member-meta { display: block; margin-top: 2px; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
+      .smn-v3-flow-card { position: relative; overflow: hidden; }
+      .smn-v3-flow { position: relative; min-height: 410px; margin-top: 8px; }
+      .smn-v3-flow-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+      .smn-v3-flow-node { position: absolute; display: flex; flex-direction: column; width: 224px; min-height: 64px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); text-align: left; font: inherit; cursor: pointer; transform: translateX(-50%); box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-bg-base) 65%, transparent); }
+      .smn-v3-flow-node:hover { border-color: var(--dsw-alias-border-l3); }
+      .smn-v3-flow-node[aria-pressed="true"] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 62%, transparent); }
+      .smn-v3-flow-svg path { vector-effect: non-scaling-stroke; stroke-width: 1.25; }
+      .smn-v3-main .smn-wb-inbox { margin-top: 0; }
+      .smn-v3-card .smn-wb-panel { padding: 0; border: 0; background: transparent; }
+      .smn-v3-flow-node.tone-success { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, var(--dsw-alias-border-l2)); }
+      .smn-v3-flow-node.tone-brand { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l2)); }
+      .smn-v3-flow-node.tone-warn { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); }
+      .smn-v3-flow-node.tone-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l2)); }
+      .smn-v3-flow-node-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .smn-v3-flow-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); color: var(--dsw-alias-brand-primary); font-size: 11px; font-weight: 600; }
+      .smn-v3-flow-node.tone-success .smn-v3-flow-badge { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 18%, transparent); color: var(--dsw-alias-state-success-primary); }
+      .smn-v3-flow-node.tone-warn .smn-v3-flow-badge { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent); color: var(--dsw-alias-state-warn-primary); }
+      .smn-v3-flow-node.tone-error .smn-v3-flow-badge { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent); color: var(--dsw-alias-state-error-primary); }
+      .smn-v3-flow-node-title { min-width: 0; overflow: hidden; font-size: 13px; line-height: 1.35; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+      .smn-v3-flow-node-state { margin-left: auto; flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; white-space: nowrap; }
+      .smn-v3-flow-node-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-v3-flow-node-meta span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .smn-v3-flow-node-signal { display: flex; align-items: center; gap: 3px; margin-top: 8px; }
+      .smn-v3-flow-node-signal i { width: 5px; height: 5px; border-radius: 50%; background: var(--dsw-alias-border-l3); }
+      .smn-v3-flow-node-signal i.done { background: var(--dsw-alias-state-success-primary); }
+      .smn-v3-flow-node-signal i.active { background: var(--dsw-alias-brand-primary); }
+      .smn-v3-flow-node-signal b { flex: 1 1 auto; height: 1px; background: var(--dsw-alias-border-l2); }
+      .smn-v3-flow-node-signal b.done { background: var(--dsw-alias-state-success-primary); }
+      .smn-v3-flow-next { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-flow-next strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+      .smn-v3-detail-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, .85fr); gap: 16px; align-items: start; }
+      .smn-v3-event-list, .smn-v3-rule-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.5; }
+      .smn-v3-event-list li { display: flex; align-items: baseline; gap: 8px; color: var(--dsw-alias-label-secondary); }
+      .smn-v3-event-time { flex: none; font-variant-numeric: tabular-nums; }
+      .smn-v3-event-action { color: var(--dsw-alias-label-primary); font-weight: 500; }
+      .smn-v3-rule-list .smn-wb-dot { margin-top: 5px; }
+      .smn-v3-rule-list b { color: var(--dsw-alias-label-primary); font-weight: 600; }
+      .smn-v3-goal-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+      .smn-v3-goal-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; width: 100%; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); text-align: left; font: inherit; cursor: pointer; }
+      .smn-v3-goal-row:hover { border-color: var(--dsw-alias-border-l2); }
+      .smn-v3-goal-row-title { min-width: 0; font-size: 14px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+      .smn-v3-goal-row-meta { grid-column: 1 / -1; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-goal-row-progress { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .smn-v3-tree { margin: 12px 0 0; padding: 0; list-style: none; }
+      .smn-v3-tree-list { margin: 4px 0 0 18px; padding: 0; list-style: none; border-left: 1px solid var(--dsw-alias-border-l1); }
+      .smn-v3-tree-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-v3-tree-row:first-child { border-top: 0; }
+      .smn-v3-tree-title { font-size: 13px; line-height: 1.45; font-weight: 500; }
+      .smn-v3-tree-meta { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-tree-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+      .smn-v3-form-card { margin-top: 12px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-base); }
+      .smn-v3-form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, .5fr) auto; gap: 8px; align-items: end; }
+      .smn-v3-form-grid .smn-input, .smn-v3-form-grid .smn-select { min-height: 36px; font-size: 12px; }
+      .smn-v3-drawer-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; justify-content: flex-end; background: rgba(0, 0, 0, .42); }
+      .smn-v3-drawer { display: flex; flex-direction: column; width: min(420px, 100%); height: 100%; border-left: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); box-shadow: -10px 0 28px rgba(0, 0, 0, .2); }
+      .smn-v3-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .smn-v3-drawer-title { margin: 0; font-size: 16px; line-height: 1.35; font-weight: 650; }
+      .smn-v3-drawer-sub { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-drawer-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 16px; }
+      .smn-v3-drawer-section { margin-top: 14px; }
+      .smn-v3-drawer-section:first-child { margin-top: 0; }
+      .smn-v3-drawer-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-v3-drawer-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 8px 0; border: 0; border-top: 1px solid var(--dsw-alias-border-l1); background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1.45; text-align: left; cursor: pointer; }
+      .smn-v3-drawer-item-tag { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 11px; }
+      .smn-v3-drawer-item-main { min-width: 0; flex: 1 1 auto; }
+      .smn-v3-drawer-item-title { color: var(--dsw-alias-label-primary); font-weight: 500; overflow-wrap: anywhere; }
+      .smn-v3-drawer-item-meta { margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
+      .smn-v3-drawer-foot { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-v3-legacy { margin-top: 4px; padding: 12px 14px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-base); }
+      .smn-v3-legacy > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-legacy-body { margin-top: 12px; }
+      .smn-v3-legacy-body .smn-card { margin-top: 12px; }
+      .smn-v3-team-page { display: flex; flex-direction: column; gap: 16px; }
+      .smn-v3-team-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+      .smn-v3-team-card { padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-base); }
+      .smn-v3-team-card-name { font-size: 13px; font-weight: 600; }
+      .smn-v3-team-card-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-team-actions { margin-top: 12px; }
+      .smn-v3-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-v3-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+      @media (max-width: 1180px) {
+        .smn-v3-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .smn-v3-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-v3-rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .smn-v3-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      }
+      @media (max-width: 760px) {
+        .smn-v3-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+        .smn-v3-kpis .smn-v3-kpi:nth-child(n+5) { display: none; }
+        .smn-v3-rail { display: none; }
+        .smn-v3-card { padding: 14px; }
+        .smn-v3-flow { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+        .smn-v3-flow-svg { display: none; }
+        .smn-v3-flow-node { position: static; width: 100%; transform: none; box-shadow: none; }
+        .smn-v3-flow-node-meta { display: flex; }
+        .smn-v3-detail-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-v3-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .smn-v3-form-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-v3-member-strip { grid-template-columns: minmax(0, 1fr); }
+        .smn-v3-drawer { width: 100%; border-left: 0; }
+        .smn-v3-target-title { font-size: 20px; }
+        .smn-v3-head-actions { width: 100%; }
+        .smn-v3-head-actions .smn-btn { flex: 1 1 auto; }
+        .smn-constraint-drawer-form { top: auto; bottom: 0; width: 100%; height: auto; max-height: 88vh; border-left: 0; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 16px 16px 0 0; }
+      }
     `
 
     function GoalCard({ goal, tasks, busy, onAddTask, onCycleTask }) {
@@ -1043,7 +1369,8 @@ window.__ModuleLoader__.load({
     function Tabs({ active, onChange }) {
       const tabs = [
         { id: 'workbench', label: '工作台' },
-        { id: 'goals', label: '目标与任务' },
+        { id: 'goals', label: '目标' },
+        { id: 'team', label: '团队' },
         { id: 'settings', label: '设置' },
       ]
       const index = Math.max(0, tabs.findIndex(tab => tab.id === active))
@@ -1096,7 +1423,7 @@ window.__ModuleLoader__.load({
           })))
     }
 
-    function WorkItemRow({ item, seats, workItemsById, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign }) {
+    function WorkItemRow({ item, seats, workItemsById, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign, objectiveTitle = '' }) {
       const [seatId, setSeatId] = useState('')
       const state = workItemDisplayState(item)
       const assigneeSeatId = item.assigneeSeatId ?? item.seatId ?? null
@@ -1136,6 +1463,7 @@ window.__ModuleLoader__.load({
             requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
             acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
             dependencies.length ? h('span', { className: 'smn-wb-item-acceptance', title: dependencies.join(' · ') }, '依赖：' + dependencies.join(' · ')) : null,
+            objectiveTitle ? h('span', { className: 'smn-wb-item-acceptance', title: objectiveTitle }, '目标：' + objectiveTitle) : null,
             run ? h('span', null, '运行 ' + (RUN_STATE[run.state]?.label ?? run.state) + (pendingDelivery ? ' · 待投递' : '')) : null,
             assigneeSeatId ? h('span', null, '席位 ' + (assigneeSeat?.label ?? assigneeSeatId)) : null,
             item.state === 'review' && !item.reviewerSeatId ? h('span', null, '等待评审席位') : null,
@@ -1392,6 +1720,484 @@ window.__ModuleLoader__.load({
                 disabled: busy || !editSeatId || !Number.isSafeInteger(Number(editCapacity)) || Number(editCapacity) < 1,
               }, '保存席位容量'))
           : null)
+    }
+
+    function FlowSignal({ item }) {
+      const step = item.state === 'done' ? 4 : item.state === 'review' ? 3 : (item.state === 'running' || item.state === 'assigned') ? 2 : 1
+      return h('span', { className: 'smn-v3-flow-node-signal', 'aria-hidden': true },
+        [0, 1, 2, 3].map(index => {
+          const nodeClass = index >= step ? '' : (index === step - 1 && step < 4 ? 'active' : 'done')
+          const linkClass = index < step - 1 ? 'done' : ''
+          return h(React.Fragment, { key: index },
+            h('i', { className: nodeClass }),
+            index < 3 ? h('b', { className: linkClass }) : null)
+        }))
+    }
+
+    function TargetFlow({ objective, items, seatsById, runsById, selectedItemId, onSelectItem }) {
+      const stats = v3TargetStats(items)
+      const { layers, height } = v3FlowLayers(objective, items)
+      const positioned = layers.map(layer => ({
+        ...layer,
+        positions: layer.items.map((item, index) => ({
+          item,
+          x: (index + 1) / (layer.items.length + 1),
+          y: layer.y,
+        })),
+      }))
+      const root = { x: 0.5, y: 8 }
+      const edges = []
+      for (let index = 0; index < positioned.length; index += 1) {
+        const layer = positioned[index]
+        const parents = index === 0 ? null : positioned[index - 1].positions
+        if (parents === null) {
+          for (const child of layer.positions) edges.push({ from: root, to: child, tone: v3ToneForItem(child.item) })
+        } else {
+          for (const parent of parents) {
+            for (const child of layer.positions) edges.push({ from: parent, to: child, tone: v3ToneForItem(child.item) })
+          }
+        }
+      }
+      const strokeFor = tone => tone === 'success' ? 'var(--dsw-alias-state-success-primary)'
+        : tone === 'warn' ? 'var(--dsw-alias-state-warn-primary)'
+          : tone === 'error' ? 'var(--dsw-alias-state-error-primary)'
+            : tone === 'brand' ? 'var(--dsw-alias-brand-primary)'
+              : 'var(--dsw-alias-border-l3)'
+      function pathFor(edge) {
+        const x1 = (edge.from.x * 100).toFixed(2)
+        const x2 = (edge.to.x * 100).toFixed(2)
+        const y1 = edge.from.y + 76
+        const y2 = edge.to.y
+        const middle = (y1 + y2) / 2
+        return 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + middle + ', ' + x2 + ' ' + middle + ', ' + x2 + ' ' + y2
+      }
+      const rootNode = h('div', {
+        className: 'smn-v3-flow-node tone-' + (stats.done >= stats.total && stats.total > 0 ? 'success' : 'neutral'),
+        style: { left: '50%', top: '8px' },
+      },
+      h('div', { className: 'smn-v3-flow-node-head' },
+        h('span', { className: 'smn-v3-flow-badge' }, '目'),
+        h('span', { className: 'smn-v3-flow-node-title' }, objective.title),
+        h('span', { className: 'smn-v3-flow-node-state' }, stats.done + ' / ' + stats.total + ' 完成')),
+      h('div', { className: 'smn-v3-flow-node-meta' },
+        h('span', null, '已拆解 · ' + stats.total + ' 个工作项'),
+        h('span', null, stats.total > 0 ? Math.round((stats.done / stats.total) * 100) + '%' : '待拆解')),
+      h(FlowSignal, { item: { state: stats.done >= stats.total && stats.total > 0 ? 'done' : (stats.running > 0 || stats.review > 0 ? 'running' : 'open') } }))
+      const nodeFor = (position) => {
+        const item = position.item
+        const state = workItemDisplayState(item)
+        const tone = v3ToneForItem(item)
+        return h('button', {
+          key: item.id,
+          type: 'button',
+          className: 'smn-v3-flow-node tone-' + tone,
+          style: { left: (position.x * 100) + '%', top: position.y + 'px' },
+          'aria-pressed': selectedItemId === item.id ? 'true' : 'false',
+          'aria-label': '查看工作项：' + item.title,
+          onClick: () => onSelectItem(item.id),
+        },
+        h('div', { className: 'smn-v3-flow-node-head' },
+          h('span', { className: 'smn-v3-flow-badge' }, v3BadgeForItem(item)),
+          h('span', { className: 'smn-v3-flow-node-title' }, item.title),
+          h('span', { className: 'smn-v3-flow-node-state' }, state.label)),
+        h('div', { className: 'smn-v3-flow-node-meta' },
+          h('span', null, v3FlowMeta(item, seatsById, runsById)),
+          h('span', null, item.requiresApproval ? '门禁' : '')),
+        h(FlowSignal, { item }))
+      }
+      const totalLayers = positioned.flatMap(layer => layer.positions)
+      return h('section', { className: 'smn-v3-card smn-v3-flow-card', 'aria-label': '目标流程' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '任务流程'),
+          h('div', { className: 'smn-v3-card-hint' },
+            h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', background: 'var(--dsw-alias-brand-primary)' } }), '执行 ',
+            h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', marginLeft: '8px', background: 'var(--dsw-alias-state-warn-primary)' } }), '评审/协助 ',
+            h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', marginLeft: '8px', background: 'var(--dsw-alias-state-success-primary)' } }), '已完成')),
+        h('div', { className: 'smn-v3-flow', style: { minHeight: height + 'px' } },
+          h('svg', {
+            className: 'smn-v3-flow-svg',
+            viewBox: '0 0 100 ' + height,
+            preserveAspectRatio: 'none',
+            'aria-hidden': true,
+          }, edges.map((edge, index) => h('path', {
+            key: index,
+            d: pathFor(edge),
+            stroke: strokeFor(edge.tone),
+            fill: 'none',
+          }))),
+          rootNode,
+          totalLayers.map(nodeFor),
+          totalLayers.length === 0
+            ? h('p', { className: 'smn-v3-empty', style: { position: 'absolute', top: '104px', left: '0', right: '0', textAlign: 'center' } }, '这个目标还没有工作项。')
+            : null),
+        h('div', { className: 'smn-v3-flow-next' }, nextActionTextForTarget(objective, items, 0)))
+    }
+
+    function nextActionTextForTarget(objective, items, openCount) {
+      const waiting = items.find(item => item.state === 'blocked' || item.state === 'waiting_human')
+      if (waiting) return '下一步自动动作：等待你处理「' + waiting.title + '」的异常。'
+      const reviewing = items.find(item => item.state === 'review')
+      if (reviewing) return '下一步自动动作：等待评审席完成「' + reviewing.title + '」。'
+      const running = items.find(item => item.state === 'running' || item.state === 'assigned')
+      if (running) return '下一步自动动作：等待「' + running.title + '」的汇报，然后自动进入评审。'
+      if (items.length === 0) return '下一步自动动作：为这个目标添加工作项，引擎会在依赖满足后自动分派。'
+      if (items.every(item => item.state === 'done')) return '下一步自动动作：全部工作项已完成。'
+      return '下一步自动动作：等待依赖满足后自动分派就绪工作项。'
+    }
+
+    function MemberDrawer({ seat, objective, items, runsById, openExceptions, onClose, onViewMode, onSelectItem }) {
+      useEffect(() => {
+        function onKeyDown(event) {
+          if (event.key === 'Escape') onClose()
+        }
+        document.addEventListener('keydown', onKeyDown)
+        return () => document.removeEventListener('keydown', onKeyDown)
+      }, [onClose])
+      const groups = v3MemberGroups(items, seat, runsById, openExceptions)
+      return h('div', { className: 'smn-v3-drawer-backdrop', onClick: onClose },
+        h('aside', {
+          className: 'smn-v3-drawer',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': 'smn-v3-member-title',
+          onClick: event => event.stopPropagation(),
+        },
+        h('div', { className: 'smn-v3-drawer-head' },
+          h('div', { style: { minWidth: 0 } },
+            h('div', { className: 'smn-v3-card-hint' }, '成员工作视图'),
+            h('h2', { id: 'smn-v3-member-title', className: 'smn-v3-drawer-title' }, seat.label + ' · 在 ' + objective.title + ' 中的工作'),
+            h('p', { className: 'smn-v3-drawer-sub' },
+              (seat.roles ?? []).join(', ') + ' · 容量 ' + (seat.capacity?.maxRuns ?? 1) + ' / ' + (seat.capacity?.maxRuns ?? 1)
+              + ' · 完成 ' + groups.done.length + ' / ' + groups.all.length)),
+          h('button', { type: 'button', className: 'smn-btn quiet', autoFocus: true, onClick: onClose }, '关闭')),
+        h('div', { className: 'smn-v3-drawer-body' },
+          groups.groups.map(group => h('section', { key: group.id, className: 'smn-v3-drawer-section' },
+            h('div', { className: 'smn-v3-drawer-section-head' },
+              h('span', null, group.label),
+              h('span', null, String(group.items.length))),
+            group.items.length === 0
+              ? h('p', { className: 'smn-v3-empty' }, '暂无')
+              : group.items.map(item => {
+                  const tag = item.reviewerSeatId === seat.id && item.assigneeSeatId !== seat.id ? '评审' : '执行'
+                  const state = workItemDisplayState(item)
+                  return h('button', {
+                    key: item.id,
+                    type: 'button',
+                    className: 'smn-v3-drawer-item',
+                    onClick: () => { onSelectItem(item.id); onClose() },
+                  },
+                  h('span', { className: 'smn-v3-drawer-item-tag' }, tag),
+                  h('span', { className: 'smn-v3-drawer-item-main' },
+                    h('span', { className: 'smn-v3-drawer-item-title' }, item.title),
+                    h('span', { className: 'smn-v3-drawer-item-meta' },
+                      state.label + (waitingOnRowText(item) ? ' · ' + waitingOnRowText(item) : ''))))
+                })))),
+        h('div', { className: 'smn-v3-drawer-foot' },
+          h('button', { type: 'button', className: 'smn-btn quiet', onClick: () => { onViewMode('flow'); onClose() } }, '在流程中查看'),
+          h('button', { type: 'button', className: 'smn-btn quiet', onClick: () => { onViewMode('tree'); onClose() } }, '在任务树中查看'))))
+    }
+
+    function GoalsPage({
+      core,
+      loading,
+      busy,
+      error,
+      notice,
+      onRefresh,
+      onCreateObjective,
+      onAddWorkItem,
+      onBindSeat,
+      onAssign,
+      onUpdateSeat,
+      sessions,
+      sessionsLoading,
+      sessionsError,
+      activity,
+      createOpen = false,
+      onCreateOpenChange,
+      onGoTeam,
+    }) {
+      const [selectedId, setSelectedId] = useState('')
+      const [viewMode, setViewMode] = useState('flow')
+      const [selectedItemId, setSelectedItemId] = useState(null)
+      const [memberSeatId, setMemberSeatId] = useState(null)
+      const [showCreate, setShowCreate] = useState(false)
+      const [title, setTitle] = useState('')
+      const [brief, setBrief] = useState('')
+      const [risk, setRisk] = useState('medium')
+      const [showWorkItemForm, setShowWorkItemForm] = useState(false)
+      const [workTitle, setWorkTitle] = useState('')
+      const [workAcceptance, setWorkAcceptance] = useState('')
+      const [workRole, setWorkRole] = useState('')
+      const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
+      const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
+      const createVisible = createOpen || showCreate
+      useEffect(() => {
+        if (createOpen) setShowCreate(true)
+      }, [createOpen])
+      if (!core) {
+        return h('div', { className: 'smn-v3-goal-page' },
+          errorBlock,
+          loading ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取目标与流程…') : null,
+          !loading && !error ? h('div', { className: 'smn-v3-empty' }, '还没有可用的项目数据。') : null,
+          error ? h('button', { className: 'smn-btn', type: 'button', disabled: busy || loading, onClick: onRefresh }, '重试') : null,
+          noticeBlock)
+      }
+      const snapshot = core.snapshot ?? {}
+      const project = core.project ?? snapshot.project ?? null
+      const objectives = sortByCreatedAt(Object.values(snapshot.objectives ?? {}))
+      const workItems = sortByCreatedAt(Object.values(snapshot.workItems ?? {}))
+      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const runsById = new Map(Object.values(snapshot.runs ?? {}).map(run => [run.id, run]))
+      const verdicts = snapshot.verdicts ?? {}
+      const seatsById = new Map(seats.map(seat => [seat.id, seat]))
+      const workItemsById = new Map(workItems.map(item => [item.id, item]))
+      const openExceptions = Object.values(snapshot.exceptions ?? {}).filter(exception => exception.state === 'open')
+      const schedule = project?.schedule === 'paused' ? 'paused' : 'running'
+      const selectedObjective = objectives.find(objective => objective.id === selectedId) ?? null
+      const selectedItems = selectedObjective ? v3TargetItems(workItems, selectedObjective.id) : []
+      const selectedStats = v3TargetStats(selectedItems)
+      const activityEvents = selectedObjective ? v3ActivityForObjective(activity, selectedObjective.id, selectedItems, selectedObjective.title) : []
+      const projectRoles = roleOptions(project, seats, { executionOnly: true })
+      const memberSeat = memberSeatId ? seatsById.get(memberSeatId) ?? null : null
+      const selectedItem = selectedItemId ? workItemsById.get(selectedItemId) ?? null : null
+      const closeCreate = () => {
+        setShowCreate(false)
+        if (typeof onCreateOpenChange === 'function') onCreateOpenChange(false)
+      }
+      async function submitObjective(event) {
+        event.preventDefault()
+        if (busy || !title.trim()) return
+        const ok = await onCreateObjective(title.trim(), brief.trim(), risk)
+        if (ok) {
+          setTitle('')
+          setBrief('')
+          setRisk('medium')
+          closeCreate()
+        }
+      }
+      async function submitWorkItem(event) {
+        event.preventDefault()
+        if (!selectedObjective || busy || !workTitle.trim() || !workAcceptance.trim()) return
+        const ok = await onAddWorkItem(selectedObjective.id, {
+          title: workTitle.trim(),
+          acceptance: workAcceptance.trim(),
+          requiredRole: workRole || null,
+        })
+        if (ok) {
+          setWorkTitle('')
+          setWorkAcceptance('')
+          setWorkRole('')
+          setShowWorkItemForm(false)
+        }
+      }
+      function eventText(event) {
+        return (event.title ?? '') + (event.summary ? ' · ' + event.summary : '')
+      }
+      function renderTreeItem(item, depth = 0) {
+        const children = workItems.filter(child => child.parentId === item.id)
+        const state = workItemDisplayState(item)
+        return h('li', { key: item.id },
+          h('div', { className: 'smn-v3-tree-row' },
+            h('div', { style: { minWidth: 0 } },
+              h('div', { className: 'smn-v3-tree-title' }, item.title),
+              h('div', { className: 'smn-v3-tree-meta' },
+                [state.label, waitingOnRowText(item), item.assigneeSeatId ? '执行 ' + (seatsById.get(item.assigneeSeatId)?.label ?? item.assigneeSeatId) : '', item.reviewerSeatId ? '评审 ' + (seatsById.get(item.reviewerSeatId)?.label ?? item.reviewerSeatId) : '', (item.dependencies ?? []).length ? '依赖 ' + item.dependencies.length : ''].filter(Boolean).join(' · '))),
+            h('span', { className: 'smn-v3-tree-state' }, state.label)),
+          children.length ? h('ul', { className: 'smn-v3-tree-list' }, children.map(child => renderTreeItem(child, depth + 1))) : null)
+      }
+      function renderTargetList() {
+        return h('div', { className: 'smn-v3-goal-page' },
+          errorBlock,
+          noticeBlock,
+          h('section', { className: 'smn-v3-card' },
+            h('div', { className: 'smn-v3-card-head' },
+              h('div', {},
+                h('h2', { className: 'smn-v3-section-title', style: { margin: 0, fontSize: '16px' } }, '目标'),
+                h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '目标会由协调者拆解为工作项，之后自动分派。')),
+              h('button', { type: 'button', className: 'smn-btn primary', onClick: () => { setShowCreate(true); if (typeof onCreateOpenChange === 'function') onCreateOpenChange(true) } }, '新目标')),
+            createVisible ? h('form', { className: 'smn-v3-form-card', onSubmit: submitObjective },
+              h('div', { className: 'smn-v3-form-grid' },
+                h('label', { className: 'smn-project-field' },
+                  h('span', { className: 'smn-project-field-label' }, '目标标题'),
+                  h('input', { className: 'smn-input', value: title, maxLength: 160, disabled: busy, placeholder: '例如：ERP-12 发布验收', 'aria-label': '目标标题', onChange: event => setTitle(event.target.value) })),
+                h('label', { className: 'smn-project-field' },
+                  h('span', { className: 'smn-project-field-label' }, '风险级别'),
+                  h('select', { className: 'smn-select', value: risk, disabled: busy, 'aria-label': '目标风险级别', onChange: event => setRisk(event.target.value) },
+                    RISK_OPTIONS.map(option => h('option', { key: option.id, value: option.id }, option.label)))),
+                h('div', { style: { display: 'flex', gap: '8px' } },
+                  h('button', { className: 'smn-btn primary', type: 'submit', disabled: busy || !title.trim() }, busy ? '创建中…' : '创建目标'),
+                  h('button', { className: 'smn-btn quiet', type: 'button', disabled: busy, onClick: closeCreate }, '取消'))),
+              h('p', { className: 'smn-v3-empty' }, '说明（可选）'),
+              h('input', { className: 'smn-input', style: { width: '100%', marginTop: '6px' }, value: brief, maxLength: 4000, disabled: busy, placeholder: '写清要达成的结果', 'aria-label': '目标说明', onChange: event => setBrief(event.target.value) })) : null,
+            objectives.length === 0
+              ? (loading ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取目标…') : h('div', { className: 'smn-v3-empty' }, '还没有目标。创建第一个目标，开始拆解工作项。'))
+              : h('div', { className: 'smn-v3-goal-list' }, objectives.map(objective => {
+                  const targetItems = v3TargetItems(workItems, objective.id)
+                  const targetStats = v3TargetStats(targetItems)
+                  const latestEvent = v3ActivityForObjective(activity, objective.id, targetItems, objective.title).slice(-1)[0]
+                  return h('button', {
+                    key: objective.id,
+                    type: 'button',
+                    className: 'smn-v3-goal-row',
+                    onClick: () => { setSelectedId(objective.id); setSelectedItemId(null); setMemberSeatId(null) },
+                  },
+                  h('span', { className: 'smn-v3-goal-row-title' }, objective.title),
+                  h('span', { className: 'smn-v3-goal-row-progress' }, v3TargetStatus(targetStats) + ' · ' + targetStats.done + ' / ' + targetStats.total),
+                  h('span', { className: 'smn-v3-goal-row-meta' }, (objective.brief ? objective.brief + ' · ' : '') + (latestEvent ? formatClock(latestEvent.at) + ' ' + eventText(latestEvent) : '暂无流转记录')))
+                }))),
+          onGoTeam && seats.length === 0 ? h('div', null, h('button', { type: 'button', className: 'smn-btn quiet', onClick: onGoTeam }, '到团队页绑定会话')) : null)
+      }
+      if (!selectedObjective) return renderTargetList()
+      const itemIds = new Set(selectedItems.map(item => item.id))
+      const roots = selectedItems.filter(item => !item.parentId || !itemIds.has(item.parentId))
+      const openForObjective = openExceptions.filter(exception => itemIds.has(exception.workItemId))
+      return h('div', { className: 'smn-v3-goal-page' },
+        errorBlock,
+        noticeBlock,
+        h('div', { className: 'smn-v3-target-head' },
+          h('div', { style: { minWidth: 0 } },
+            h('button', { type: 'button', className: 'smn-btn quiet', style: { paddingLeft: 0 }, onClick: () => { setSelectedId(''); setSelectedItemId(null); setMemberSeatId(null) } }, '← 目标'),
+            h('h2', { className: 'smn-v3-target-title' }, selectedObjective.title),
+            h('p', { className: 'smn-v3-target-meta' },
+              (selectedObjective.brief ? selectedObjective.brief + ' · ' : '')
+              + v3TargetStatus(selectedStats) + ' · ' + selectedStats.total + ' 个工作项 · ' + (schedule === 'paused' ? '自动推进已暂停' : '自动推进中'))),
+          h('div', { className: 'smn-v3-card-actions' },
+            h('button', { type: 'button', className: 'smn-btn quiet', onClick: () => setShowWorkItemForm(value => !value) }, showWorkItemForm ? '取消添加' : '添加工作项'),
+            h('button', { type: 'button', className: 'smn-btn quiet', onClick: onRefresh, disabled: busy || loading }, loading ? '刷新中…' : '刷新'))),
+        h('section', { className: 'smn-v3-card' },
+          h('div', { className: 'smn-v3-stat-grid' },
+            [['工作项', selectedStats.total, 'total'], ['执行中', selectedStats.running, 'brand'], ['待评审', selectedStats.review, 'warn'], ['需协助', selectedStats.blocked, 'warn'], ['待安排', selectedStats.pending, 'neutral'], ['已完成', selectedStats.done, 'success']].map(entry => h('div', { key: entry[0], className: 'smn-v3-stat' },
+              h('div', { className: 'smn-v3-stat-label' }, h('span', { className: 'smn-wb-dot tone-' + entry[2], 'aria-hidden': true }), entry[0]),
+              h('div', { className: 'smn-v3-stat-value' }, String(entry[1]))))),
+          h('div', { style: { marginTop: '14px' } },
+            h('div', { className: 'smn-v3-card-hint', style: { marginBottom: '6px' } }, '参与成员'),
+            seats.length === 0
+              ? h('p', { className: 'smn-v3-empty' }, '还没有席位。绑定会话后，成员的当前工作会显示在这里。')
+              : h('div', { className: 'smn-v3-member-strip' }, seats.map(seat => {
+                  const groups = v3MemberGroups(selectedItems, seat, runsById, openExceptions)
+                  return h('button', { key: seat.id, type: 'button', className: 'smn-v3-member-card', onClick: () => setMemberSeatId(seat.id) },
+                    h('span', { className: 'smn-v3-member-avatar', 'aria-hidden': true }, seat.label.slice(0, 1)),
+                    h('span', { className: 'smn-v3-member-info' },
+                      h('span', { className: 'smn-v3-member-name' }, seat.label),
+                      h('span', { className: 'smn-v3-member-meta' }, (seat.roles ?? []).join(', ') + ' · 当前 ' + groups.open + ' · 完成 ' + groups.done.length)))
+                })))),
+        showWorkItemForm ? h('form', { className: 'smn-v3-form-card', onSubmit: submitWorkItem },
+          h('div', { className: 'smn-v3-form-grid' },
+            h('label', { className: 'smn-project-field' },
+              h('span', { className: 'smn-project-field-label' }, '工作项标题'),
+              h('input', { className: 'smn-input', value: workTitle, maxLength: 160, disabled: busy, placeholder: '例如：后端接口适配', 'aria-label': '工作项标题', onChange: event => setWorkTitle(event.target.value) })),
+            h('label', { className: 'smn-project-field' },
+              h('span', { className: 'smn-project-field-label' }, '验收标准'),
+              h('input', { className: 'smn-input', value: workAcceptance, maxLength: 500, disabled: busy, placeholder: '可检查的验收标准', 'aria-label': '验收标准', onChange: event => setWorkAcceptance(event.target.value) })),
+            h('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-end' } },
+              h('select', { className: 'smn-select', value: workRole, disabled: busy, 'aria-label': '角色要求', onChange: event => setWorkRole(event.target.value) },
+                h('option', { value: '' }, '不限角色'), projectRoles.map(role => h('option', { key: role, value: role }, role))),
+              h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !workTitle.trim() || !workAcceptance.trim() }, '添加')))) : null,
+        h('div', { className: 'smn-v3-target-head' },
+          h('div', { className: 'smn-v3-card-actions' },
+            h('button', { type: 'button', className: 'smn-btn quiet', 'aria-pressed': viewMode === 'flow', onClick: () => setViewMode('flow') }, '流程'),
+            h('button', { type: 'button', className: 'smn-btn quiet', 'aria-pressed': viewMode === 'tree', onClick: () => setViewMode('tree') }, '任务树'))),
+        viewMode === 'flow'
+          ? h(TargetFlow, { objective: selectedObjective, items: selectedItems, seatsById, runsById, selectedItemId, onSelectItem: setSelectedItemId })
+          : h('section', { className: 'smn-v3-card', 'aria-label': '任务树' },
+              h('div', { className: 'smn-v3-card-head' },
+                h('div', { className: 'smn-v3-card-title' }, '任务树'),
+                h('div', { className: 'smn-v3-card-hint' }, selectedStats.total + ' 个工作项')),
+              roots.length === 0
+                ? h('p', { className: 'smn-v3-empty' }, '这个目标还没有工作项。')
+                : h('ul', { className: 'smn-v3-tree' }, roots.map(root => renderTreeItem(root)))),
+        h('div', { className: 'smn-v3-detail-grid' },
+          h('section', { className: 'smn-v3-card', 'aria-label': '流转记录' },
+            h('div', { className: 'smn-v3-card-head' },
+              h('div', { className: 'smn-v3-card-title' }, '流转记录'),
+              h('div', { className: 'smn-v3-card-hint' }, '最近 ' + activityEvents.length + ' 条')),
+            activityEvents.length === 0
+              ? h('p', { className: 'smn-v3-empty' }, '还没有流转记录。')
+              : h('ol', { className: 'smn-v3-event-list' }, activityEvents.slice(-7).map(event => h('li', { key: event.seq ?? event.at },
+                  h('span', { className: 'smn-v3-event-time' }, formatClock(event.at)),
+                  h('span', { className: 'smn-v3-event-action' }, event.title ?? event.type),
+                  h('span', null, event.summary ?? ''))))),
+          h('section', { className: 'smn-v3-card', 'aria-label': '流程规则' },
+            h('div', { className: 'smn-v3-card-head' },
+              h('div', { className: 'smn-v3-card-title' }, '流程规则'),
+              h('div', { className: 'smn-v3-card-hint' }, '自动推进')),
+            h('ul', { className: 'smn-v3-rule-list' },
+              [['brand', '执行完成', ' → 自动评审；评审由独立席位完成，默认不通过则返工'],
+                ['success', '评审通过', ' → 完成并解锁后继；高风险过发布门禁'],
+                ['warn', '评审驳回', ' → 带发现返工'],
+                ['neutral', '依赖满足', ' → 事件驱动自动分派' + (snapshot.policy?.assignment?.mode === 'manual' ? '（当前为手动分派）' : '（无需人工点击）')],
+                ['warn', '超时或未汇报', ' → 先催办；重试耗尽或会话终态无汇报后升级']].map((rule, index) => h('li', { key: index },
+                h('span', { className: 'smn-wb-dot tone-' + rule[0], 'aria-hidden': true }),
+                h('span', null, h('b', null, rule[1]), rule[2])))))),
+        selectedItem ? h(MobileDetailSheet, {
+          key: selectedItem.id,
+          item: selectedItem,
+          objective: selectedObjective,
+          seatsById,
+          workItemsById,
+          runsById,
+          verdicts,
+          openExceptions,
+          onClose: () => setSelectedItemId(null),
+        }) : null,
+        memberSeat ? h(MemberDrawer, {
+          seat: memberSeat,
+          objective: selectedObjective,
+          items: selectedItems,
+          runsById,
+          openExceptions,
+          onClose: () => setMemberSeatId(null),
+          onViewMode: setViewMode,
+          onSelectItem: setSelectedItemId,
+        }) : null)
+    }
+
+    function TeamPage({
+      core,
+      loading,
+      busy,
+      error,
+      sessions,
+      sessionsLoading,
+      sessionsError,
+      onBindSeat,
+      onUpdateSeat,
+      onRefresh,
+    }) {
+      const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
+      if (!core) {
+        return h('div', { className: 'smn-v3-team-page' },
+          errorBlock,
+          loading ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取团队…') : null,
+          !loading && !error ? h('div', { className: 'smn-v3-empty' }, '还没有可用的项目数据。') : null)
+      }
+      const snapshot = core.snapshot ?? {}
+      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const runs = Object.values(snapshot.runs ?? {})
+      const activeRunBySeat = new Map()
+      for (const run of runs) {
+        if (!ACTIVE_RUN_STATES.has(run.state)) continue
+        activeRunBySeat.set(run.seatId, (activeRunBySeat.get(run.seatId) ?? 0) + 1)
+      }
+      return h('div', { className: 'smn-v3-team-page' },
+        h('section', { className: 'smn-v3-card' },
+          h('div', { className: 'smn-v3-card-head' },
+            h('div', {},
+              h('h2', { className: 'smn-v3-section-title', style: { margin: 0, fontSize: '16px' } }, '团队'),
+              h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '一个主按钮绑定会话；席位名称、角色与容量在这里维护。')),
+            h('span', { className: 'smn-v3-card-hint' }, seats.length + ' 个席位'))),
+        h('div', { className: 'smn-v3-card' },
+          h(SeatPanel, {
+            seats,
+            sessions,
+            sessionsLoading,
+            sessionsError,
+            busy,
+            onBindSeat,
+            onUpdateSeat,
+            onRefresh,
+          })))
     }
 
     function RunPanel({ runs, workItemsById, seatsById, outbox, totalCount }) {
@@ -1859,6 +2665,7 @@ window.__ModuleLoader__.load({
     function ConstraintPanel({ project, constraints, busy, onCreateConstraint, onUpdateConstraint, onDeleteConstraint, embedded = false }) {
       const [form, setForm] = useState(() => constraintFormFrom(null))
       const [editingId, setEditingId] = useState(null)
+      const [formOpen, setFormOpen] = useState(false)
       const roles = (project?.roleCatalog ?? []).map(role => role.id)
       const valid = constraintFormValid(form)
 
@@ -1869,11 +2676,19 @@ window.__ModuleLoader__.load({
       function resetForm() {
         setForm(constraintFormFrom(null))
         setEditingId(null)
+        setFormOpen(false)
+      }
+
+      function openCreate() {
+        setForm(constraintFormFrom(null))
+        setEditingId(null)
+        setFormOpen(true)
       }
 
       function editConstraint(constraint) {
         setEditingId(constraint.id)
         setForm(constraintFormFrom(constraint))
+        setFormOpen(true)
       }
 
       async function removeConstraint(constraint) {
@@ -1915,7 +2730,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-policy-copy' },
             h('h3', { className: 'smn-wb-panel-title' }, embedded ? '当前约束' : '项目规约'),
             h('p', { className: 'smn-muted' }, '与调度策略分离的项目级约束；按可执行程度落在工具守卫、报告校验、人工门禁与评审。')),
-          h('span', { className: 'smn-wb-panel-meta' }, '规约 v' + (project?.constraintsVersion ?? 0) + ' · ' + constraints.length + ' 条')),
+          h('div', { className: 'smn-v3-card-actions' },
+            h('span', { className: 'smn-wb-panel-meta' }, '规约 v' + (project?.constraintsVersion ?? 0) + ' · ' + constraints.length + ' 条'),
+            h('button', { type: 'button', className: 'smn-btn', disabled: busy, onClick: openCreate }, '新增约束'))),
         constraints.length
           ? h('ul', { className: 'smn-constraint-list' },
               constraints.map(constraint => {
@@ -1953,7 +2770,23 @@ window.__ModuleLoader__.load({
                     }, '删除')))
               }))
           : h('p', { className: 'smn-wb-empty' }, '还没有项目约束。可添加 deny / require / gate / guideline；现有策略已覆盖独立评审、高风险门禁和完成汇报字段。'),
-        h('form', { className: 'smn-policy-form', onSubmit: submit },
+        formOpen
+          ? h('div', { className: 'smn-v3-drawer-backdrop', onClick: () => { if (!busy) resetForm() } })
+          : null,
+        h('form', {
+          className: 'smn-policy-form smn-constraint-drawer-form',
+          onSubmit: submit,
+          hidden: !formOpen,
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': editingId === null ? '新增约束' : '编辑约束',
+        },
+          h('div', { className: 'smn-v3-drawer-head' },
+            h('div', { style: { minWidth: 0 } },
+              h('div', { className: 'smn-v3-card-hint' }, '项目规约 / 约束'),
+              h('h2', { className: 'smn-v3-drawer-title' }, editingId === null ? '新增约束' : '编辑约束'),
+              h('p', { className: 'smn-v3-drawer-sub' }, typeInfo.hint + '；仅 owner 可修改，保存后递增规约版本。')),
+            h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, onClick: resetForm }, '关闭')),
           h('div', { className: 'smn-policy-fields' },
             field('类型', h('select', {
               className: 'smn-select',
@@ -2085,14 +2918,12 @@ window.__ModuleLoader__.load({
                     ? 'require 约束至少填写一个必填检查项或必填成果。'
                     : '请填写约束标题与必填字段。')),
             h('div', { className: 'smn-constraint-actions' },
-              editingId === null
-                ? null
-                : h('button', {
-                    className: 'smn-btn quiet',
-                    type: 'button',
-                    disabled: busy,
-                    onClick: resetForm,
-                  }, '取消编辑'),
+              h('button', {
+                className: 'smn-btn quiet',
+                type: 'button',
+                disabled: busy,
+                onClick: resetForm,
+              }, '取消'),
               h('button', {
                 className: 'smn-btn',
                 type: 'submit',
@@ -2688,6 +3519,7 @@ window.__ModuleLoader__.load({
     function Workbench({
       core,
       budget,
+      activity,
       sessions,
       sessionsLoading,
       sessionsError,
@@ -2709,8 +3541,9 @@ window.__ModuleLoader__.load({
       loadingMore = false,
     }) {
       const mobile = useMediaQuery('(max-width: 640px)')
-      const [mobileView, setMobileView] = useState('workbench')
       const [detailItemId, setDetailItemId] = useState(null)
+      const [workFilter, setWorkFilter] = useState('active')
+      const [search, setSearch] = useState('')
       useEffect(() => {
         if (!mobile) setDetailItemId(null)
       }, [mobile])
@@ -2722,11 +3555,11 @@ window.__ModuleLoader__.load({
           return undefined
         }
         if (mobile) {
-          setMobileView('workbench')
           setDetailItemId(focusItemId)
           if (typeof onFocusHandled === 'function') onFocusHandled()
           return undefined
         }
+        setWorkFilter(target.state === 'done' ? 'done' : (MOBILE_PENDING_STATES.has(target.state) ? 'pending' : 'active'))
         const frame = window.requestAnimationFrame(() => {
           const escaped = typeof window.CSS?.escape === 'function' ? window.CSS.escape(focusItemId) : focusItemId
           const element = document.querySelector('[data-work-item-id="' + escaped + '"]')
@@ -2805,15 +3638,105 @@ window.__ModuleLoader__.load({
       const detailObjective = detailItem
         ? objectives.find(objective => objective.id === detailItem.objectiveId) ?? null
         : null
-      const mobileOngoing = workItems.filter(item => MOBILE_ACTIVE_STATES.has(item.state))
-      const mobilePending = workItems.filter(item => MOBILE_PENDING_STATES.has(item.state))
-      const mobileFinished = workItems.filter(item => MOBILE_FINISHED_STATES.has(item.state))
-      const statesTotal = states => stateCounts
-        ? states.reduce((sum, state) => sum + (stateCounts[state] ?? 0), 0)
-        : null
-      const mobileOngoingTotal = statesTotal([...MOBILE_ACTIVE_STATES]) ?? mobileOngoing.length
-      const mobilePendingTotal = statesTotal([...MOBILE_PENDING_STATES]) ?? mobilePending.length
-      const mobileFinishedTotal = statesTotal([...MOBILE_FINISHED_STATES]) ?? mobileFinished.length
+      const stateTotals = stateCounts ?? v3Counts(workItems)
+      const activeCount = ['assigned', 'running', 'review', 'blocked', 'waiting_human'].reduce((sum, state) => sum + (stateTotals[state] ?? 0), 0)
+      const pendingCount = (stateTotals.open ?? 0) + (stateTotals.ready ?? 0)
+      const doneCount = stateTotals.done ?? 0
+      const reviewCount = stateTotals.review ?? 0
+      const assistCount = (stateTotals.blocked ?? 0) + (stateTotals.waiting_human ?? 0)
+      const executingCount = (stateTotals.assigned ?? 0) + (stateTotals.running ?? 0)
+      const objectiveTitleById = new Map(objectives.map(objective => [objective.id, objective.title]))
+      const timeline = Array.isArray(activity?.timeline) ? activity.timeline : []
+      const today = new Date()
+      const todayKey = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0')
+      const isToday = value => {
+        const date = new Date(value)
+        if (Number.isNaN(date.getTime())) return false
+        return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0') === todayKey
+      }
+      const autoEventTypes = new Set(['workItem.assigned', 'run.reported', 'review.completed'])
+      const todayAuto = timeline.filter(event => isToday(event.at) && autoEventTypes.has(event.type))
+      const todayAssign = todayAuto.filter(event => event.type === 'workItem.assigned').length
+      const todayReport = todayAuto.filter(event => event.type === 'run.reported').length
+      const todayPass = todayAuto.filter(event => event.type === 'review.completed').length
+      const hourMs = 3600000
+      const currentHour = new Date()
+      currentHour.setMinutes(0, 0, 0)
+      const chartBase = currentHour.getTime() - 5 * hourMs
+      const chartBuckets = Array.from({ length: 6 }, (_, index) => {
+        const start = new Date(chartBase + index * hourMs)
+        return { label: String(start.getHours()).padStart(2, '0'), assign: 0, report: 0, pass: 0 }
+      })
+      for (const event of timeline) {
+        const at = Date.parse(event.at)
+        if (!Number.isFinite(at)) continue
+        const index = Math.floor((at - chartBase) / hourMs)
+        if (index < 0 || index > 5) continue
+        const bucket = chartBuckets[index]
+        if (event.type === 'workItem.assigned') bucket.assign += 1
+        else if (event.type === 'run.reported') bucket.report += 1
+        else if (event.type === 'review.completed') bucket.pass += 1
+      }
+      const chartMax = Math.max(1, ...chartBuckets.map(bucket => bucket.assign + bucket.report + bucket.pass))
+      let distribution
+      if (workItems.length >= workItemTotal && workItemTotal > 0) {
+        const byState = { executing: 0, review: 0, pending: 0, assist: 0, waiting: 0 }
+        const exceptionItems = new Set(openExceptions.map(exception => exception.workItemId))
+        for (const item of workItems) {
+          if (item.state === 'done' || item.state === 'cancelled' || item.state === 'superseded') continue
+          if (exceptionItems.has(item.id)) byState.waiting += 1
+          else if (item.state === 'blocked' || item.state === 'waiting_human') byState.assist += 1
+          else if (item.state === 'review') byState.review += 1
+          else if (item.state === 'assigned' || item.state === 'running') byState.executing += 1
+          else byState.pending += 1
+        }
+        distribution = [
+          { label: '执行', count: byState.executing, color: '#4d93f8' },
+          { label: '评审', count: byState.review, color: '#a78bfa' },
+          { label: '待安排', count: byState.pending, color: '#2dd4bf' },
+          { label: '需协助', count: byState.assist, color: '#f7ad31' },
+          { label: '等你处理', count: byState.waiting, color: '#f472b6' },
+        ]
+      } else {
+        distribution = [
+          { label: '执行', count: executingCount, color: '#4d93f8' },
+          { label: '评审', count: reviewCount, color: '#a78bfa' },
+          { label: '待安排', count: pendingCount, color: '#2dd4bf' },
+          { label: '需协助', count: assistCount, color: '#f7ad31' },
+          { label: '等你处理', count: Math.max(0, openExceptionCount - assistCount), color: '#f472b6' },
+        ]
+      }
+      const distributionTotal = distribution.reduce((sum, entry) => sum + entry.count, 0)
+      let donutOffset = 0
+      const donutCircles = distribution.map(entry => {
+        const pct = distributionTotal > 0 ? Math.round((entry.count / distributionTotal) * 100) : 0
+        const circle = { ...entry, pct, offset: donutOffset }
+        donutOffset += pct
+        return circle
+      })
+      const feedEvents = timeline.filter(event => autoEventTypes.has(event.type)).slice(-3).reverse()
+      const tokenUsed = budget?.usage?.project?.tokens ?? 0
+      const tokenLimit = snapshot.policy?.budgets?.project?.dailyTokens ?? 0
+      const tokenPct = tokenLimit > 0 ? Math.max(0, Math.round((tokenUsed / tokenLimit) * 100)) : null
+      const boundSeats = seats.filter(seat => seat.state !== 'removed')
+      const seatsInExecution = new Set()
+      const seatsInReview = new Set()
+      for (const run of runs) {
+        if (!ACTIVE_RUN_STATES.has(run.state)) continue
+        if (run.kind === 'review') seatsInReview.add(run.seatId)
+        else seatsInExecution.add(run.seatId)
+      }
+      const activeStates = new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human'])
+      const pendingStates = new Set(['open', 'ready'])
+      const normalizedSearch = search.trim().toLowerCase()
+      const filteredItems = workItems.filter(item => {
+        if (workFilter === 'active' && !activeStates.has(item.state)) return false
+        if (workFilter === 'pending' && !pendingStates.has(item.state)) return false
+        if (workFilter === 'done' && item.state !== 'done') return false
+        if (!normalizedSearch) return true
+        const objectiveTitle = objectiveTitleById.get(item.objectiveId) ?? ''
+        return item.title.toLowerCase().includes(normalizedSearch) || objectiveTitle.toLowerCase().includes(normalizedSearch)
+      })
       const loadMoreBlock = hasMoreItems
         ? h('div', { className: 'smn-wb-more' },
             h('button', {
@@ -2826,7 +3749,6 @@ window.__ModuleLoader__.load({
         : null
       const openDetail = id => setDetailItemId(id)
       const closeDetail = () => setDetailItemId(null)
-
       const inboxPanel = h(InboxPanel, {
         exceptions: openExceptions,
         workItemsById,
@@ -2835,152 +3757,143 @@ window.__ModuleLoader__.load({
         onResolve: onResolveException,
         mobile,
       })
-      const seatPanel = h(SeatPanel, {
-        seats,
-        sessions,
-        sessionsLoading,
-        sessionsError,
-        busy: controlsBusy,
-        onBindSeat,
-        onUpdateSeat,
-        onRefresh,
-      })
-      const createObjectivePanel = h('section', { className: 'smn-wb-panel', 'aria-label': '新建工作目标' },
-        h('div', { className: 'smn-wb-panel-head' },
-          h('div', {},
-            h('h3', { className: 'smn-wb-panel-title' }, '新建工作目标'),
-            h('p', { className: 'smn-muted' }, '先写要达成的结果，再按验收标准拆成工作项。'))),
-        h(ObjectiveCreateForm, { busy: controlsBusy, onCreate: onCreateObjective }))
-      const objectiveCards = objectives.map(objective => h(ObjectiveCard, {
-        key: objective.id,
-        objective,
-        workItems: itemsByObjective.get(objective.id) ?? [],
-        summary: objectiveCounts?.[objective.id] ?? null,
-        seats,
-        workItemsById,
-        runsById,
-        verdicts,
-        outbox,
-        roles,
-        capabilityMap,
-        activeRunsBySeat,
-        busy: controlsBusy,
-        onAddWorkItem,
-        onAssign,
-      }))
-      const objectiveEmpty = h('div', { className: 'smn-wb-empty' },
-        h('span', null, '当前项目没有工作目标。先创建第一个目标，再为它添加工作项。'),
-        h('div', { className: 'smn-empty-actions' },
-          h('button', {
-            className: 'smn-btn',
+      const kpiCard = (label, tone, value, sub) => h('article', { className: 'smn-v3-kpi' },
+        h('div', { className: 'smn-v3-kpi-label' }, h('span', { className: 'smn-wb-dot tone-' + tone, 'aria-hidden': true }), label),
+        h('div', { className: 'smn-v3-kpi-value' }, value),
+        h('div', { className: 'smn-v3-kpi-sub' }, sub))
+      const kpiRow = h('section', { className: 'smn-v3-kpis', 'aria-label': '关键指标' },
+        kpiCard('需要你处理', 'error', String(openExceptionCount), openExceptions.length ? openExceptions.map(exception => EXCEPTION_KIND[exception.kind]?.label ?? exception.kind).slice(0, 2).join(' · ') : '没有需要你决定的事'),
+        kpiCard('进行中', 'brand', String(activeCount), '执行 ' + executingCount + ' · 评审 ' + reviewCount + ' · 协助 ' + assistCount),
+        kpiCard('待安排', 'neutral', String(pendingCount), '等待可用席位'),
+        kpiCard('在线席位', 'success', String(boundSeats.length), '执行中 ' + seatsInExecution.size + ' · 待评审 ' + seatsInReview.size),
+        kpiCard('今日自动动作', 'brand', String(todayAuto.length), '分派 ' + todayAssign + ' · 汇报 ' + todayReport + ' · 通过 ' + todayPass),
+        kpiCard('Token 预算', 'warn', tokenPct === null ? '—' : tokenPct + '%', tokenLimit > 0 ? formatCompactNumber(tokenUsed) + ' / ' + formatCompactNumber(tokenLimit) : '未设置预算'))
+      const workTabs = [
+        { id: 'active', label: '进行中', count: activeCount },
+        { id: 'pending', label: '待安排', count: pendingCount },
+        { id: 'done', label: '最近完成', count: doneCount },
+      ]
+      const workRows = mobile
+        ? h('ul', { className: 'smn-mobile-list' }, filteredItems.map(item => h(MobileWorkItemRow, {
+            key: item.id,
+            item,
+            seatsById,
+            runsById,
+            onOpen: openDetail,
+          })))
+        : h('ul', { className: 'smn-v3-work-list' }, filteredItems.map(item => h(WorkItemRow, {
+            key: item.id,
+            item,
+            seats,
+            workItemsById,
+            runsById,
+            verdicts,
+            outbox,
+            busy: controlsBusy,
+            capabilityMap,
+            activeRunsBySeat,
+            onAssign,
+            objectiveTitle: objectiveTitleById.get(item.objectiveId) ?? '',
+          })))
+      const workCard = h('section', { className: 'smn-v3-card', 'aria-label': '工作项' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '工作项'),
+          h('div', { className: 'smn-v3-card-hint' }, '已显示 ' + loadedTotal + ' / ' + workItemTotal + ' 项')),
+        h('div', { className: 'smn-v3-work-tabs', role: 'tablist', 'aria-label': '工作项状态' },
+          workTabs.map(tab => h('button', {
+            key: tab.id,
             type: 'button',
-            disabled: controlsBusy,
-            onClick: () => {
-              const input = document.getElementById('smn-objective-title')
-              if (!input) return
-              input.scrollIntoView({ block: 'center' })
-              input.focus()
-            },
-          }, '新建第一个目标')))
-
-      const mobileWorkbenchView = h('div', { className: 'smn-mobile-view', 'data-mobile-view': 'workbench' },
-        inboxPanel,
-        workItems.length === 0
-          ? h('section', { className: 'smn-wb-empty smn-mobile-empty', 'aria-label': '暂无工作项' },
-              h('p', { className: 'smn-mobile-empty-title' }, '还没有工作项'),
-              h('p', { className: 'smn-mobile-empty-copy' }, '去“目标与团队”创建目标，再按验收标准添加工作项。'),
-              h('button', {
-                className: 'smn-btn',
-                type: 'button',
-                onClick: () => setMobileView('goals'),
-              }, '去创建目标'))
-          : h(React.Fragment, null,
-              h(MobileWorkGroup, {
-                title: '进行中',
-                items: mobileOngoing,
-                total: mobileOngoingTotal,
-                seatsById,
-                runsById,
-                onOpen: openDetail,
-                emptyText: '没有正在进行的工作项',
-              }),
-              h(MobileWorkGroup, {
-                title: '待安排',
-                items: mobilePending,
-                total: mobilePendingTotal,
-                seatsById,
-                runsById,
-                onOpen: openDetail,
-                emptyText: '没有待安排的工作项',
-              }),
-              mobileFinished.length
-                ? h('details', { className: 'smn-mobile-fold smn-mobile-fold-panel', 'aria-label': '已结束工作项' },
-                    h('summary', { className: 'smn-mobile-fold-summary' }, '已结束 · ' + mobileFinishedTotal),
-                    h('div', { className: 'smn-mobile-fold-body' },
-                      h('ul', { className: 'smn-mobile-list' },
-                        mobileFinished.map(item => h(MobileWorkItemRow, {
-                          key: item.id,
-                          item,
-                          seatsById,
-                          runsById,
-                          onOpen: openDetail,
-                        })))))
-                : null,
-              loadMoreBlock))
-
-      const mobileGoalsView = h('div', { className: 'smn-mobile-view', 'data-mobile-view': 'goals' },
-        createObjectivePanel,
-        objectives.length ? objectiveCards : objectiveEmpty,
-        seatPanel)
-
-      const desktopContent = h(React.Fragment, null,
-        inboxPanel,
-        h('div', { className: 'smn-wb-grid' },
-          h('div', { className: 'smn-wb-main' },
-            createObjectivePanel,
-            objectives.length ? objectiveCards : objectiveEmpty,
-            loadMoreBlock),
-          h('aside', { className: 'smn-wb-side' },
-            seatPanel,
-            h(RunPanel, { runs, workItemsById, seatsById, outbox, totalCount: runsTotal }))))
-
+            role: 'tab',
+            className: 'smn-v3-work-tab',
+            'aria-selected': workFilter === tab.id,
+            onClick: () => setWorkFilter(tab.id),
+          }, tab.label, h('span', { className: 'smn-v3-work-tab-count' }, String(tab.count))))),
+        h('div', { className: 'smn-v3-work-toolbar' },
+          h('input', {
+            className: 'smn-input',
+            type: 'search',
+            value: search,
+            placeholder: '搜索工作项',
+            'aria-label': '搜索工作项',
+            onChange: event => setSearch(event.target.value),
+          }),
+          h('button', { type: 'button', className: 'smn-btn quiet', disabled: controlsBusy, onClick: onRefresh }, loading ? '刷新中…' : '刷新')),
+        filteredItems.length > 0
+          ? workRows
+          : h('p', { className: 'smn-v3-work-empty' }, workItemTotal === 0
+              ? '当前项目没有工作项。点击“新目标”创建目标，再添加工作项。'
+              : '当前页没有符合筛选的工作项；可以切换状态或加载更多。'),
+        loadMoreBlock)
+      const distributionCard = h('section', { className: 'smn-v3-card', 'aria-label': '工作项分布' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '工作项分布'),
+          h('div', { className: 'smn-v3-card-hint' }, '共 ' + workItemTotal + ' 项')),
+        distributionTotal === 0
+          ? h('p', { className: 'smn-v3-empty' }, '还没有工作项。')
+          : h('div', { className: 'smn-v3-dist-body' },
+              h('div', { className: 'smn-v3-donut-wrap' },
+                h('svg', { className: 'smn-v3-donut', viewBox: '0 0 42 42', 'aria-hidden': true },
+                  h('circle', { cx: '21', cy: '21', r: '15.915', pathLength: '100', fill: 'none', stroke: 'var(--dsw-alias-border-l1)', strokeWidth: '4' }),
+                  donutCircles.filter(entry => entry.pct > 0).map(entry => h('circle', {
+                    key: entry.label,
+                    cx: '21', cy: '21', r: '15.915', pathLength: '100', fill: 'none',
+                    stroke: entry.color, strokeWidth: '4',
+                    strokeDasharray: entry.pct + ' ' + (100 - entry.pct),
+                    strokeDashoffset: String(-entry.offset),
+                  }))),
+                h('div', { className: 'smn-v3-donut-center' },
+                  h('div', { className: 'smn-v3-donut-num' }, String(distributionTotal)),
+                  h('div', { className: 'smn-v3-donut-label' }, '未完成'))),
+              h('ul', { className: 'smn-v3-dist-list' }, donutCircles.map(entry => h('li', { key: entry.label, className: 'smn-v3-dist-row' },
+                h('span', { className: 'smn-v3-swatch', style: { background: entry.color, width: '8px', height: '8px', borderRadius: '50%' } }),
+                h('span', null, entry.label),
+                h('span', { className: 'smn-v3-dist-count' }, String(entry.count)),
+                h('span', { className: 'smn-v3-dist-pct' }, entry.pct + '%'))))))
+      const engineCard = h('section', { className: 'smn-v3-card', 'aria-label': '自动引擎' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '自动引擎'),
+          h('div', { className: 'smn-v3-card-hint' }, '近 6 小时动作')),
+        h('div', { className: 'smn-v3-chart', 'aria-label': '近 6 小时自动动作' }, chartBuckets.map(bucket => h('div', { key: bucket.label, className: 'smn-v3-bar-col' },
+          h('div', { className: 'smn-v3-bar-stack' },
+            bucket.assign > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.assign / chartMax * 80)) + 'px', background: '#4d93f8' } }) : null,
+            bucket.report > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.report / chartMax * 80)) + 'px', background: '#2dd4bf' } }) : null,
+            bucket.pass > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.pass / chartMax * 80)) + 'px', background: '#4ed17e' } }) : null)))),
+        h('div', { className: 'smn-v3-chart-labels', 'aria-hidden': true }, chartBuckets.map(bucket => h('span', { key: bucket.label }, bucket.label))),
+        feedEvents.length === 0
+          ? h('p', { className: 'smn-v3-empty' }, '最近没有自动动作。')
+          : h('ol', { className: 'smn-v3-feed' }, feedEvents.map(event => h('li', { key: event.seq ?? event.at },
+              h('span', { className: 'smn-v3-feed-time' }, formatClock(event.at)),
+              h('span', { className: 'smn-v3-feed-text' }, event.title ?? event.type)))))
+      const seatsCard = h('section', { className: 'smn-v3-card', 'aria-label': '在线席位' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '在线席位'),
+          h('div', { className: 'smn-v3-card-hint' }, boundSeats.length + ' 个')),
+        boundSeats.length === 0
+          ? h('p', { className: 'smn-v3-empty' }, '还没有席位。到“团队”页绑定会话。')
+          : h('ul', { className: 'smn-v3-seat-list' }, boundSeats.map(seat => {
+              const activeRun = runs.find(run => run.seatId === seat.id && ACTIVE_RUN_STATES.has(run.state))
+              const activeItem = activeRun ? workItemsById.get(activeRun.workItemId) : null
+              return h('li', { key: seat.id, className: 'smn-v3-seat-row' },
+                h('span', { className: 'smn-wb-dot tone-' + (seat.quarantined ? 'warn' : 'brand'), 'aria-hidden': true }),
+                h('span', { className: 'smn-v3-seat-name' }, seat.label),
+                h('span', { className: 'smn-v3-seat-state' }, activeRun ? (activeRun.kind === 'review' ? '待评审' : '执行中') : '空闲'),
+                h('span', { className: 'smn-v3-seat-task' }, activeItem?.title ?? (seat.roles ?? []).join(', ')))
+            })))
       return h('div', {
-        className: 'smn-wb' + (mobile ? ' smn-mobile' : ''),
-        'data-mobile-view': mobile ? mobileView : undefined,
+        className: 'smn-v3-workbench' + (mobile ? ' smn-mobile' : ''),
       },
         errorBlock,
         noticeBlock,
         h('div', { className: 'smn-wb-body' },
-          h('section', { className: 'smn-wb-overview', 'aria-label': '项目概览' },
-            h('div', { className: 'smn-wb-overview-head' },
-              h('div', { className: 'smn-wb-overview-copy' },
-                h('div', { className: 'smn-wb-kicker' }, '项目'),
-                h('h2', { className: 'smn-wb-project-name' }, project?.name ?? '默认项目'),
-                h('p', { className: 'smn-wb-project-meta' }, projectMeta)),
-              h('div', { className: 'smn-wb-overview-actions' },
-                h('button', {
-                  className: 'smn-btn quiet',
-                  type: 'button',
-                  disabled: controlsBusy,
-                  onClick: () => { void onSetAssignmentMode(assignmentMode === 'auto' ? 'manual' : 'auto') },
-                }, assignmentMode === 'auto' ? '切换为手动分派' : '切换为自动分派'),
-                h('button', {
-                  className: 'smn-btn quiet',
-                  type: 'button',
-                  disabled: controlsBusy,
-                  onClick: onRefresh,
-                }, loading ? '刷新中…' : '刷新'))),
-            mobile
-              ? h('details', { className: 'smn-mobile-fold smn-mobile-fold-inline' },
-                  h('summary', { className: 'smn-mobile-fold-summary' }, '查看状态分布'),
-                  h('div', { className: 'smn-mobile-fold-body' }, h(StateRail, { workItems, stateCounts, total: workItemTotal })))
-              : h(StateRail, { workItems, stateCounts, total: workItemTotal })),
-          mobile ? h(MobileWorkbenchNav, { active: mobileView, onChange: setMobileView }) : null,
-          mobile ? (
-            mobileView === 'goals'
-              ? mobileGoalsView
-              : mobileWorkbenchView
-          ) : desktopContent),
+          kpiRow,
+          h('div', { className: 'smn-v3-grid' },
+            h('div', { className: 'smn-v3-main' },
+              inboxPanel,
+              workCard),
+            h('aside', { className: 'smn-v3-rail', 'aria-label': '自动引擎与分布' },
+              distributionCard,
+              engineCard,
+              seatsCard))),
         mobile && detailItem
           ? h(MobileDetailSheet, {
               key: detailItem.id,
@@ -3176,6 +4089,12 @@ window.__ModuleLoader__.load({
       const [newProjectRoot, setNewProjectRoot] = useState('')
       const [projectCreateBusy, setProjectCreateBusy] = useState(false)
       const [projectCreateError, setProjectCreateError] = useState('')
+      const [goalsCore, setGoalsCore] = useState(null)
+      const [goalsLoading, setGoalsLoading] = useState(true)
+      const [goalsError, setGoalsError] = useState('')
+      const [activity, setActivity] = useState(null)
+      const [activityError, setActivityError] = useState('')
+      const [goalCreateOpen, setGoalCreateOpen] = useState(false)
 
       async function load() {
         setLoading(true)
@@ -3225,6 +4144,9 @@ window.__ModuleLoader__.load({
         setProjectId(nextId)
         rememberProject(nextId)
         setCore(null)
+        setGoalsCore(null)
+        setActivity(null)
+        setGoalsLoading(true)
         setCoreError('')
         setCoreNotice('')
         setFocusWorkItemId(null)
@@ -3328,6 +4250,31 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function loadGoalsCore({ quiet = false } = {}) {
+        if (!quiet) setGoalsLoading(true)
+        try {
+          const data = await request('/core/bootstrap')
+          setGoalsCore(data)
+          if (data?.version) setVersion(data.version)
+          setGoalsError('')
+          return true
+        } catch (failed) {
+          setGoalsError(friendlyFailure(failed, '无法读取目标与流程，请检查 DSH 连接后重试。'))
+          return false
+        } finally {
+          if (!quiet) setGoalsLoading(false)
+        }
+      }
+
+      async function loadActivity() {
+        try {
+          setActivity(await request('/core/diagnostics?limit=40'))
+          setActivityError('')
+        } catch (failed) {
+          setActivityError(friendlyFailure(failed, '无法读取最近自动动作。'))
+        }
+      }
+
       async function refreshCore() {
         const chosen = await loadProjects()
         if (chosen && chosen !== activeProjectId) {
@@ -3335,7 +4282,9 @@ window.__ModuleLoader__.load({
           setProjectId(chosen)
           rememberProject(chosen)
         }
-        await Promise.all([loadCore(), loadSessions()])
+        const tasks = [loadCore(), loadSessions()]
+        if (tab === 'goals') tasks.push(loadGoalsCore({ quiet: true }))
+        await Promise.all(tasks)
       }
 
       async function submitCore(type, payload, successMessage, options = {}) {
@@ -3378,7 +4327,9 @@ window.__ModuleLoader__.load({
             }
           }
           const focusItemId = options?.focusResultField ? commandResult?.data?.[options.focusResultField] : undefined
-          const [coreOk] = await Promise.all([loadCore({ focusItemId }), loadSessions()])
+          const reloads = [loadCore({ focusItemId }), loadSessions()]
+          if (tab === 'goals') reloads.push(loadGoalsCore({ quiet: true }))
+          const [coreOk] = await Promise.all(reloads)
           setCoreNotice(successMessage)
           if (!coreOk) setCoreError('操作已提交，但工作台刷新失败。请稍后点击刷新。')
           return true
@@ -3394,8 +4345,8 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function createObjective(title, brief) {
-        return submitCore('objective.create', { title, brief, risk: 'medium' }, '工作目标已创建。')
+      async function createObjective(title, brief, risk = 'medium') {
+        return submitCore('objective.create', { title, brief, risk }, '工作目标已创建。')
       }
 
       async function runMaintenance(type, payload = {}) {
@@ -3549,6 +4500,16 @@ window.__ModuleLoader__.load({
         }
         void initialize()
       }, [])
+
+      useEffect(() => {
+        if (tab !== 'goals' || !projectId) return
+        void loadGoalsCore()
+      }, [tab, projectId])
+
+      useEffect(() => {
+        if (!core) return
+        void loadActivity()
+      }, [core?.revision, projectId])
 
       useEffect(() => {
         const listener = request => {
@@ -3711,6 +4672,62 @@ window.__ModuleLoader__.load({
 
       const goals = state?.goals ?? []
       const tasks = state?.tasks ?? []
+      const scheduleState = (core?.project ?? core?.snapshot?.project)?.schedule === 'paused' ? 'paused' : 'running'
+      const tabTitle = tab === 'workbench' ? '工作台' : tab === 'goals' ? '目标' : tab === 'team' ? '团队' : '设置'
+      const tabSubtitle = tab === 'workbench'
+        ? '今天需要处理什么、正在发生什么；收件箱、工作项和自动引擎集中在这里。'
+        : tab === 'goals'
+          ? '按原型 v4/v5 的目标流程与任务树查看拆解、依赖和成员工作。'
+          : tab === 'team'
+            ? '绑定并管理 DSH 会话席位；角色、容量与当前运行在这里维护。'
+            : '配置自动推进、项目规约与诊断；仅 owner 可修改。'
+      const legacyPanel = h('details', { className: 'smn-v3-legacy' },
+        h('summary', null, '旧版目标与任务（v0.1 兼容）'),
+        h('div', { className: 'smn-v3-legacy-body' },
+          error
+            ? h('div', { className: 'smn-error smn-session-error', role: 'alert' },
+                h('span', null, error),
+                h('button', { className: 'smn-btn', type: 'button', disabled: loading, onClick: () => void load() }, loading ? '重试中…' : '重试'))
+            : null,
+          notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
+          h('section', { className: 'smn-card' },
+            h('div', { className: 'smn-card-head' },
+              h('div', {},
+                h('h2', { className: 'smn-card-title' }, '新建旧版目标'),
+                h('p', { className: 'smn-muted' }, '旧版目标/任务仍保存在原存储域；完整的新目标流程见上方。'))),
+            h('form', { className: 'smn-goal-form', onSubmit: createGoal },
+              h('input', {
+                id: 'smn-goal-title',
+                className: 'smn-input',
+                value: goalTitle,
+                maxLength: 160,
+                disabled: busy,
+                placeholder: '目标标题，例如 ERP-12 发布验收',
+                'aria-label': '旧版目标标题',
+                onChange: event => setGoalTitle(event.target.value),
+              }),
+              h('input', {
+                className: 'smn-input note',
+                value: goalNote,
+                maxLength: 2000,
+                disabled: busy,
+                placeholder: '一句说明（可选）',
+                'aria-label': '旧版目标说明',
+                onChange: event => setGoalNote(event.target.value),
+              }),
+              h('button', { className: 'smn-btn primary', type: 'submit', disabled: busy || !goalTitle.trim() }, busy ? '处理中…' : '创建旧版目标'))),
+          loading && !state ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取目标与任务…') : null,
+          !loading && state && goals.length === 0
+            ? h('div', { className: 'smn-empty' }, '还没有旧版目标。')
+            : null,
+          goals.map(goal => h(GoalCard, {
+            key: goal.id,
+            goal,
+            tasks: tasks.filter(task => task.goalId === goal.id),
+            busy,
+            onAddTask: addTask,
+            onCycleTask: cycleTask,
+          }))))
       return h('div', { className: 'smn-root' },
         h('style', null, CSS),
         h('header', { className: 'smn-head' },
@@ -3719,8 +4736,8 @@ window.__ModuleLoader__.load({
               '会话矩阵 Next',
               version ? h('span', { className: 'smn-eyebrow-version' }, 'v' + version) : null),
             h('div', { className: 'smn-title-row' },
-              h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : tab === 'goals' ? '目标与任务' : '设置'),
-              tab !== 'goals' && projects.length > 0
+              h('h1', { className: 'smn-title' }, tabTitle),
+              projects.length > 0
                 ? h('select', {
                     id: 'smn-project-select',
                     className: 'smn-select smn-project-select',
@@ -3731,22 +4748,16 @@ window.__ModuleLoader__.load({
                     onChange: event => void activateProject(event.target.value),
                   }, projects.map(project => h('option', { key: project.id, value: project.id }, project.name)))
                 : null,
-              tab !== 'goals'
-                ? h('button', {
-                    className: 'smn-btn quiet',
-                    type: 'button',
-                    disabled: coreBusy || projectCreateBusy,
-                    onClick: () => {
-                      setShowCreateProject(value => !value)
-                      setProjectCreateError('')
-                    },
-                  }, showCreateProject ? '取消新建' : '新建项目')
-                : null),
-            h('p', { className: 'smn-sub' }, tab === 'workbench'
-              ? '把目标拆成工作项，绑定会话席位后分派；运行、投递与待处理事项集中在这里。'
-              : tab === 'goals'
-                ? '记录目标并拆成任务；点击任务状态切换 待开始 / 进行中 / 已完成。'
-                : '配置自动推进、项目规约与诊断；仅 owner 可修改。'),
+              h('button', {
+                className: 'smn-btn quiet',
+                type: 'button',
+                disabled: coreBusy || projectCreateBusy,
+                onClick: () => {
+                  setShowCreateProject(value => !value)
+                  setProjectCreateError('')
+                },
+              }, showCreateProject ? '取消新建' : '新建项目')),
+            h('p', { className: 'smn-sub' }, tabSubtitle),
             projectsError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectsError) : null,
             showCreateProject
               ? h('form', { className: 'smn-project-create', onSubmit: createProject },
@@ -3779,14 +4790,43 @@ window.__ModuleLoader__.load({
                       disabled: projectCreateBusy || !newProjectName.trim(),
                     }, projectCreateBusy ? '创建中…' : '创建项目')),
                   projectCreateError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectCreateError) : null)
+              : null),
+          h('div', { className: 'smn-v3-head-actions' },
+            (tab === 'workbench' || tab === 'goals') && core
+              ? h('span', { className: 'smn-v3-status' },
+                  h('span', { className: 'smn-wb-dot tone-' + (scheduleState === 'paused' ? 'warn' : 'success'), 'aria-hidden': true }),
+                  scheduleState === 'paused' ? '自动推进已暂停' : '自动运行中')
+              : null,
+            (tab === 'workbench' || tab === 'goals') && core
+              ? h('button', {
+                  className: 'smn-btn quiet',
+                  type: 'button',
+                  disabled: coreBusy,
+                  onClick: () => void setSchedule(scheduleState === 'paused' ? 'running' : 'paused'),
+                }, scheduleState === 'paused' ? '恢复调度' : '暂停')
+              : null,
+            tab === 'workbench' || tab === 'goals'
+              ? h('button', {
+                  className: 'smn-btn primary',
+                  type: 'button',
+                  disabled: coreBusy,
+                  onClick: () => {
+                    setGoalCreateOpen(true)
+                    setTab('goals')
+                  },
+                }, '新目标')
               : null)),
-        h(Tabs, { active: tab, onChange: setTab }),
+        h(Tabs, { active: tab, onChange: next => {
+          setTab(next)
+          if (next !== 'goals') setGoalCreateOpen(false)
+        } }),
         renderUpdate(),
         tab === 'workbench'
           ? h('div', { id: 'smn-panel-workbench', role: 'tabpanel', 'aria-labelledby': 'smn-tab-workbench' },
               h(Workbench, {
                 core,
                 budget: core?.budget ?? null,
+                activity,
                 sessions,
                 sessionsLoading,
                 sessionsError,
@@ -3809,84 +4849,57 @@ window.__ModuleLoader__.load({
               }))
           : tab === 'goals'
             ? h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
-              error
-                ? h('div', { className: 'smn-error smn-session-error', role: 'alert' },
-                    h('span', null, error),
-                    h('button', {
-                      className: 'smn-btn',
-                      type: 'button',
-                      disabled: loading,
-                      onClick: () => void load(),
-                    }, loading ? '重试中…' : '重试'))
-                : null,
-              notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
-              h('section', { className: 'smn-card' },
-                h('div', { className: 'smn-card-head' },
-                  h('div', {},
-                    h('h2', { className: 'smn-card-title' }, '新建目标'),
-                    h('p', { className: 'smn-muted' }, '目标是要达成的结果，任务挂在目标下。'))),
-                h('form', { className: 'smn-goal-form', onSubmit: createGoal },
-                  h('input', {
-                    id: 'smn-goal-title',
-                    className: 'smn-input',
-                    value: goalTitle,
-                    maxLength: 160,
-                    disabled: busy,
-                    placeholder: '目标标题，例如 ERP-12 发布验收',
-                    'aria-label': '目标标题',
-                    onChange: event => setGoalTitle(event.target.value),
-                  }),
-                  h('input', {
-                    className: 'smn-input note',
-                    value: goalNote,
-                    maxLength: 2000,
-                    disabled: busy,
-                    placeholder: '一句说明（可选）',
-                    'aria-label': '目标说明',
-                    onChange: event => setGoalNote(event.target.value),
-                  }),
-                  h('button', { className: 'smn-btn primary', type: 'submit', disabled: busy || !goalTitle.trim() }, busy ? '处理中…' : '创建目标'))),
-              loading && !state ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取目标与任务…') : null,
-              !loading && state && goals.length === 0
-                ? h('div', { className: 'smn-empty' },
-                    h('span', null, '还没有目标。创建第一个目标后，再拆成任务。'),
-                    h('div', { className: 'smn-empty-actions' },
-                      h('button', {
-                        className: 'smn-btn',
-                        type: 'button',
-                        disabled: busy,
-                        onClick: () => {
-                          const input = document.getElementById('smn-goal-title')
-                          if (!input) return
-                          input.scrollIntoView({ block: 'center' })
-                          input.focus()
-                        },
-                      }, '创建第一个目标')))
-                : null,
-              goals.map(goal => h(GoalCard, {
-                key: goal.id,
-                goal,
-                tasks: tasks.filter(task => task.goalId === goal.id),
-                busy,
-                onAddTask: addTask,
-                onCycleTask: cycleTask,
-              })))
-            : h('div', { id: 'smn-panel-settings', role: 'tabpanel', 'aria-labelledby': 'smn-tab-settings' },
-                h(SettingsPage, {
-                  core,
-                  loading: coreLoading,
-                  busy: coreBusy,
-                  error: coreError,
-                  notice: coreNotice,
-                  onRefresh: refreshCore,
-                  onUpdatePolicy: updatePolicy,
-                  onSetSchedule: setSchedule,
-                  onSaveBudget: saveBudget,
-                  onCreateConstraint: createConstraint,
-                  onUpdateConstraint: updateConstraint,
-                  onDeleteConstraint: deleteConstraint,
-                  onMaintenance: runMaintenance,
-                })))
+              h(GoalsPage, {
+                core: goalsCore,
+                loading: goalsLoading,
+                busy: coreBusy,
+                error: goalsError,
+                notice: coreNotice,
+                onRefresh: refreshCore,
+                onCreateObjective: createObjective,
+                onAddWorkItem: addWorkItem,
+                onBindSeat: bindSeat,
+                onAssign: assignWorkItem,
+                onUpdateSeat: updateSeat,
+                sessions,
+                sessionsLoading,
+                sessionsError,
+                activity,
+                createOpen: goalCreateOpen,
+                onCreateOpenChange: setGoalCreateOpen,
+                onGoTeam: () => setTab('team'),
+              }),
+              legacyPanel)
+            : tab === 'team'
+              ? h('div', { id: 'smn-panel-team', role: 'tabpanel', 'aria-labelledby': 'smn-tab-team' },
+                  h(TeamPage, {
+                    core,
+                    loading: coreLoading,
+                    busy: coreBusy,
+                    error: coreError,
+                    sessions,
+                    sessionsLoading,
+                    sessionsError,
+                    onBindSeat: bindSeat,
+                    onUpdateSeat: updateSeat,
+                    onRefresh: refreshCore,
+                  }))
+              : h('div', { id: 'smn-panel-settings', role: 'tabpanel', 'aria-labelledby': 'smn-tab-settings' },
+                  h(SettingsPage, {
+                    core,
+                    loading: coreLoading,
+                    busy: coreBusy,
+                    error: coreError,
+                    notice: coreNotice,
+                    onRefresh: refreshCore,
+                    onUpdatePolicy: updatePolicy,
+                    onSetSchedule: setSchedule,
+                    onSaveBudget: saveBudget,
+                    onCreateConstraint: createConstraint,
+                    onUpdateConstraint: updateConstraint,
+                    onDeleteConstraint: deleteConstraint,
+                    onMaintenance: runMaintenance,
+                  })))
     }
 
     function SessionWorkView({ sessionId, onOpenWorkbench }) {
