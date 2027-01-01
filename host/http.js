@@ -36,6 +36,10 @@ const CORE_BAD_REQUEST_CODES = new Set([
   'wrong_project',
   'role_mismatch',
   'reviewer_not_independent',
+  'constraint_report_incomplete',
+  'constraint_review_incomplete',
+  'constraint_artifact_missing',
+  'constraint_artifact_unverified',
   'invalid_event',
   'empty_commit',
 ])

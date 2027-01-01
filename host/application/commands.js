@@ -14,6 +14,13 @@ function simple(eventType, result) {
   }
 }
 
+function requireObject(value, label) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new CommandError('invalid_command', label + ' 必须是对象。')
+  }
+  return value
+}
+
 const COMMANDS = {
   'project.create': {
     eventType: 'project.created',
@@ -36,6 +43,44 @@ const COMMANDS = {
   })),
   'policy.update': simple('policy.updated', payload => ({
     assignmentMode: payload.assignment?.mode ?? null,
+  })),
+  'constraint.create': {
+    eventType: 'constraint.created',
+    prepare(payload) {
+      const input = requireObject(payload, 'constraint.create 参数')
+      if (input.constraint === undefined) {
+        throw new CommandError('invalid_command', 'constraint.create 需要 constraint 对象。')
+      }
+      for (const field of Object.keys(input)) {
+        if (field !== 'constraint') {
+          throw new CommandError('invalid_command', 'constraint.create 只接受 constraint 字段。')
+        }
+      }
+      const constraint = { ...requireObject(input.constraint, '项目约束') }
+      if (constraint.id === undefined || constraint.id === null) {
+        constraint.id = generateId('constraint')
+      }
+      return {
+        payload: { constraint },
+        result: { constraintId: constraint.id },
+      }
+    },
+  },
+  'constraint.update': {
+    eventType: 'constraint.updated',
+    prepare(payload) {
+      const input = requireObject(payload, 'constraint.update 参数')
+      return {
+        payload: {
+          id: input.id ?? null,
+          constraint: requireObject(input.constraint, '项目约束'),
+        },
+        result: { constraintId: input.id ?? null },
+      }
+    },
+  },
+  'constraint.delete': simple('constraint.deleted', payload => ({
+    constraintId: payload.id ?? null,
   })),
   'objective.create': {
     eventType: 'objective.created',

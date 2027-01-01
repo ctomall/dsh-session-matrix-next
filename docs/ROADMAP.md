@@ -4,7 +4,7 @@
 
 **目标说明：** 按架构设计文档第 9 章实施路线推进，分四阶段：M0 基座 → M1 自动闭环 → M2 策略与体验 → M3 规模与生产化。v0.1.0/v0.1.1 已交付 GitHub 固定 commit 安装、目标/任务最小功能与 DSH 内一键更新。2026-12-31 已确认 v1 先按单 Host、单 owner 设计；自动创建普通会话默认关闭、项目级显式开启；协调者使用标准预设与当前默认模型；门禁保守；多 Host/多 owner 留待后续扩展，不纳入当前 M0–M3 验收。前端动效与界面打磨明确使用 `ui-motion` 与 `unslop` 两个技能（M2-7）。验收：领域不变量与幂等、提交崩溃恢复、真实 DSH 目标→完成自动闭环、门禁/约束/评审、390px 移动端、2000 工作项/1e5 事件与跨版本升级。
 
-**进度：** 已完成 21 / 32 项，待开始 11 项。**下一步：** M2-3 项目约束分级：守卫/报告/评审/门禁。
+**进度：** 已完成 22 / 32 项，待开始 10 项。**下一步：** M2-4 移动端 390px 工作台。
 
 ## 已交付首版
 
@@ -50,7 +50,7 @@
 
 - [x] **M2-1 门禁、重试、重派与升级策略** — `policy` 扩展为可配置的 `review.maxCycles`（1–20）、`retry`（`maxAttempts` 0–20、退避基数/上限 1s–1h、`quarantineAfterFailures` 1–20、`quarantineMs` 1s–1h）、`sla`（执行/评审 1s–24h）与 `gates`（执行前/完成后风险级别，默认 `high`）；旧聚合与旧 `policy.updated` 重放补齐默认值，`policy.update` 支持部分嵌套更新与范围校验。显式 `requiresApproval` 始终生效；风险门禁按工作项或目标风险触发执行前/完成后 owner 批准，Actor 自动为 ready 项生成 `workItem.gateRequired`（回执 `autoGated`），批准后由 `executionGateResolved` 防止重复拦截。席位新增 `failureStreak`/`quarantined`/`quarantineUntil`，连续失败达到阈值后隔离并跳过自动分派/自动评审，`seat.recover` Timer 到期自动恢复；owner `retry`/`retry_review` 清除对应席位隔离。允许同一席位保留多条 `seat.recover` Timer（旧 Timer 留作审计，`timer.fire` 携带 `untilAt` 且仅匹配当前 `quarantineUntil` 时恢复），其它 Timer 仍保持 kind/refId 唯一。新增 owner 命令 `project.pause`/`project.resume`，暂停自动分派与自动评审但保留已创建 Run、Timer、重试、超时与异常处理，手动分派仍可用；暂停状态与策略跨 DSH 重启/升级保留，恢复命令在同一批次内继续自动推进。工作台新增“调度策略”面板（暂停/恢复、门禁风险、重试/隔离、评审轮次、SLA 表单与校验），保存按钮使用普通按钮，主操作仍是“创建目标”；席位行显示隔离/连续失败信息，手动分派排除隔离席位，项目 meta 显示暂停状态，并新增 200ms 状态反馈进入动效。`pnpm test` 共 118 项通过；真实 DSH 隔离 profile 验证了 UI 保存策略、暂停时自动模式不分派、高风险门禁进入收件箱、`SIGKILL` 重启后策略/暂停/门禁保持、未认证 401、恢复后自动分派、连续隔离时旧 Timer 不清除新隔离而新 Timer 最终恢复席位，以及 375/390/768/1280/1440 宽度无横向溢出。记录见 `docs/VERIFICATION-M2-1.md`；完整策略 UI 与真实 DSH 证据之外的重试/退避/SLA 精确时序由 `tests/policy-flow.test.mjs` 覆盖。
 - [x] **M2-2 预算、并发、Token 上限与暂停** — `policy.budgets` 新增项目每日 Token（默认 2,000,000，0 不限制）、每日唤醒（120，0 不限制）、项目并发（4，1–100）、每席位每日 Token（500,000）、每席位每日唤醒（60）与上下文高水位（80%，0 关闭）；旧策略重放补齐默认值，`policy.update` 支持部分嵌套更新。`snapshot.budgetUsage` 按 UTC 日记录项目/席位 Token 与唤醒；`run.delivered` 计入唤醒；新增 `BudgetManager` 每 3 秒通过 `sessionController.projections` 被动读取真实 `tokenUsage`/`contextPressure`，以内部 `budget.sample` → `budget.sampled` 记录 Token 差分（首次采样只建立基线），投影缺失不估算；UTC 日切换重置日计数并重建基线。`budgetStatus` 派生 80% 警告与 100%/上下文高水位违规；项目运行时超限自动 `project.paused` 并打开项目级 `budget` 异常（`workItemId = null`、选项 `acknowledge`），提高预算或上下文回落后自动关闭；“知道了”只关闭提示，恢复仍需 owner 显式操作。`planAutoAssignments`/`planAutoReviews` 计入全部活跃执行与评审 Run 并受项目并发上限约束，超出时排队不丢任务；席位容量继续使用 `seat.capacity.maxRuns`，工作台新增席位并发编辑。工作台新增“预算与并发”面板（项目/席位预算、项目并发、上下文高水位、当前用量、告警块与保存），项目 meta 显示预算超限/接近上限，收件箱显示“预算告警 · 项目预算”。本轮不新增动效，沿用既有收件箱与状态反馈动效。`pnpm test` 共 126 项通过；真实 DSH 隔离 profile 用本地脚本化模型产生真实 Token 用量，验证项目用量 432 / 100 超限后自动暂停、预算异常进入收件箱、面板保存预算后异常自动关闭、恢复自动推进、席位容量从 1 调到 2、`SIGKILL` 重启后预算用量/暂停/预算异常保持，375/390/768/1280/1440 宽度无横向溢出；记录见 `docs/VERIFICATION-M2-2.md`。真实 DSH 未触发唤醒与上下文高水位超限，二者由 `tests/budget-flow.test.mjs` 覆盖；席位预算为策略中的每席位默认上限，尚未支持单个席位独立覆盖。
-- [ ] **M2-3 项目约束分级：守卫/报告/评审/门禁** — 实现工具守卫、报告字段检查、评审必审项和人门禁四级落实。
+- [x] **M2-3 项目约束分级：守卫/报告/评审/门禁** — `project` 新增 `constraints[]`/`constraintsVersion`；owner 命令 `constraint.create`/`constraint.update`/`constraint.delete` 与对应事件，支持 `deny`（`tool`/`argument`/`pattern`）、`require`（`requiredChecks`/`requiredArtifacts`）、`gate`（`gateStage`）与 `guideline`（`docRef`），公共字段含 `enabled`、`reviewRequired` 与 `scope.roles`（本轮作用域只实现角色）；每次变更递增版本，旧聚合重放补齐空列表与版本 0，被约束引用的角色不能移除。execute 与 review Run 在创建时记录 `constraintsVersion` 与 `constraintSnapshot`，旧 Run 快照不随后续更新变化；工作单与 `matrix_work read` 使用 Run 快照，文本包含约束 ID、类型专属摘要与 `(评审必审)` 标记。`SeatToolManager` 在绑定 Agent 作用域安装/移除 DSH `tools.guard`，匹配 deny 时拒绝调用并给出约束原因，放行非匹配调用；`require` 在 done 报告时要求必填检查项为 `pass`、必填成果匹配成果路径，Host 对项目根下真实文件计算 `sha256`/`size` 并随报告持久化，缺失文件或无法解析必填成果的项目根分别以 `constraint_artifact_missing`/`constraint_artifact_unverified` 拒绝，`blocked` 不强制；gate 约束接入执行前/完成后门禁与 owner gate 异常；评审结论支持 `constraintFindings[]`，`reviewRequired` 必须逐项覆盖，`pass` 结论不得含失败约束发现。工作台新增“项目规约”面板（列表、类型语义点、`评审必审`/`已停用` 徽标、角色作用域与摘要、四类约束表单、编辑/删除、`规约 vN · N 条`），保存/删除使用普通按钮，不新增动效。`pnpm test` 共 134 项通过；真实 DSH 隔离 profile 用本地脚本化模型副本与临时 probe 验证 69 项检查：真实 `tools.guard` 拒绝匹配 bash、放行非匹配 bash；done 报告成果带正确 `sha256`/`size`；评审必审首次缺失被真实 `matrix_review` 拒绝、补交发现后恢复并完成；gate 约束创建异常、批准后由角色变更自动分派并完成；工作台添加/编辑/删除约束（版本 4→7），375/390/768/1280/1440 无横向溢出、无 console/page 错误。真实 DSH 未跑 require 约束负向报告，由 `tests/constraint-flow.test.mjs` 覆盖；scope 仅角色、deny 守卫不替代 DSH 沙箱与审批、guideline 文档哈希仅作提示；记录见 `docs/VERIFICATION-M2-3.md`。
 - [ ] **M2-4 移动端 390px 工作台** — 移动端可查看工作台、处理门禁/异常、查看目标与团队、调整策略，检查空/失败态。
 - [ ] **M2-5 会话内工作视图与诊断时间线** — 提供会话内工作项入口、只读视图与诊断时间线。
 - [ ] **M2-6 UI 空/加载/失败态与卸载清理** — 覆盖页面空态、加载态、失败态、重试与卸载后的监听/定时器清理。
@@ -69,6 +69,6 @@
 
 ## 对应关系
 
-- 插件面板里的开发目标与任务使用同一份清单；首版已发布为 v0.1.0/v0.1.1，M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1 与 M2-2 已在仓库 `main` 完成但尚未发布为新的 Release；下一步进入 M2-3。
+- 插件面板里的开发目标与任务使用同一份清单；首版已发布为 v0.1.0/v0.1.1，M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1、M2-2 与 M2-3 已在仓库 `main` 完成但尚未发布为新的 Release；下一步进入 M2-4。
 - DSH 的长期目标与 Timeline 按里程碑跟踪同一批工作；任何任务完成时，需要同步更新插件数据、Timeline 和本文档。
 - 设计依据：`架构设计文档-会话矩阵插件.md` 与 `会话矩阵插件-完整方案.md`（本地设计文档，不包含在本代码仓库中）。

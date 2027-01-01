@@ -10,6 +10,8 @@ import {
   planDependencyUnlocks,
   planExecutionGates,
   budgetStatus,
+  workItemRequiresCompletionGate,
+  constraintGuardReason,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -1644,5 +1646,88 @@ test('budget policy and usage track project and seat limits, context high water 
   h.apply('exception.resolved', { id: exceptionId, value: 'acknowledge', reason: 'owner noted' })
   assert.equal(h.state.exceptions[exceptionId].state, 'resolved')
   assert.equal(h.state.project.schedule, 'running')
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('project constraints gate matching roles, guard deny calls and protect referenced roles', () => {
+  const h = new Harness()
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_gate_exec',
+      type: 'gate',
+      title: 'Backend execution approval',
+      gateStage: 'execution',
+      scope: { roles: ['backend'] },
+    },
+  })
+  assert.equal(h.state.project.constraintsVersion, 1)
+  addItem(h, 'item_backend', { requiredRole: 'backend' })
+  assert.equal(h.state.workItems.item_backend.state, 'waiting_human')
+  assert.deepEqual(h.state.workItems.item_backend.waitingOn, { kind: 'gate', reason: 'execution' })
+  addItem(h, 'item_frontend', { requiredRole: 'frontend' })
+  assert.equal(h.state.workItems.item_frontend.state, 'ready')
+
+  assert.equal(workItemRequiresCompletionGate(h.state, h.state.workItems.item_backend), false)
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_gate_completion',
+      type: 'gate',
+      title: 'Backend completion approval',
+      gateStage: 'completion',
+      scope: { roles: ['backend'] },
+    },
+  })
+  assert.equal(workItemRequiresCompletionGate(h.state, h.state.workItems.item_backend), true)
+  assert.equal(workItemRequiresCompletionGate(h.state, h.state.workItems.item_frontend), false)
+
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_deny',
+      type: 'deny',
+      title: 'No secrets writes',
+      scope: { roles: ['backend'] },
+      tool: 'write',
+      argument: 'path',
+      pattern: 'secrets/*',
+    },
+  })
+  assert.match(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'write', { file_path: 'secrets/key.txt' }),
+    /No secrets writes/,
+  )
+  assert.equal(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'write', { file_path: 'src/app.js' }),
+    undefined,
+  )
+  assert.equal(
+    constraintGuardReason(h.state.project.constraints, ['review'], 'write', { file_path: 'secrets/key.txt' }),
+    undefined,
+  )
+  throwsCode(() => h.apply('constraint.created', {
+    constraint: { id: 'constraint_bad', type: 'deny', title: 'Bad', tool: 'bash', argument: 'bad' },
+  }), 'invalid_payload')
+  throwsCode(() => h.apply('constraint.created', {
+    constraint: { id: 'constraint_bad_require', type: 'require', title: 'Bad' },
+  }), 'invalid_payload')
+  throwsCode(() => h.apply('constraint.created', {
+    constraint: { id: 'constraint_bad_role', type: 'guideline', title: 'Bad', scope: { roles: ['missing'] } },
+  }), 'invalid_payload')
+
+  const withCustom = [...h.state.project.roleCatalog.map(role => structuredClone(role)), {
+    id: 'custom',
+    capabilities: ['execute', 'custom'],
+  }]
+  h.apply('project.updated', { roles: withCustom })
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_custom',
+      type: 'guideline',
+      title: 'Custom role guideline',
+      scope: { roles: ['custom'] },
+    },
+  })
+  throwsCode(() => h.apply('project.updated', {
+    roles: withCustom.filter(role => role.id !== 'custom'),
+  }), 'role_in_use')
   assert.deepEqual(replayProject(h.events), h.state)
 })

@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
 import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
-import { budgetStatus, normalizeReport, normalizeVerdict } from './domain/model.js'
+import { budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict } from './domain/model.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
@@ -15,6 +18,9 @@ export const OWNER_COMMAND_TYPES = new Set([
   'project.pause',
   'project.resume',
   'policy.update',
+  'constraint.create',
+  'constraint.update',
+  'constraint.delete',
   'objective.create',
   'plan.submit',
   'seat.bind',
@@ -269,6 +275,90 @@ export class CoreService {
     return findBoundSeat(this.actor.snapshot(), sessionId)
   }
 
+  /**
+   * Monotonic DSH tool guard for deny constraints. Only observable tool names
+   * and arguments are inspected; the DSH sandbox and approvals remain the
+   * underlying security boundary.
+   */
+  toolGuardDenial(sessionId, execution) {
+    if (this.actor === null) return undefined
+    const snapshot = this.actor.snapshot()
+    const seat = findBoundSeat(snapshot, sessionId)
+    if (seat === null) return undefined
+    return constraintGuardReason(
+      snapshot.project?.constraints ?? [],
+      seat.roles,
+      execution?.name,
+      execution?.arguments,
+    )
+  }
+
+  async resolveArtifactRoot(sessionId, project) {
+    if (typeof project?.rootPath === 'string' && project.rootPath.trim().length > 0) {
+      return project.rootPath
+    }
+    if (typeof this.sessions.projections !== 'function') return null
+    try {
+      const projection = await this.sessions.projections({ sessionId })
+      const workingDirectory = projection?.values?.workingDirectory
+      if (typeof workingDirectory === 'string' && workingDirectory.trim().length > 0) {
+        return workingDirectory
+      }
+    } catch {
+      // A missing projection only means the host cannot verify file hashes.
+    }
+    return null
+  }
+
+  async prepareReportForConstraints(sessionId, run, report, project) {
+    if (report.status !== 'done') return report
+    const snapshot = Array.isArray(run.constraintSnapshot) ? run.constraintSnapshot : []
+    const requiredPatterns = []
+    for (const constraint of snapshot) {
+      if (constraint?.enabled === false || constraint?.type !== 'require') continue
+      for (const pattern of constraint.requiredArtifacts ?? []) {
+        requiredPatterns.push({ pattern, title: constraint.title })
+      }
+    }
+    if (requiredPatterns.length === 0 && report.artifacts.length === 0) return report
+    const root = await this.resolveArtifactRoot(sessionId, project)
+    if (requiredPatterns.length > 0 && root === null) {
+      throw new CommandError(
+        'constraint_artifact_unverified',
+        '无法确定项目目录，不能验证约束要求的成果文件。',
+      )
+    }
+    if (root === null) return report
+    const base = resolve(root)
+    const artifacts = []
+    for (const artifact of report.artifacts) {
+      const next = { ...artifact }
+      const target = resolve(base, artifact.path)
+      if (target !== base && !target.startsWith(base + sep)) {
+        artifacts.push(next)
+        continue
+      }
+      try {
+        const info = await stat(target)
+        if (info.isFile()) {
+          const bytes = await readFile(target)
+          next.sha256 = createHash('sha256').update(bytes).digest('hex')
+          next.size = bytes.length
+        }
+      } catch {
+        // Non-required artifacts may be references whose file is not materialised.
+      }
+      artifacts.push(next)
+    }
+    for (const { pattern } of requiredPatterns) {
+      const matched = artifacts.filter(artifact => matchesConstraintPattern(pattern, artifact.path))
+      if (matched.length > 0 && matched.every(artifact => typeof artifact.sha256 !== 'string')) {
+        throw new CommandError('constraint_artifact_missing', '约束要求的成果文件不存在：' + pattern)
+      }
+    }
+    return { ...report, artifacts }
+  }
+
   async submitAgentCommand(sessionId, command) {
     await this.requireOpen()
     await this.actor.ensureLoaded()
@@ -449,6 +539,12 @@ export class CoreService {
         blockedReason: input.blockedReason,
         idempotencyKey: 'matrix_work:report:' + run.id,
       })
+      const preparedReport = await this.prepareReportForConstraints(
+        sessionId,
+        run,
+        report,
+        aggregate.snapshot.project,
+      )
       if (run.state === 'delivered') {
         await this.submitAgentCommand(sessionId, {
           type: 'run.activate',
@@ -459,7 +555,7 @@ export class CoreService {
       const reportResult = await this.submitAgentCommand(sessionId, {
         type: 'run.report',
         operationId: 'agent-report:' + run.id,
-        payload: { runId: run.id, report },
+        payload: { runId: run.id, report: preparedReport },
       })
       const after = this.actor.current().snapshot
       const afterItem = after.workItems[run.workItemId]
@@ -521,6 +617,7 @@ export class CoreService {
         verdict: input.verdict,
         findings: input.findings,
         severity: input.severity,
+        constraintFindings: input.constraintFindings,
         idempotencyKey: 'matrix_review:verdict:' + run.id,
       })
       if (run.state === 'delivered') {

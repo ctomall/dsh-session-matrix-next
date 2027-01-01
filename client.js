@@ -76,6 +76,25 @@ window.__ModuleLoader__.load({
       { id: 'high', label: '高' },
     ]
 
+    const CONSTRAINT_TYPE = {
+      deny: { label: '强制拦截', hint: '工具守卫拒绝匹配调用', tone: 'error' },
+      require: { label: '报告校验', hint: '完成汇报必须满足检查项与成果', tone: 'brand' },
+      gate: { label: '人工门禁', hint: '执行前或完成后需要 owner 批准', tone: 'warn' },
+      guideline: { label: '仅提示 / 评审', hint: '注入工作单；不冒充硬保证', tone: 'neutral' },
+    }
+
+    const CONSTRAINT_ARGUMENTS = [
+      { id: 'any', label: '任意参数' },
+      { id: 'path', label: '文件路径' },
+      { id: 'command', label: '命令文本' },
+      { id: 'url', label: 'URL' },
+      { id: 'text', label: '文本输入' },
+    ]
+
+    function parseList(value) {
+      return [...new Set(String(value ?? '').split(/[,，\n]+/).map(item => item.trim()).filter(Boolean))]
+    }
+
     function formatClock(value) {
       const date = new Date(value)
       if (Number.isNaN(date.getTime())) return ''
@@ -148,6 +167,85 @@ window.__ModuleLoader__.load({
         && integerIn(form.seatDailyTokens, 0, 1_000_000_000)
         && integerIn(form.seatDailyWakeups, 0, 1_000_000)
         && integerIn(form.contextHighWater, 0, 100)
+    }
+
+    function constraintFormFrom(constraint) {
+      return {
+        type: constraint?.type ?? 'guideline',
+        title: constraint?.title ?? '',
+        description: constraint?.description ?? '',
+        rolesText: (constraint?.scope?.roles ?? []).join(', '),
+        enabled: constraint?.enabled ?? true,
+        reviewRequired: constraint?.reviewRequired ?? false,
+        tool: constraint?.tool ?? '*',
+        argument: constraint?.argument ?? 'any',
+        pattern: constraint?.pattern ?? '',
+        requiredChecks: (constraint?.requiredChecks ?? []).join(', '),
+        requiredArtifacts: (constraint?.requiredArtifacts ?? []).join(', '),
+        gateStage: constraint?.gateStage ?? 'execution',
+        docPath: constraint?.docRef?.path ?? '',
+        docHash: constraint?.docRef?.hash ?? '',
+      }
+    }
+
+    function constraintPayloadFrom(form) {
+      const common = {
+        type: form.type,
+        title: form.title.trim(),
+        description: form.description.trim(),
+        enabled: form.enabled,
+        reviewRequired: form.reviewRequired,
+        scope: { roles: parseList(form.rolesText) },
+      }
+      if (form.type === 'deny') {
+        return {
+          ...common,
+          tool: form.tool.trim() || '*',
+          argument: form.argument,
+          pattern: form.pattern,
+        }
+      }
+      if (form.type === 'require') {
+        return {
+          ...common,
+          requiredChecks: parseList(form.requiredChecks),
+          requiredArtifacts: parseList(form.requiredArtifacts),
+        }
+      }
+      if (form.type === 'gate') return { ...common, gateStage: form.gateStage }
+      const docPath = form.docPath.trim()
+      if (!docPath) return { ...common, docRef: null }
+      const hash = form.docHash.trim()
+      return { ...common, docRef: hash ? { path: docPath, hash } : { path: docPath } }
+    }
+
+    function constraintFormValid(form) {
+      if (!form.title.trim()) return false
+      if (form.type === 'deny') return form.tool.trim().length > 0
+      if (form.type === 'require') {
+        return parseList(form.requiredChecks).length > 0 || parseList(form.requiredArtifacts).length > 0
+      }
+      if (form.type === 'gate') return form.gateStage === 'execution' || form.gateStage === 'completion'
+      return true
+    }
+
+    function constraintSummary(constraint) {
+      if (constraint.type === 'deny') {
+        return '工具 ' + (constraint.tool ?? '*')
+          + ' · 参数 ' + (CONSTRAINT_ARGUMENTS.find(item => item.id === constraint.argument)?.label ?? constraint.argument ?? '任意参数')
+          + (constraint.pattern ? ' · 匹配 ' + constraint.pattern : '')
+      }
+      if (constraint.type === 'require') {
+        const checks = constraint.requiredChecks ?? []
+        const artifacts = constraint.requiredArtifacts ?? []
+        return (checks.length ? '检查项 ' + checks.join(', ') : '')
+          + (checks.length && artifacts.length ? ' · ' : '')
+          + (artifacts.length ? '成果 ' + artifacts.join(', ') : '')
+      }
+      if (constraint.type === 'gate') {
+        return constraint.gateStage === 'completion' ? '完成后批准' : '执行前批准'
+      }
+      return constraint.docRef?.path ? '文档 ' + constraint.docRef.path : '随工作单提示'
     }
 
     function formatBudgetNumber(value) {
@@ -460,6 +558,17 @@ window.__ModuleLoader__.load({
       .smn-budget-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-budget-row > span:last-child { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
       .smn-budget-row strong { font-weight: 600; }
+      .smn-constraint { margin-top: 16px; }
+      .smn-constraint-list { margin: 12px 0 0; padding: 0; list-style: none; }
+      .smn-constraint-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-constraint-main { flex: 1 1 320px; min-width: 0; }
+      .smn-constraint-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-constraint-title { font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-constraint-type, .smn-constraint-badge { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+      .smn-constraint-badge { padding: 1px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; }
+      .smn-constraint-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-constraint-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-constraint-checks { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
       @keyframes smn-policy-state-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
       @keyframes smn-inbox-item-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
       @media (max-width: 900px) {
@@ -1290,6 +1399,250 @@ window.__ModuleLoader__.load({
             }, '保存预算'))))
     }
 
+    function ConstraintPanel({ project, constraints, busy, onCreateConstraint, onUpdateConstraint, onDeleteConstraint }) {
+      const [form, setForm] = useState(() => constraintFormFrom(null))
+      const [editingId, setEditingId] = useState(null)
+      const roles = (project?.roleCatalog ?? []).map(role => role.id)
+      const valid = constraintFormValid(form)
+
+      function setField(name, value) {
+        setForm(current => ({ ...current, [name]: value }))
+      }
+
+      function resetForm() {
+        setForm(constraintFormFrom(null))
+        setEditingId(null)
+      }
+
+      function editConstraint(constraint) {
+        setEditingId(constraint.id)
+        setForm(constraintFormFrom(constraint))
+      }
+
+      async function removeConstraint(constraint) {
+        if (busy) return
+        await onDeleteConstraint(constraint.id)
+      }
+
+      async function submit(event) {
+        event.preventDefault()
+        if (!valid || busy) return
+        const payload = constraintPayloadFrom(form)
+        const ok = editingId === null
+          ? await onCreateConstraint(payload)
+          : await onUpdateConstraint(editingId, payload)
+        if (ok) resetForm()
+      }
+
+      function field(label, child) {
+        return h('label', { className: 'smn-policy-field' },
+          h('span', { className: 'smn-policy-label' }, label),
+          child)
+      }
+
+      function check(label, checked, onChange) {
+        return h('label', { className: 'smn-policy-check' },
+          h('input', {
+            type: 'checkbox',
+            checked,
+            disabled: busy,
+            onChange: event => onChange(event.target.checked),
+          }),
+          label)
+      }
+
+      const typeInfo = CONSTRAINT_TYPE[form.type] ?? CONSTRAINT_TYPE.guideline
+
+      return h('section', { className: 'smn-wb-panel smn-constraint', 'aria-label': '项目规约' },
+        h('div', { className: 'smn-wb-panel-head' },
+          h('div', { className: 'smn-policy-copy' },
+            h('h3', { className: 'smn-wb-panel-title' }, '项目规约'),
+            h('p', { className: 'smn-muted' }, '与调度策略分离的项目级约束；按可执行程度落在工具守卫、报告校验、人工门禁与评审。')),
+          h('span', { className: 'smn-wb-panel-meta' }, '规约 v' + (project?.constraintsVersion ?? 0) + ' · ' + constraints.length + ' 条')),
+        constraints.length
+          ? h('ul', { className: 'smn-constraint-list' },
+              constraints.map(constraint => {
+                const info = CONSTRAINT_TYPE[constraint.type] ?? { label: constraint.type, tone: 'neutral' }
+                return h('li', { key: constraint.id, className: 'smn-constraint-item' },
+                  h('div', { className: 'smn-constraint-main' },
+                    h('div', { className: 'smn-constraint-title-row' },
+                      h('span', { className: 'smn-wb-dot tone-' + info.tone, 'aria-hidden': true }),
+                      h('span', { className: 'smn-constraint-title' }, constraint.title),
+                      h('span', { className: 'smn-constraint-type' }, info.label),
+                      constraint.reviewRequired === true
+                        ? h('span', { className: 'smn-constraint-badge' }, '评审必审')
+                        : null,
+                      constraint.enabled === false
+                        ? h('span', { className: 'smn-constraint-badge' }, '已停用')
+                        : null),
+                    constraint.description
+                      ? h('div', { className: 'smn-constraint-meta' }, constraint.description)
+                      : null,
+                    h('div', { className: 'smn-constraint-meta' },
+                      (constraint.scope?.roles?.length ? '角色：' + constraint.scope.roles.join(', ') : '角色：全部')
+                      + ' · ' + constraintSummary(constraint))),
+                  h('div', { className: 'smn-constraint-actions' },
+                    h('button', {
+                      className: 'smn-btn quiet',
+                      type: 'button',
+                      disabled: busy,
+                      onClick: () => editConstraint(constraint),
+                    }, '编辑'),
+                    h('button', {
+                      className: 'smn-btn quiet',
+                      type: 'button',
+                      disabled: busy,
+                      onClick: () => { void removeConstraint(constraint) },
+                    }, '删除')))
+              }))
+          : h('p', { className: 'smn-wb-empty' }, '还没有项目约束。可添加 deny / require / gate / guideline；现有策略已覆盖独立评审、高风险门禁和完成汇报字段。'),
+        h('form', { className: 'smn-policy-form', onSubmit: submit },
+          h('div', { className: 'smn-policy-fields' },
+            field('类型', h('select', {
+              className: 'smn-select',
+              value: form.type,
+              disabled: busy,
+              'aria-label': '约束类型',
+              onChange: event => setField('type', event.target.value),
+            }, Object.entries(CONSTRAINT_TYPE).map(([id, info]) => h('option', { key: id, value: id }, id + ' · ' + info.label)))),
+            field('标题', h('input', {
+              className: 'smn-input',
+              value: form.title,
+              maxLength: 80,
+              disabled: busy,
+              placeholder: '例如：禁止写入 secrets 目录',
+              'aria-label': '约束标题',
+              onChange: event => setField('title', event.target.value),
+            })),
+            field('作用域角色', h('input', {
+              className: 'smn-input',
+              value: form.rolesText,
+              maxLength: 300,
+              disabled: busy,
+              placeholder: roles.length ? '留空=全部；' + roles.join(', ') : '留空=全部',
+              'aria-label': '约束作用域角色',
+              onChange: event => setField('rolesText', event.target.value),
+            }))),
+          h('div', { className: 'smn-policy-fields' },
+            field('说明', h('input', {
+              className: 'smn-input',
+              value: form.description,
+              maxLength: 500,
+              disabled: busy,
+              placeholder: '给执行者/评审看的简短说明',
+              'aria-label': '约束说明',
+              onChange: event => setField('description', event.target.value),
+            }))),
+          form.type === 'deny'
+            ? h('div', { className: 'smn-policy-fields' },
+                field('工具', h('input', {
+                  className: 'smn-input',
+                  value: form.tool,
+                  maxLength: 100,
+                  disabled: busy,
+                  placeholder: '* 或 bash / write / edit / apply_patch',
+                  'aria-label': '约束工具',
+                  onChange: event => setField('tool', event.target.value),
+                })),
+                field('检查参数', h('select', {
+                  className: 'smn-select',
+                  value: form.argument,
+                  disabled: busy,
+                  'aria-label': '约束参数类型',
+                  onChange: event => setField('argument', event.target.value),
+                }, CONSTRAINT_ARGUMENTS.map(item => h('option', { key: item.id, value: item.id }, item.label)))),
+                field('匹配模式', h('input', {
+                  className: 'smn-input',
+                  value: form.pattern,
+                  maxLength: 200,
+                  disabled: busy,
+                  placeholder: '简单通配，例如 secrets/* 或 rm -rf*',
+                  'aria-label': '约束匹配模式',
+                  onChange: event => setField('pattern', event.target.value),
+                })))
+            : null,
+          form.type === 'require'
+            ? h('div', { className: 'smn-policy-fields' },
+                field('必填检查项', h('input', {
+                  className: 'smn-input',
+                  value: form.requiredChecks,
+                  maxLength: 600,
+                  disabled: busy,
+                  placeholder: '逗号分隔；必须为 pass，例如 tests, lint',
+                  'aria-label': '约束必填检查项',
+                  onChange: event => setField('requiredChecks', event.target.value),
+                })),
+                field('必填成果', h('input', {
+                  className: 'smn-input',
+                  value: form.requiredArtifacts,
+                  maxLength: 600,
+                  disabled: busy,
+                  placeholder: '逗号分隔；相对路径/通配，例如 dist/report.json',
+                  'aria-label': '约束必填成果',
+                  onChange: event => setField('requiredArtifacts', event.target.value),
+                })))
+            : null,
+          form.type === 'gate'
+            ? h('div', { className: 'smn-policy-fields' },
+                field('门禁阶段', h('select', {
+                  className: 'smn-select',
+                  value: form.gateStage,
+                  disabled: busy,
+                  'aria-label': '约束门禁阶段',
+                  onChange: event => setField('gateStage', event.target.value),
+                },
+                h('option', { value: 'execution' }, '执行前批准'),
+                h('option', { value: 'completion' }, '完成后批准'))))
+            : null,
+          form.type === 'guideline'
+            ? h('div', { className: 'smn-policy-fields' },
+                field('规范文档', h('input', {
+                  className: 'smn-input',
+                  value: form.docPath,
+                  maxLength: 500,
+                  disabled: busy,
+                  placeholder: '项目内相对路径，例如 AGENTS.md',
+                  'aria-label': '规范文档路径',
+                  onChange: event => setField('docPath', event.target.value),
+                })),
+                field('文档哈希', h('input', {
+                  className: 'smn-input',
+                  value: form.docHash,
+                  maxLength: 128,
+                  disabled: busy,
+                  placeholder: '可选；用于提示文档是否变更',
+                  'aria-label': '规范文档哈希',
+                  onChange: event => setField('docHash', event.target.value),
+                })))
+            : null,
+          h('div', { className: 'smn-constraint-checks' },
+            check('评审必审（要求 constraintFindings 覆盖）', form.reviewRequired, value => setField('reviewRequired', value)),
+            check('启用', form.enabled, value => setField('enabled', value))),
+          h('div', { className: 'smn-policy-actions' },
+            h('p', { className: 'smn-policy-save-hint' },
+              valid
+                ? typeInfo.hint + (editingId === null
+                    ? '；新增约束会递增规约版本，在途 Run 保持创建时快照。'
+                    : '；保存后版本递增，在途 Run 保持创建时快照。')
+                : (form.type === 'require'
+                    ? 'require 约束至少填写一个必填检查项或必填成果。'
+                    : '请填写约束标题与必填字段。')),
+            h('div', { className: 'smn-constraint-actions' },
+              editingId === null
+                ? null
+                : h('button', {
+                    className: 'smn-btn quiet',
+                    type: 'button',
+                    disabled: busy,
+                    onClick: resetForm,
+                  }, '取消编辑'),
+              h('button', {
+                className: 'smn-btn',
+                type: 'submit',
+                disabled: busy || !valid,
+              }, editingId === null ? '添加约束' : '保存修改')))))
+    }
+
     function Workbench({
       core,
       budget,
@@ -1310,6 +1663,9 @@ window.__ModuleLoader__.load({
       onSetSchedule,
       onSaveBudget,
       onUpdateSeat,
+      onCreateConstraint,
+      onUpdateConstraint,
+      onDeleteConstraint,
       onResolveException,
     }) {
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
@@ -1403,6 +1759,14 @@ window.__ModuleLoader__.load({
           seats,
           busy: controlsBusy,
           onSaveBudget,
+        }),
+        h(ConstraintPanel, {
+          project,
+          constraints: snapshot.project?.constraints ?? [],
+          busy: controlsBusy,
+          onCreateConstraint,
+          onUpdateConstraint,
+          onDeleteConstraint,
         }),
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
@@ -1594,6 +1958,18 @@ window.__ModuleLoader__.load({
           seatId: data.seatId,
           capacity: { maxRuns: data.maxRuns },
         }, '席位容量已保存。')
+      }
+
+      async function createConstraint(constraint) {
+        return submitCore('constraint.create', { constraint }, '约束已添加。')
+      }
+
+      async function updateConstraint(id, constraint) {
+        return submitCore('constraint.update', { id, constraint }, '约束已保存。')
+      }
+
+      async function deleteConstraint(id) {
+        return submitCore('constraint.delete', { id }, '约束已删除。')
       }
 
       async function setSchedule(next) {
@@ -1797,6 +2173,9 @@ window.__ModuleLoader__.load({
                 onSetSchedule: setSchedule,
                 onSaveBudget: saveBudget,
                 onUpdateSeat: updateSeat,
+                onCreateConstraint: createConstraint,
+                onUpdateConstraint: updateConstraint,
+                onDeleteConstraint: deleteConstraint,
                 onResolveException: resolveException,
               }))
           : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },

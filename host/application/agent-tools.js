@@ -150,6 +150,7 @@ export function createMatrixReviewTool(core) {
       + 'The seat identity comes from this session; projectId and seatId are not accepted. '
       + 'Use matrix_work action=list/read with runId to inspect your review run, the report being reviewed and prior review findings. '
       + 'runId and verdict (pass or fail) are required; findings are concise issue strings used for rework, and severity is an optional label. '
+      + 'When the review work order lists reviewRequired constraints, include constraintFindings[] with one entry per constraint; missing required coverage is rejected. '
       + 'A duplicate verdict for the same review run returns the original receipt. '
       + 'Non-review runs and runs assigned to another seat are rejected.',
     parameters: {
@@ -180,6 +181,22 @@ export function createMatrixReviewTool(core) {
             'Optional severity label for the verdict (for example low, medium, high), at most '
             + REVIEW_LIMITS.maxSeverityLength + ' characters.',
         },
+        constraintFindings: {
+          type: 'array',
+          description:
+            'Required per-constraint review findings when the work order has reviewRequired constraints. '
+            + 'Each entry needs constraintId, status pass/fail and a non-empty finding.',
+          items: {
+            type: 'object',
+            properties: {
+              constraintId: { type: 'string', description: 'Constraint id from the work order or constraint snapshot.' },
+              status: { type: 'string', enum: ['pass', 'fail'], description: 'pass when the constraint is satisfied, fail otherwise.' },
+              finding: { type: 'string', description: 'Concise finding for this constraint.' },
+            },
+            required: ['constraintId', 'status', 'finding'],
+            additionalProperties: false,
+          },
+        },
       },
       required: ['runId', 'verdict'],
       additionalProperties: false,
@@ -190,14 +207,16 @@ export function createMatrixReviewTool(core) {
     },
     async execute(args, exec) {
       const sessionId = requireAgentSessionId(exec)
+      const input = {
+        runId: args.runId,
+        verdict: args.verdict,
+        findings: args.findings,
+        severity: args.severity,
+      }
+      if (args.constraintFindings !== undefined) input.constraintFindings = args.constraintFindings
       return {
         ok: true,
-        ...(await core.agentReview(sessionId, {
-          runId: args.runId,
-          verdict: args.verdict,
-          findings: args.findings,
-          severity: args.severity,
-        })),
+        ...(await core.agentReview(sessionId, input)),
       }
     },
   }
@@ -290,6 +309,9 @@ export class SeatToolManager {
     try {
       disposers.push(tools.register(createMatrixWorkTool(this.core)))
       disposers.push(tools.register(createMatrixReviewTool(this.core)))
+      if (typeof tools.guard === 'function') {
+        disposers.push(tools.guard(execution => this.core.toolGuardDenial(agent.id, execution)))
+      }
       this.installed.set(agent.id, { seatId: seat.id, disposers })
     } catch (error) {
       for (const dispose of disposers) {

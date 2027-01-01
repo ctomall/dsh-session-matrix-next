@@ -61,6 +61,10 @@ function makeCore(bindings = new Map()) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    toolGuardDenial(sessionId, execution) {
+      calls.push({ method: 'guard', sessionId, execution })
+      return execution?.name === 'bash' ? 'denied by test guard' : undefined
+    },
     async agentWorkList(sessionId) {
       calls.push({ method: 'list', sessionId })
       return { seat: { id: 'seat_1', label: 'Executor', roles: ['backend'] }, runs: [] }
@@ -250,4 +254,38 @@ test('SeatToolManager keeps existing registrations when the agents service is un
   assert.equal(agent.tools.has('matrix_work'), false)
   assert.equal(agent.tools.has('matrix_review'), false)
   await manager.stop()
+})
+
+test('SeatToolManager installs and removes the monotonic deny guard on bound agents', async () => {
+  const registrations = new Map()
+  const guards = new Set()
+  const agent = {
+    id: 'session_guard',
+    ctx: {
+      tools: {
+        register(definition) {
+          registrations.set(definition.name, definition)
+          return () => registrations.delete(definition.name)
+        },
+        guard(guard) {
+          guards.add(guard)
+          return () => guards.delete(guard)
+        },
+      },
+    },
+  }
+  const ctx = makeCtx([agent])
+  const core = makeCore(new Map([['session_guard', seat('seat_guard', 'session_guard')]]))
+  const manager = new SeatToolManager({ ctx, core })
+  await manager.start()
+  assert.equal(registrations.has('matrix_work'), true)
+  assert.equal(guards.size, 1)
+  const guard = [...guards][0]
+  assert.equal(guard({ name: 'bash', arguments: { command: 'rm -rf x' } }), 'denied by test guard')
+  assert.equal(guard({ name: 'write', arguments: { file_path: 'a.txt' } }), undefined)
+  assert.equal(core.calls.filter(call => call.method === 'guard').length, 2)
+
+  await manager.stop()
+  assert.equal(registrations.size, 0)
+  assert.equal(guards.size, 0)
 })

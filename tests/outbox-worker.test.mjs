@@ -375,6 +375,8 @@ test('structured work orders keep the full payload separate from the bounded mes
     reportHistory: [],
     reviewHistory: [],
     dependencies: [],
+    constraints: [],
+    constraintsVersion: 0,
     budget: null,
     deadline: null,
     expectedToolProtocol: 'matrix_work',
@@ -413,6 +415,76 @@ test('structured work orders keep the full payload separate from the bounded mes
     deliveryId: 'effect_deliver_run_plan',
   })
   assert.equal(plan.expectedToolProtocol, 'matrix_plan')
+})
+
+test('work orders render constraint ids, requirements and review-required instructions', () => {
+  const workOrder = buildWorkOrder({
+    project: { id: 'project_1' },
+    workItem: {
+      id: 'item_1',
+      objectiveId: 'objective_1',
+      title: 'Constrained work',
+      brief: '',
+      acceptanceCriteria: ['first check'],
+      requiredRole: 'backend',
+    },
+    run: { id: 'run_1', kind: 'execute' },
+    constraints: [
+      {
+        id: 'constraint_deny',
+        type: 'deny',
+        title: 'No temp deletes',
+        tool: 'bash',
+        argument: 'command',
+        pattern: 'rm -rf*',
+      },
+      {
+        id: 'constraint_require',
+        type: 'require',
+        title: 'Evidence',
+        requiredChecks: ['tests'],
+        requiredArtifacts: ['dist/report.json'],
+      },
+      {
+        id: 'constraint_guide',
+        type: 'guideline',
+        title: 'Conventions',
+        description: 'Read AGENTS.md.',
+        reviewRequired: true,
+        docRef: { path: 'AGENTS.md' },
+      },
+    ],
+    constraintsVersion: 5,
+  })
+  const text = renderWorkOrderText(workOrder)
+  assert.match(text, /constraintsVersion: 5/)
+  assert.match(text, /\[deny\] id=constraint_deny No temp deletes tool=bash argument=command pattern=rm -rf\*/)
+  assert.match(text, /\[require\] id=constraint_require Evidence requiredChecks: tests requiredArtifacts: dist\/report\.json/)
+  assert.match(text, /\[guideline\] id=constraint_guide Conventions \(评审必审\) docRef=AGENTS\.md/)
+  assert.match(text, /require 约束要求的检查项必须为 pass/)
+
+  const review = buildWorkOrder({
+    project: { id: 'project_1' },
+    workItem: {
+      id: 'item_1',
+      objectiveId: 'objective_1',
+      title: 'Constrained review',
+      brief: '',
+      acceptanceCriteria: ['first check'],
+      requiredRole: 'backend',
+    },
+    run: { id: 'run_review', kind: 'review' },
+    constraints: [{
+      id: 'constraint_guide',
+      type: 'guideline',
+      title: 'Conventions',
+      reviewRequired: true,
+    }],
+    constraintsVersion: 6,
+  })
+  const reviewText = renderWorkOrderText(review)
+  assert.match(reviewText, /\[guideline\] id=constraint_guide Conventions \(评审必审\)/)
+  assert.match(reviewText, /constraintFindings\[\] 中给出 constraintId/)
 })
 
 test('review and rework work orders carry the report and prior findings', () => {

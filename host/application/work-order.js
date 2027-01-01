@@ -91,12 +91,15 @@ export function buildWorkOrder({
   reportHistory = [],
   reviewHistory = [],
   dependencies = [],
+  constraints = [],
+  constraintsVersion = 0,
 }) {
   if (workItem === null || typeof workItem !== 'object') throw new TypeError('workItem 必须是对象。')
   if (run === null || typeof run !== 'object') throw new TypeError('run 必须是对象。')
   if (!Array.isArray(reportHistory)) throw new TypeError('reportHistory 必须是数组。')
   if (!Array.isArray(reviewHistory)) throw new TypeError('reviewHistory 必须是数组。')
   if (!Array.isArray(dependencies)) throw new TypeError('dependencies 必须是数组。')
+  if (!Array.isArray(constraints)) throw new TypeError('constraints 必须是数组。')
   const reports = sortHistory(reportHistory)
   const verdicts = sortHistory(reviewHistory)
   const latestReport = reports.length > 0 ? reports[reports.length - 1] : null
@@ -117,6 +120,8 @@ export function buildWorkOrder({
     reportHistory: reports.map(entry => structuredClone(entry)),
     reviewHistory: verdicts.map(entry => structuredClone(entry)),
     dependencies: dependencies.map(entry => structuredClone(entry)),
+    constraints: constraints.map(entry => structuredClone(entry)),
+    constraintsVersion,
     budget,
     deadline,
     expectedToolProtocol: expectedToolFor(run),
@@ -139,6 +144,10 @@ export function buildWorkOrderForRun({ snapshot, project, workItem, run, deliver
     reportHistory: context.reportHistory,
     reviewHistory: context.reviewHistory,
     dependencies: context.dependencies,
+    constraints: Array.isArray(run.constraintSnapshot) ? run.constraintSnapshot : [],
+    constraintsVersion: Number.isSafeInteger(run.constraintsVersion)
+      ? run.constraintsVersion
+      : (Number.isSafeInteger(project?.constraintsVersion) ? project.constraintsVersion : 0),
   })
 }
 
@@ -212,6 +221,37 @@ function renderDependencies(workOrder, lines) {
   }
 }
 
+function renderConstraints(workOrder, lines) {
+  const constraints = Array.isArray(workOrder.constraints) ? workOrder.constraints : []
+  if (constraints.length === 0) return
+  lines.push('')
+  lines.push('constraintsVersion: ' + String(workOrder.constraintsVersion ?? 0))
+  lines.push('constraints:')
+  for (const constraint of constraints) {
+    let line = '- [' + constraint.type + '] id=' + constraint.id + ' ' + constraint.title
+    if (constraint.reviewRequired === true) line += ' (评审必审)'
+    if (constraint.enabled === false) line += ' (已停用)'
+    if (constraint.type === 'deny') {
+      line += ' tool=' + (constraint.tool ?? '*')
+        + ' argument=' + (constraint.argument ?? 'any')
+        + (constraint.pattern ? ' pattern=' + constraint.pattern : '')
+    } else if (constraint.type === 'require') {
+      const checks = Array.isArray(constraint.requiredChecks) ? constraint.requiredChecks : []
+      const artifacts = Array.isArray(constraint.requiredArtifacts) ? constraint.requiredArtifacts : []
+      if (checks.length > 0) line += ' requiredChecks: ' + checks.join(', ')
+      if (artifacts.length > 0) line += ' requiredArtifacts: ' + artifacts.join(', ')
+    } else if (constraint.type === 'gate') {
+      line += ' gateStage=' + (constraint.gateStage ?? 'execution')
+    } else if (constraint.type === 'guideline' && constraint.docRef?.path) {
+      line += ' docRef=' + constraint.docRef.path
+    }
+    lines.push(line)
+    if (typeof constraint.description === 'string' && constraint.description.trim().length > 0) {
+      lines.push('  ' + truncate(constraint.description.trim(), 240))
+    }
+  }
+}
+
 /**
  * Render the concise WorkOrder message sent to the target session.
  */
@@ -247,6 +287,7 @@ export function renderWorkOrderText(workOrder) {
     lines.push('deadline: ' + workOrder.deadline)
   }
   renderDependencies(workOrder, lines)
+  renderConstraints(workOrder, lines)
   renderReportContext(workOrder, lines)
   renderReviewHistory(workOrder, lines)
   lines.push('')
@@ -258,6 +299,9 @@ export function renderWorkOrderText(workOrder) {
       lines.push('本次为复审，请核对上次评审发现是否已处理。')
     }
     lines.push('请独立评审该工作项，并使用 matrix_review 提交 verdict=pass/fail、findings[] 与可选 severity。')
+    if ((Array.isArray(workOrder.constraints) ? workOrder.constraints : []).some(constraint => constraint.reviewRequired === true)) {
+      lines.push('评审必须为每个 reviewRequired 约束在 constraintFindings[] 中给出 constraintId、status=pass/fail 与 finding；漏审会被拒绝。')
+    }
   } else {
     if (latestVerdict?.verdict === 'fail') {
       lines.push('本次为评审驳回后的返工，请根据上述评审发现修正并重新提交结构化汇报。')
@@ -265,6 +309,9 @@ export function renderWorkOrderText(workOrder) {
       lines.push('请按验收标准执行该工作项，并使用 matrix_work action=report 提交结构化汇报。')
     }
     lines.push('完成汇报必须填写 summary、至少 1 条 artifacts[] 与至少 1 条 checks[]；无法完成时填写 status=blocked 与 blockedReason。')
+    if ((Array.isArray(workOrder.constraints) ? workOrder.constraints : []).some(constraint => constraint.type === 'require')) {
+      lines.push('require 约束要求的检查项必须为 pass、成果引用必须匹配必填路径；否则只能提交 blocked。')
+    }
   }
   lines.push('同一 runId 只应提交一次结果；重复提交会返回原回执。')
   return lines.join('\n')

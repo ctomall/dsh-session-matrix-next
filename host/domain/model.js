@@ -173,6 +173,26 @@ export const REVIEW_LIMITS = Object.freeze({
   maxIdempotencyKeyLength: 200,
 })
 
+export const CONSTRAINT_TYPES = Object.freeze(['deny', 'require', 'gate', 'guideline'])
+export const CONSTRAINT_ARGUMENTS = Object.freeze(['any', 'path', 'command', 'url', 'text'])
+export const CONSTRAINT_GATE_STAGES = Object.freeze(['execution', 'completion'])
+export const CONSTRAINT_LIMITS = Object.freeze({
+  maxConstraints: 50,
+  maxTitleLength: 80,
+  maxDescriptionLength: 500,
+  maxRoleCount: 20,
+  maxToolLength: 100,
+  maxPatternLength: 200,
+  maxRequiredChecks: 20,
+  maxRequiredArtifacts: 20,
+  maxRequiredCheckLength: 120,
+  maxRequiredArtifactLength: 300,
+  maxDocPathLength: 500,
+  maxDocHashLength: 128,
+  maxConstraintFindings: 50,
+  maxConstraintFindingLength: 1000,
+})
+
 const PLAN_FIELDS = new Set(['planId', 'objectiveId', 'items'])
 const PLAN_ITEM_FIELDS = new Set([
   'key',
@@ -195,7 +215,7 @@ const REPORT_FIELDS = new Set([
   'blockedReason',
   'idempotencyKey',
 ])
-const REPORT_ARTIFACT_FIELDS = new Set(['path', 'description'])
+const REPORT_ARTIFACT_FIELDS = new Set(['path', 'description', 'sha256', 'size'])
 const REPORT_CHECK_FIELDS = new Set(['name', 'status', 'detail'])
 const REPORT_CHECK_STATUS_SET = new Set(REPORT_CHECK_STATUSES)
 const REVIEW_COMPLETED_FIELDS = new Set([
@@ -204,6 +224,7 @@ const REVIEW_COMPLETED_FIELDS = new Set([
   'verdict',
   'findings',
   'severity',
+  'constraintFindings',
   'idempotencyKey',
 ])
 const EXCEPTION_OPENED_FIELDS = new Set([
@@ -223,6 +244,24 @@ const TERMINAL_RUN_STATE_SET = new Set(TERMINAL_RUN_STATES)
 const RUN_KIND_SET = new Set(RUN_KINDS)
 const RISK_LEVEL_SET = new Set(RISK_LEVELS)
 const ASSIGNMENT_MODE_SET = new Set(ASSIGNMENT_MODES)
+const CONSTRAINT_TYPE_SET = new Set(CONSTRAINT_TYPES)
+const CONSTRAINT_ARGUMENT_SET = new Set(CONSTRAINT_ARGUMENTS)
+const CONSTRAINT_GATE_STAGE_SET = new Set(CONSTRAINT_GATE_STAGES)
+const CONSTRAINT_COMMON_FIELDS = new Set([
+  'id',
+  'type',
+  'title',
+  'description',
+  'enabled',
+  'reviewRequired',
+  'scope',
+])
+const CONSTRAINT_TYPE_FIELDS = {
+  deny: new Set(['tool', 'argument', 'pattern']),
+  require: new Set(['requiredChecks', 'requiredArtifacts']),
+  gate: new Set(['gateStage']),
+  guideline: new Set(['docRef']),
+}
 const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
 const EXCEPTION_KIND_SET = new Set(EXCEPTION_KINDS)
 const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'budgets', 'gates'])
@@ -389,6 +428,11 @@ function assertRoleCatalogUpdateSafe(state, nextCatalog) {
   for (const seat of Object.values(state.seats)) {
     for (const roleId of seat.roles) {
       assert(nextRoles.has(roleId), 'role_in_use', '角色仍被席位使用，不能移除：' + roleId)
+    }
+  }
+  for (const constraint of state.project?.constraints ?? []) {
+    for (const roleId of constraint?.scope?.roles ?? []) {
+      assert(nextRoles.has(roleId), 'role_in_use', '角色仍被项目约束使用，不能移除：' + roleId)
     }
   }
   for (const item of Object.values(state.workItems)) {
@@ -602,12 +646,14 @@ function riskGateMatches(policyRisks, state, item) {
 
 export function workItemRequiresExecutionGate(state, item) {
   if (item?.requiresApproval === true) return true
-  return riskGateMatches(state.policy?.gates?.executionRisks, state, item)
+  if (riskGateMatches(state.policy?.gates?.executionRisks, state, item)) return true
+  return constraintGateMatches(state, item, 'execution')
 }
 
 export function workItemRequiresCompletionGate(state, item) {
   if (item?.requiresApproval === true) return true
-  return riskGateMatches(state.policy?.gates?.completionRisks, state, item)
+  if (riskGateMatches(state.policy?.gates?.completionRisks, state, item)) return true
+  return constraintGateMatches(state, item, 'completion')
 }
 
 function executionGatePending(state, item) {
@@ -1663,7 +1709,24 @@ function normalizeReportArtifact(raw, index) {
     )
     description = raw.description
   }
-  return { path, description }
+  const artifact = { path, description }
+  if (raw.sha256 !== undefined && raw.sha256 !== null) {
+    assert(
+      typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/.test(raw.sha256),
+      'invalid_report_artifact',
+      label + '.sha256 必须是 64 位小写十六进制字符串。',
+    )
+    artifact.sha256 = raw.sha256
+  }
+  if (raw.size !== undefined && raw.size !== null) {
+    assert(
+      Number.isSafeInteger(raw.size) && raw.size >= 0,
+      'invalid_report_artifact',
+      label + '.size 必须是非负整数。',
+    )
+    artifact.size = raw.size
+  }
+  return artifact
 }
 
 function normalizeReportCheck(raw, index) {
@@ -1851,6 +1914,39 @@ export function normalizeVerdict(payload) {
     )
     severity = payload.severity
   }
+  const rawConstraintFindings = payload.constraintFindings ?? []
+  assert(Array.isArray(rawConstraintFindings), 'invalid_payload', '评审 constraintFindings 必须是数组。')
+  assert(
+    rawConstraintFindings.length <= CONSTRAINT_LIMITS.maxConstraintFindings,
+    'invalid_payload',
+    '评审约束发现最多允许 ' + CONSTRAINT_LIMITS.maxConstraintFindings + ' 条。',
+  )
+  const seenConstraintIds = new Set()
+  const constraintFindings = rawConstraintFindings.map((raw, index) => {
+    assertPlainObject(raw, '评审约束发现[' + index + ']')
+    for (const field of Object.keys(raw)) {
+      assert(
+        field === 'constraintId' || field === 'status' || field === 'finding',
+        'invalid_payload',
+        '评审约束发现包含不支持的字段：' + field,
+      )
+    }
+    assertNonEmptyString(raw.constraintId, '评审约束 ID')
+    assert(!seenConstraintIds.has(raw.constraintId), 'invalid_payload', '评审约束发现不能重复：' + raw.constraintId)
+    seenConstraintIds.add(raw.constraintId)
+    assert(raw.status === 'pass' || raw.status === 'fail', 'invalid_payload', '评审约束状态必须是 pass 或 fail。')
+    assertNonEmptyString(raw.finding, '评审约束发现')
+    assert(
+      raw.finding.length <= CONSTRAINT_LIMITS.maxConstraintFindingLength,
+      'invalid_payload',
+      '评审约束发现不能超过 ' + CONSTRAINT_LIMITS.maxConstraintFindingLength + ' 个字符。',
+    )
+    return {
+      constraintId: raw.constraintId,
+      status: raw.status,
+      finding: raw.finding,
+    }
+  })
   assertNonEmptyString(payload.idempotencyKey, '评审幂等键')
   assert(
     payload.idempotencyKey.length <= REVIEW_LIMITS.maxIdempotencyKeyLength,
@@ -1861,7 +1957,333 @@ export function normalizeVerdict(payload) {
     verdict: payload.verdict,
     findings,
     severity,
+    constraintFindings,
     idempotencyKey: payload.idempotencyKey,
+  }
+}
+
+function constraintRegex(pattern) {
+  const source = String(pattern)
+    .split('*')
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*')
+  return new RegExp(source)
+}
+
+/**
+ * Match a simple wildcard pattern (`*` only) against a value. An empty pattern
+ * matches everything. No regular expression syntax is exposed to project data.
+ */
+export function matchesConstraintPattern(pattern, value) {
+  if (typeof pattern !== 'string' || pattern.length === 0) return true
+  return constraintRegex(pattern).test(String(value ?? ''))
+}
+
+function constraintRolesOf(constraint) {
+  const roles = constraint?.scope?.roles
+  return Array.isArray(roles) ? roles : []
+}
+
+export function constraintAppliesToRoles(constraint, roles) {
+  const scopedRoles = constraintRolesOf(constraint)
+  if (scopedRoles.length === 0) return true
+  const candidates = Array.isArray(roles)
+    ? roles
+    : (typeof roles === 'string' && roles.length > 0 ? [roles] : [])
+  return candidates.some(role => scopedRoles.includes(role))
+}
+
+function constraintArgumentText(argument, args) {
+  if (args === null || args === undefined) return null
+  if (typeof args !== 'object' || Array.isArray(args)) {
+    return argument === 'any' ? String(args) : null
+  }
+  if (argument === 'any') return JSON.stringify(args)
+  const keys = argument === 'path'
+    ? ['file_path', 'path', 'file', 'target', 'workdir']
+    : argument === 'command'
+      ? ['command', 'cmd']
+      : argument === 'url'
+        ? ['url', 'uri']
+        : ['input', 'content', 'text']
+  for (const key of keys) {
+    if (typeof args[key] === 'string') return args[key]
+  }
+  return null
+}
+
+/**
+ * Pure guard decision for deny constraints. It only inspects observable tool
+ * names and arguments; the DSH sandbox and approvals remain the real boundary.
+ */
+export function constraintGuardReason(constraints, roles, toolName, args) {
+  if (!Array.isArray(constraints) || typeof toolName !== 'string') return undefined
+  for (const constraint of constraints) {
+    if (constraint?.enabled === false || constraint?.type !== 'deny') continue
+    if (!constraintAppliesToRoles(constraint, roles)) continue
+    const tool = typeof constraint.tool === 'string' && constraint.tool ? constraint.tool : '*'
+    if (tool !== '*' && tool !== toolName) continue
+    const text = constraintArgumentText(constraint.argument ?? 'any', args)
+    if (text === null) continue
+    if (!matchesConstraintPattern(constraint.pattern ?? '', text)) continue
+    const detail = typeof constraint.description === 'string' && constraint.description.trim().length > 0
+      ? '：' + constraint.description.trim()
+      : ''
+    return '项目约束「' + constraint.title + '」拒绝工具 ' + toolName + detail
+  }
+  return undefined
+}
+
+function normalizeConstraint(raw, state, id) {
+  assertPlainObject(raw, '项目约束')
+  assertNonEmptyString(id, '约束 ID')
+  if (raw.id !== undefined && raw.id !== id) {
+    assert(false, 'invalid_payload', '约束 ID 与命令 ID 不一致。')
+  }
+  const type = raw.type
+  assert(CONSTRAINT_TYPE_SET.has(type), 'invalid_payload', '约束类型必须是 deny / require / gate / guideline。')
+  const allowed = new Set([...CONSTRAINT_COMMON_FIELDS, ...CONSTRAINT_TYPE_FIELDS[type]])
+  for (const field of Object.keys(raw)) {
+    assert(allowed.has(field), 'invalid_payload', type + ' 约束包含不支持的字段：' + field)
+  }
+  assertNonEmptyString(raw.title, '约束标题')
+  assert(
+    raw.title.length <= CONSTRAINT_LIMITS.maxTitleLength,
+    'invalid_payload',
+    '约束标题不能超过 ' + CONSTRAINT_LIMITS.maxTitleLength + ' 个字符。',
+  )
+  let description = ''
+  if (raw.description !== undefined && raw.description !== null) {
+    assert(typeof raw.description === 'string', 'invalid_payload', '约束说明必须是字符串。')
+    assert(
+      raw.description.length <= CONSTRAINT_LIMITS.maxDescriptionLength,
+      'invalid_payload',
+      '约束说明不能超过 ' + CONSTRAINT_LIMITS.maxDescriptionLength + ' 个字符。',
+    )
+    description = raw.description
+  }
+  assert(typeof (raw.enabled ?? true) === 'boolean', 'invalid_payload', '约束 enabled 必须是布尔值。')
+  assert(typeof (raw.reviewRequired ?? false) === 'boolean', 'invalid_payload', '约束 reviewRequired 必须是布尔值。')
+  let roles = []
+  if (raw.scope !== undefined) {
+    assertPlainObject(raw.scope, '约束作用域')
+    for (const field of Object.keys(raw.scope)) {
+      assert(field === 'roles', 'invalid_payload', '约束作用域包含不支持的字段：' + field)
+    }
+    if (raw.scope.roles !== undefined) {
+      assert(Array.isArray(raw.scope.roles), 'invalid_payload', '约束角色必须是数组。')
+      assert(
+        raw.scope.roles.length <= CONSTRAINT_LIMITS.maxRoleCount,
+        'invalid_payload',
+        '约束角色最多允许 ' + CONSTRAINT_LIMITS.maxRoleCount + ' 个。',
+      )
+      assertUniqueStrings(raw.scope.roles, '约束角色')
+      for (const roleId of raw.scope.roles) {
+        assert(
+          typeof roleId === 'string' && roleId.length <= 80 && roleCatalogHasRole(state, roleId),
+          'invalid_payload',
+          '约束角色不在项目角色目录中：' + String(roleId),
+        )
+      }
+      roles = [...raw.scope.roles]
+    }
+  }
+  const constraint = {
+    id,
+    type,
+    title: raw.title.trim(),
+    description,
+    enabled: raw.enabled ?? true,
+    reviewRequired: raw.reviewRequired ?? false,
+    scope: { roles },
+  }
+  if (type === 'deny') {
+    const tool = raw.tool ?? '*'
+    assert(typeof tool === 'string' && tool.trim().length > 0, 'invalid_payload', 'deny 约束的 tool 必须是非空字符串。')
+    assert(tool.length <= CONSTRAINT_LIMITS.maxToolLength, 'invalid_payload', 'deny 约束的 tool 过长。')
+    const argument = raw.argument ?? 'any'
+    assert(CONSTRAINT_ARGUMENT_SET.has(argument), 'invalid_payload', 'deny 约束的 argument 无效：' + String(argument))
+    let pattern = ''
+    if (raw.pattern !== undefined && raw.pattern !== null) {
+      assert(typeof raw.pattern === 'string', 'invalid_payload', 'deny 约束的 pattern 必须是字符串。')
+      assert(
+        raw.pattern.length <= CONSTRAINT_LIMITS.maxPatternLength,
+        'invalid_payload',
+        'deny 约束的 pattern 不能超过 ' + CONSTRAINT_LIMITS.maxPatternLength + ' 个字符。',
+      )
+      assert(!raw.pattern.includes('\u0000'), 'invalid_payload', 'deny 约束的 pattern 不能包含空字符。')
+      pattern = raw.pattern
+    }
+    constraint.tool = tool.trim()
+    constraint.argument = argument
+    constraint.pattern = pattern
+  } else if (type === 'require') {
+    const rawChecks = raw.requiredChecks ?? []
+    const rawArtifacts = raw.requiredArtifacts ?? []
+    assert(Array.isArray(rawChecks), 'invalid_payload', 'require 约束的 requiredChecks 必须是数组。')
+    assert(Array.isArray(rawArtifacts), 'invalid_payload', 'require 约束的 requiredArtifacts 必须是数组。')
+    assert(
+      rawChecks.length <= CONSTRAINT_LIMITS.maxRequiredChecks,
+      'invalid_payload',
+      'requiredChecks 最多允许 ' + CONSTRAINT_LIMITS.maxRequiredChecks + ' 条。',
+    )
+    assert(
+      rawArtifacts.length <= CONSTRAINT_LIMITS.maxRequiredArtifacts,
+      'invalid_payload',
+      'requiredArtifacts 最多允许 ' + CONSTRAINT_LIMITS.maxRequiredArtifacts + ' 条。',
+    )
+    assert(
+      rawChecks.length > 0 || rawArtifacts.length > 0,
+      'invalid_payload',
+      'require 约束至少需要 requiredChecks 或 requiredArtifacts。',
+    )
+    assertUniqueStrings(rawChecks, 'requiredChecks')
+    assertUniqueStrings(rawArtifacts, 'requiredArtifacts')
+    for (const name of rawChecks) {
+      assert(
+        name.length <= CONSTRAINT_LIMITS.maxRequiredCheckLength,
+        'invalid_payload',
+        'requiredChecks 的检查项名称过长：' + name,
+      )
+    }
+    for (const path of rawArtifacts) {
+      assert(
+        path.length <= CONSTRAINT_LIMITS.maxRequiredArtifactLength,
+        'invalid_payload',
+        'requiredArtifacts 的路径过长：' + path,
+      )
+      assert(
+        !path.startsWith('/') && !path.startsWith('\\') && !/^[A-Za-z]:/.test(path),
+        'invalid_payload',
+        'requiredArtifacts 必须是相对路径：' + path,
+      )
+      assert(!path.split(/[\\/]+/).includes('..'), 'invalid_payload', 'requiredArtifacts 不能包含上级目录：' + path)
+    }
+    constraint.requiredChecks = [...rawChecks]
+    constraint.requiredArtifacts = [...rawArtifacts]
+  } else if (type === 'gate') {
+    const gateStage = raw.gateStage
+    assert(CONSTRAINT_GATE_STAGE_SET.has(gateStage), 'invalid_payload', 'gate 约束的 gateStage 必须是 execution 或 completion。')
+    constraint.gateStage = gateStage
+  } else if (type === 'guideline') {
+    let docRef = null
+    if (raw.docRef !== undefined && raw.docRef !== null) {
+      assertPlainObject(raw.docRef, 'guideline 约束的 docRef')
+      for (const field of Object.keys(raw.docRef)) {
+        assert(field === 'path' || field === 'hash', 'invalid_payload', 'docRef 包含不支持的字段：' + field)
+      }
+      assertNonEmptyString(raw.docRef.path, 'docRef.path')
+      assert(
+        raw.docRef.path.length <= CONSTRAINT_LIMITS.maxDocPathLength,
+        'invalid_payload',
+        'docRef.path 过长。',
+      )
+      assert(
+        !raw.docRef.path.startsWith('/') && !raw.docRef.path.startsWith('\\') && !/^[A-Za-z]:/.test(raw.docRef.path),
+        'invalid_payload',
+        'docRef.path 必须是相对路径。',
+      )
+      assert(
+        !raw.docRef.path.split(/[\\/]+/).includes('..'),
+        'invalid_payload',
+        'docRef.path 不能包含上级目录。',
+      )
+      let hash = null
+      if (raw.docRef.hash !== undefined && raw.docRef.hash !== null) {
+        assert(typeof raw.docRef.hash === 'string' && raw.docRef.hash.length > 0, 'invalid_payload', 'docRef.hash 必须是非空字符串。')
+        assert(
+          raw.docRef.hash.length <= CONSTRAINT_LIMITS.maxDocHashLength,
+          'invalid_payload',
+          'docRef.hash 过长。',
+        )
+        hash = raw.docRef.hash
+      }
+      docRef = { path: raw.docRef.path, hash }
+    }
+    constraint.docRef = docRef
+  }
+  return constraint
+}
+
+function constraintGateMatches(state, item, stage) {
+  const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
+  return (state.project?.constraints ?? []).some(constraint => (
+    constraint?.enabled !== false
+    && constraint.type === 'gate'
+    && constraint.gateStage === stage
+    && constraintAppliesToRoles(constraint, role)
+  ))
+}
+
+function executeConstraintsForItem(state, item) {
+  const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
+  return (state.project?.constraints ?? [])
+    .filter(constraint => constraint?.enabled !== false && constraintAppliesToRoles(constraint, role))
+    .map(constraint => structuredClone(constraint))
+}
+
+function reviewConstraintsForItem(state, item) {
+  const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
+  return (state.project?.constraints ?? [])
+    .filter(constraint => (
+      constraint?.enabled !== false
+      && (constraint.reviewRequired === true || constraintAppliesToRoles(constraint, role))
+    ))
+    .map(constraint => structuredClone(constraint))
+}
+
+function validateReportConstraints(run, report) {
+  if (report.status !== 'done') return
+  for (const constraint of run.constraintSnapshot ?? []) {
+    if (constraint?.enabled === false || constraint?.type !== 'require') continue
+    for (const name of constraint.requiredChecks ?? []) {
+      const check = report.checks.find(entry => entry.name === name)
+      if (check === undefined) {
+        throw new DomainError(
+          'constraint_report_incomplete',
+          '完成汇报缺少约束「' + constraint.title + '」要求的检查项：' + name,
+        )
+      }
+      if (check.status !== 'pass') {
+        throw new DomainError(
+          'constraint_report_incomplete',
+          '约束「' + constraint.title + '」要求的检查项未通过：' + name + '（' + check.status + '）',
+        )
+      }
+    }
+    for (const pattern of constraint.requiredArtifacts ?? []) {
+      if (!report.artifacts.some(artifact => matchesConstraintPattern(pattern, artifact.path))) {
+        throw new DomainError(
+          'constraint_report_incomplete',
+          '完成汇报缺少约束「' + constraint.title + '」要求的成果引用：' + pattern,
+        )
+      }
+    }
+  }
+}
+
+function validateVerdictConstraints(run, verdict) {
+  const snapshot = Array.isArray(run.constraintSnapshot) ? run.constraintSnapshot : []
+  const knownIds = new Set(snapshot.map(constraint => constraint.id))
+  for (const entry of verdict.constraintFindings ?? []) {
+    assert(
+      knownIds.has(entry.constraintId),
+      'invalid_payload',
+      '评审覆盖了不属于该运行约束快照的约束：' + entry.constraintId,
+    )
+  }
+  if (verdict.verdict === 'pass' && (verdict.constraintFindings ?? []).some(entry => entry.status !== 'pass')) {
+    throw new DomainError('constraint_review_incomplete', '结论为 pass 时，约束发现不能包含 fail。')
+  }
+  const required = snapshot.filter(constraint => constraint?.enabled !== false && constraint.reviewRequired === true)
+  for (const constraint of required) {
+    const entry = (verdict.constraintFindings ?? []).find(item => item.constraintId === constraint.id)
+    if (entry === undefined) {
+      throw new DomainError(
+        'constraint_review_incomplete',
+        '评审结论缺少必审约束的逐项发现：' + constraint.title,
+      )
+    }
   }
 }
 
@@ -1905,6 +2327,8 @@ export function applyEvent(state, event) {
         name: payload.name,
         rootPath,
         roleCatalog,
+        constraints: [],
+        constraintsVersion: 0,
         schedule: 'running',
         pausedAt: null,
         pausedBy: null,
@@ -1926,6 +2350,56 @@ export function applyEvent(state, event) {
       const roleCatalog = normalizeRoleCatalog(payload.roles)
       assertRoleCatalogUpdateSafe(draft, roleCatalog)
       draft.project.roleCatalog = roleCatalog
+      draft.project.updatedAt = event.at
+      break
+    }
+
+    case 'constraint.created': {
+      for (const field of Object.keys(payload)) {
+        assert(field === 'constraint', 'invalid_payload', 'constraint.created 包含不支持的字段：' + field)
+      }
+      assertPlainObject(payload.constraint, '项目约束')
+      const id = payload.constraint.id
+      assertNonEmptyString(id, '约束 ID')
+      assert(
+        draft.project.constraints.length < CONSTRAINT_LIMITS.maxConstraints,
+        'invalid_payload',
+        '项目约束最多允许 ' + CONSTRAINT_LIMITS.maxConstraints + ' 条。',
+      )
+      assert(
+        !draft.project.constraints.some(constraint => constraint.id === id),
+        'duplicate',
+        '约束已存在：' + id,
+      )
+      draft.project.constraints.push(normalizeConstraint(payload.constraint, draft, id))
+      draft.project.constraintsVersion = (Number.isSafeInteger(draft.project.constraintsVersion) ? draft.project.constraintsVersion : 0) + 1
+      draft.project.updatedAt = event.at
+      break
+    }
+
+    case 'constraint.updated': {
+      for (const field of Object.keys(payload)) {
+        assert(field === 'id' || field === 'constraint', 'invalid_payload', 'constraint.updated 包含不支持的字段：' + field)
+      }
+      assertNonEmptyString(payload.id, '约束 ID')
+      const index = draft.project.constraints.findIndex(constraint => constraint.id === payload.id)
+      assert(index >= 0, 'not_found', '约束不存在：' + payload.id)
+      assertPlainObject(payload.constraint, '项目约束')
+      draft.project.constraints[index] = normalizeConstraint(payload.constraint, draft, payload.id)
+      draft.project.constraintsVersion = (Number.isSafeInteger(draft.project.constraintsVersion) ? draft.project.constraintsVersion : 0) + 1
+      draft.project.updatedAt = event.at
+      break
+    }
+
+    case 'constraint.deleted': {
+      for (const field of Object.keys(payload)) {
+        assert(field === 'id', 'invalid_payload', 'constraint.deleted 包含不支持的字段：' + field)
+      }
+      assertNonEmptyString(payload.id, '约束 ID')
+      const index = draft.project.constraints.findIndex(constraint => constraint.id === payload.id)
+      assert(index >= 0, 'not_found', '约束不存在：' + payload.id)
+      draft.project.constraints.splice(index, 1)
+      draft.project.constraintsVersion = (Number.isSafeInteger(draft.project.constraintsVersion) ? draft.project.constraintsVersion : 0) + 1
       draft.project.updatedAt = event.at
       break
     }
@@ -2146,6 +2620,7 @@ export function applyEvent(state, event) {
         objectiveId: payload.objectiveId,
         risk,
         requiresApproval,
+        requiredRole,
       })
       let state = 'ready'
       let waitingOn = { kind: 'assignment' }
@@ -2250,6 +2725,8 @@ export function applyEvent(state, event) {
         deliveryId: null,
         messageId: null,
         receiptSeq: null,
+        constraintsVersion: draft.project.constraintsVersion ?? 0,
+        constraintSnapshot: executeConstraintsForItem(draft, item),
         createdAt: event.at,
         updatedAt: event.at,
       }
@@ -2434,6 +2911,7 @@ export function applyEvent(state, event) {
       const item = requireWorkItem(draft, run.workItemId)
       assert(item.state === 'running', 'invalid_transition', '汇报时工作项不在 running。')
       assert(item.waitingOn?.kind === 'run' && item.waitingOn.refId === run.id, 'invalid_transition', '汇报的运行不是工作项当前等待的运行。')
+      validateReportConstraints(run, report)
       run.state = 'reported'
       run.reportedAt = event.at
       run.reportIdempotencyKey = report.idempotencyKey
@@ -2532,6 +3010,8 @@ export function applyEvent(state, event) {
         deliveryId: null,
         messageId: null,
         receiptSeq: null,
+        constraintsVersion: draft.project.constraintsVersion ?? 0,
+        constraintSnapshot: reviewConstraintsForItem(draft, item),
         createdAt: event.at,
         updatedAt: event.at,
       }
@@ -2562,6 +3042,7 @@ export function applyEvent(state, event) {
       assert(run.reportIdempotencyKey === undefined, 'verdict_already_exists', '评审运行已经提交过结论。')
       assert(item.reviewerSeatId === run.seatId, 'invalid_transition', '评审运行不是工作项当前指定的评审席位。')
       assert(!executeRunSeatIds(draft, item).has(run.seatId), 'reviewer_not_independent', '评审席位不能是执行过该工作项的席位。')
+      validateVerdictConstraints(run, verdict)
       run.state = 'reported'
       run.reportedAt = event.at
       run.reportIdempotencyKey = verdict.idempotencyKey
@@ -2945,6 +3426,33 @@ export function assertProjectInvariants(state) {
     assert(new Set(role.capabilities).size === role.capabilities.length, 'invariant_violation', '角色能力重复：' + role.id)
     for (const capability of role.capabilities) {
       assert(typeof capability === 'string' && capability.length > 0, 'invariant_violation', '角色能力名称无效：' + role.id)
+    }
+  }
+  assert(
+    Number.isSafeInteger(state.project.constraintsVersion) && state.project.constraintsVersion >= 0,
+    'invariant_violation',
+    '项目约束版本无效。',
+  )
+  assert(Array.isArray(state.project.constraints), 'invariant_violation', '项目约束必须是数组。')
+  assert(
+    state.project.constraints.length <= CONSTRAINT_LIMITS.maxConstraints,
+    'invariant_violation',
+    '项目约束数量超过上限。',
+  )
+  const constraintIds = new Set()
+  for (const constraint of state.project.constraints) {
+    assert(isPlainObject(constraint), 'invariant_violation', '项目约束项必须是对象。')
+    assert(
+      typeof constraint.id === 'string' && constraint.id.length > 0,
+      'invariant_violation',
+      '项目约束缺少 ID。',
+    )
+    assert(!constraintIds.has(constraint.id), 'invariant_violation', '项目约束 ID 重复：' + constraint.id)
+    constraintIds.add(constraint.id)
+    try {
+      normalizeConstraint(constraint, state, constraint.id)
+    } catch {
+      assert(false, 'invariant_violation', '项目约束内容无效：' + constraint.id)
     }
   }
 
