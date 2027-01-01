@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { applyEvent, assertProjectInvariants, createEmptyState } from '../domain/model.js'
+import { applyEventsInPlace, assertProjectInvariants, createEmptyState } from '../domain/model.js'
 import {
   compactAggregate,
   createEmptyRetentionSummary,
@@ -515,6 +515,16 @@ export class CommitStore {
     return structuredClone(this.aggregate)
   }
 
+  /**
+   * Read-only access to the in-memory aggregate for callers that build a
+   * bounded view and finish synchronously before any queued write can run.
+   * Callers must never mutate the returned object.
+   */
+  peek() {
+    if (!this.loaded) throw new CommitError('not_loaded', '项目聚合尚未加载。')
+    return this.aggregate
+  }
+
   async ensureLoaded() {
     if (!this.loaded) await this.open()
   }
@@ -560,7 +570,7 @@ export class CommitStore {
     const committedAt = this.now()
     assertTimestamp(committedAt, '提交时间')
     const next = structuredClone(this.aggregate)
-    for (const event of events) next.snapshot = applyEvent(next.snapshot, event)
+    applyEventsInPlace(next.snapshot, events)
     assert(next.snapshot.lastSeq === events[events.length - 1].seq, 'sequence_gap', '事件投影序号与批次不一致。')
 
     const effectIds = new Set(next.outbox.map(item => item.id))

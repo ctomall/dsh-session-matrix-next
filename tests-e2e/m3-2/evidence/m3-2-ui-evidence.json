@@ -1,0 +1,342 @@
+{
+  "generatedAt": "2027-01-01T05:55:23.486Z",
+  "checks": [
+    {
+      "name": "全量 bootstrap 仍可读取但载荷超过 200KB",
+      "passed": true,
+      "detail": "{\"bytes\":1194331,\"items\":2000}"
+    },
+    {
+      "name": "有界工作台首屏响应低于 200KB 且分页元数据正确",
+      "passed": true,
+      "detail": "{\"bytes\":33690,\"page\":{\"view\":\"workbench\",\"limit\":50,\"total\":2000,\"returned\":50,\"offset\":0,\"hasMore\":true,\"nextCursor\":\"WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd\",\"focusItemId\":null,\"sort\":\"createdAt,id\"},\"counts\":{\"objectives\":1,\"workItems\":{\"total\":2000,\"byState\":{\"ready\":2000},\"byObjective\":{\"objective_scale\":{\"total\":2000,\"done\":0}}},\"runs\":{\"total\":0,\"active\":0,\"activeBySeat\":{},\"shown\":0},\"exceptions\":{\"open\":0},\"outbox\":{\"pending\":0,\"inflight\":0,\"failed\":0,\"done\":0,\"total\":0},\"timers\":{\"total\":0,\"active\":0},\"pendingDelivery\":0}}"
+    },
+    {
+      "name": "工作台游标第二页与聚焦页正确定位",
+      "passed": true,
+      "detail": "{\"page2\":{\"view\":\"workbench\",\"limit\":50,\"total\":2000,\"returned\":50,\"offset\":50,\"hasMore\":true,\"nextCursor\":\"WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA5OSJd\",\"focusItemId\":null,\"sort\":\"createdAt,id\"},\"focus\":{\"view\":\"workbench\",\"limit\":50,\"total\":2000,\"returned\":50,\"offset\":1475,\"hasMore\":true,\"nextCursor\":\"WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMTUyNCJd\",\"focusItemId\":\"wi_01500\",\"sort\":\"createdAt,id\"}}"
+    },
+    {
+      "name": "诊断筛选选项包含全部 2000 个工作项且响应低于 200KB",
+      "passed": true,
+      "detail": "{\"bytes\":148324,\"options\":2000}"
+    },
+    {
+      "name": "真实 DSH 打开工作台首屏点击数秒内出现（<= 1s）",
+      "passed": true,
+      "detail": "162"
+    },
+    {
+      "name": "首屏请求为有界视图且响应低于 200KB",
+      "passed": true,
+      "detail": "[{\"url\":\"/session-matrix-next/api/core/bootstrap?view=workbench&itemLimit=50\",\"status\":200,\"bytes\":33690}]"
+    },
+    {
+      "name": "首屏渲染 50 行，状态轨/目标进度显示 2000 项，加载更多入口可见",
+      "passed": true,
+      "detail": "{\"rows\":50,\"rail\":\"2000 项\",\"progress\":\"0 / 2000 完成\",\"more\":\"加载更多工作项已显示 50 / 2000 个工作项\",\"loadMore\":true,\"overflow\":[1440,1440]}"
+    },
+    {
+      "name": "加载更多追加第二页并保持全量计数",
+      "passed": true,
+      "detail": "{\"rows\":100,\"rail\":\"2000 项\",\"progress\":\"0 / 2000 完成\",\"more\":\"加载更多工作项已显示 100 / 2000 个工作项\",\"overflow\":[1440,1440]}"
+    },
+    {
+      "name": "第二页请求带游标且低于 200KB",
+      "passed": true,
+      "detail": "[{\"url\":\"/session-matrix-next/api/core/bootstrap?view=workbench&itemLimit=50&itemCursor=WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd\",\"status\":200,\"bytes\":33701}]"
+    },
+    {
+      "name": "大规模项目下通过工作台新增工作项成功并自动定位到所在页",
+      "passed": true,
+      "detail": "{\"createMs\":1905,\"created\":{\"rows\":50,\"rail\":\"2001 项\",\"progress\":\"0 / 2001 完成\",\"newRow\":true,\"formTitle\":\"\",\"overflow\":[1440,1440]},\"page\":{\"view\":\"workbench\",\"limit\":50,\"total\":2001,\"returned\":50,\"offset\":0,\"hasMore\":true,\"nextCursor\":\"WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd\",\"focusItemId\":null,\"sort\":\"createdAt,id\"}}"
+    },
+    {
+      "name": "设置诊断筛选在分页后仍包含全部工作项（2001 + 全部事件）",
+      "passed": true,
+      "detail": "{\"options\":2002,\"timeline\":100,\"overflow\":[1440,1440]}"
+    },
+    {
+      "name": "390px 移动工作台首屏只渲染有限行且显示全量分组计数与加载更多",
+      "passed": true,
+      "detail": "{\"mobile\":true,\"sections\":[\"0 项\",\"2001 项\"],\"rows\":50,\"more\":\"加载更多工作项已显示 50 / 2001 个工作项\",\"loadMoreH\":44,\"overflow\":[390,390]}"
+    },
+    {
+      "name": "390px 状态分布显示全部 2001 个工作项",
+      "passed": true,
+      "detail": "2001 项"
+    },
+    {
+      "name": "390px 加载更多后可查看超过 50 行且无横向溢出",
+      "passed": true,
+      "detail": "{\"rows\":100,\"more\":\"加载更多工作项已显示 100 / 2001 个工作项\",\"overflow\":[390,390]}"
+    },
+    {
+      "name": "页面无 pageerror",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "页面无 console error",
+      "passed": true,
+      "detail": "[]"
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": [],
+  "metrics": {
+    "initial": {
+      "full": {
+        "bytes": 1194331,
+        "ms": 293,
+        "revision": 100001,
+        "lastSeq": 100001,
+        "items": 2000
+      },
+      "view": {
+        "bytes": 33690,
+        "ms": 11,
+        "revision": 100001,
+        "lastSeq": 100001,
+        "page": {
+          "view": "workbench",
+          "limit": 50,
+          "total": 2000,
+          "returned": 50,
+          "offset": 0,
+          "hasMore": true,
+          "nextCursor": "WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd",
+          "focusItemId": null,
+          "sort": "createdAt,id"
+        },
+        "counts": {
+          "objectives": 1,
+          "workItems": {
+            "total": 2000,
+            "byState": {
+              "ready": 2000
+            },
+            "byObjective": {
+              "objective_scale": {
+                "total": 2000,
+                "done": 0
+              }
+            }
+          },
+          "runs": {
+            "total": 0,
+            "active": 0,
+            "activeBySeat": {},
+            "shown": 0
+          },
+          "exceptions": {
+            "open": 0
+          },
+          "outbox": {
+            "pending": 0,
+            "inflight": 0,
+            "failed": 0,
+            "done": 0,
+            "total": 0
+          },
+          "timers": {
+            "total": 0,
+            "active": 0
+          },
+          "pendingDelivery": 0
+        }
+      },
+      "page2": {
+        "bytes": 33701,
+        "ms": 8,
+        "offset": 50,
+        "first": "wi_00050"
+      },
+      "focus": {
+        "bytes": 33809,
+        "ms": 7,
+        "page": {
+          "view": "workbench",
+          "limit": 50,
+          "total": 2000,
+          "returned": 50,
+          "offset": 1475,
+          "hasMore": true,
+          "nextCursor": "WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMTUyNCJd",
+          "focusItemId": "wi_01500",
+          "sort": "createdAt,id"
+        },
+        "includes": true
+      },
+      "diagnostics": {
+        "bytes": 148324,
+        "ms": 12,
+        "options": 2000,
+        "timeline": 100,
+        "events": {
+          "total": 100001,
+          "retained": 20000,
+          "compacted": 80001,
+          "matching": 20000,
+          "timelineShown": 100,
+          "oldestSeq": 80002,
+          "newestSeq": 100001,
+          "retentionMode": "compacted",
+          "baseSeq": 80001,
+          "compactions": 2,
+          "lastCompactedAt": "2027-01-01T05:55:19.554Z",
+          "compactedByType": {
+            "project.created": 1,
+            "objective.created": 1,
+            "seat.bound": 2,
+            "workItem.created": 2000,
+            "policy.updated": 77997
+          }
+        }
+      }
+    },
+    "desktopFirst": {
+      "clickToVisibleMs": 162,
+      "rows": 50,
+      "rail": "2000 项",
+      "progress": "0 / 2000 完成",
+      "more": "加载更多工作项已显示 50 / 2000 个工作项",
+      "loadMore": true,
+      "overflow": [
+        1440,
+        1440
+      ],
+      "bootstrapResponses": [
+        {
+          "url": "/session-matrix-next/api/core/bootstrap?view=workbench&itemLimit=50",
+          "status": 200,
+          "bytes": 33690
+        }
+      ]
+    },
+    "desktopAfterMore": {
+      "rows": 100,
+      "rail": "2000 项",
+      "progress": "0 / 2000 完成",
+      "more": "加载更多工作项已显示 100 / 2000 个工作项",
+      "overflow": [
+        1440,
+        1440
+      ],
+      "responses": [
+        {
+          "url": "/session-matrix-next/api/core/bootstrap?view=workbench&itemLimit=50&itemCursor=WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd",
+          "status": 200,
+          "bytes": 33701
+        }
+      ]
+    },
+    "desktopAfterCreate": {
+      "createMs": 1905,
+      "rows": 50,
+      "rail": "2001 项",
+      "progress": "0 / 2001 完成",
+      "newRow": true,
+      "formTitle": "",
+      "overflow": [
+        1440,
+        1440
+      ],
+      "page": {
+        "view": "workbench",
+        "limit": 50,
+        "total": 2001,
+        "returned": 50,
+        "offset": 0,
+        "hasMore": true,
+        "nextCursor": "WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd",
+        "focusItemId": null,
+        "sort": "createdAt,id"
+      },
+      "counts": {
+        "objectives": 1,
+        "workItems": {
+          "total": 2001,
+          "byState": {
+            "ready": 2001
+          },
+          "byObjective": {
+            "objective_scale": {
+              "total": 2001,
+              "done": 0
+            }
+          }
+        },
+        "runs": {
+          "total": 0,
+          "active": 0,
+          "activeBySeat": {},
+          "shown": 0
+        },
+        "exceptions": {
+          "open": 0
+        },
+        "outbox": {
+          "pending": 0,
+          "inflight": 0,
+          "failed": 0,
+          "done": 0,
+          "total": 0
+        },
+        "timers": {
+          "total": 0,
+          "active": 0
+        },
+        "pendingDelivery": 0
+      },
+      "creation": {
+        "revision": 100002,
+        "lastSeq": 100002
+      }
+    },
+    "desktopDiagnostics": {
+      "options": 2002,
+      "timeline": 100,
+      "overflow": [
+        1440,
+        1440
+      ]
+    },
+    "mobileBefore": {
+      "mobile": true,
+      "sections": [
+        "0 项",
+        "2001 项"
+      ],
+      "rows": 50,
+      "more": "加载更多工作项已显示 50 / 2001 个工作项",
+      "loadMoreH": 44,
+      "overflow": [
+        390,
+        390
+      ]
+    },
+    "mobileAfter": {
+      "rows": 100,
+      "more": "加载更多工作项已显示 100 / 2001 个工作项",
+      "overflow": [
+        390,
+        390
+      ]
+    }
+  },
+  "screenshots": [
+    "workbench-m3-2-first-screen.png",
+    "workbench-m3-2-load-more.png",
+    "workbench-m3-2-after-create.png",
+    "workbench-m3-2-mobile.png",
+    "workbench-m3-2-mobile-more.png"
+  ],
+  "error": null,
+  "finishedAt": "2027-01-01T05:55:41.290Z",
+  "summary": {
+    "total": 16,
+    "passed": 16,
+    "failed": 0
+  }
+}

@@ -393,7 +393,7 @@ function parseItemId(itemId) {
  * only source for the timeline; outbox and timer collections contribute
  * aggregate counts and recent errors without exposing delivery payloads.
  */
-export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().toISOString() } = {}) {
+export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().toISOString(), includeOptions = false } = {}) {
   const snapshot = aggregate.snapshot ?? {}
   const events = Array.isArray(aggregate.events) ? aggregate.events : []
   const outbox = Array.isArray(aggregate.outbox) ? aggregate.outbox : []
@@ -425,6 +425,11 @@ export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().to
         title: snapshot.workItems[normalizedItemId].title,
         state: snapshot.workItems[normalizedItemId].state,
       }
+  const workItemOptions = includeOptions
+    ? Object.values(snapshot.workItems ?? {})
+        .sort((left, right) => String(left.createdAt ?? '').localeCompare(String(right.createdAt ?? '')) || String(left.id ?? '').localeCompare(String(right.id ?? '')))
+        .map(item => ({ id: item.id, title: item.title, state: item.state }))
+    : undefined
   const retentionSummary = aggregate.retentionSummary ?? {}
   const compactedEvents = Number.isSafeInteger(retentionSummary.compactedEvents) ? retentionSummary.compactedEvents : 0
   const baseSeq = Number.isSafeInteger(aggregate.baseSeq) ? aggregate.baseSeq : 0
@@ -494,5 +499,6 @@ export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().to
     readModel: rebuilt,
     recentErrors: recentErrors(events, outbox),
     timeline,
+    ...(workItemOptions === undefined ? {} : { workItemOptions }),
   }
 }

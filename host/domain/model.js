@@ -2315,16 +2315,7 @@ function validateVerdictConstraints(run, verdict) {
  * by the Actor and tests. Applying the same event sequence produces the same
  * projection.
  */
-export function applyEvent(state, event) {
-  assertEventEnvelope(event)
-  if (state.project !== null) {
-    assert(event.projectId === state.project.id, 'wrong_project', '事件不属于当前项目。')
-  }
-  if (event.seq <= state.lastSeq) return state
-  assert(event.seq === state.lastSeq + 1, 'sequence_gap', '事件序号必须连续。')
-  assert(state.project !== null || event.type === 'project.created', 'project_not_created', '首个事件必须是 project.created。')
-
-  const draft = structuredClone(state)
+function applyPreparedEvent(draft, event) {
   draft.lastSeq = event.seq
   draft.updatedAt = event.at
   const payload = event.payload
@@ -3311,8 +3302,70 @@ export function applyEvent(state, event) {
       fail('unknown_event', '未知事件类型：' + event.type)
   }
 
+}
+
+/**
+ * Mutating reducer used by batch replay and by callers that already own a deep
+ * clone. It validates the envelope and sequence exactly like applyEvent but
+ * leaves the invariant check to the end of the batch. Returns true when the
+ * event advanced the state; stale or duplicate events are skipped.
+ */
+export function applyEventInPlace(state, event) {
+  assertEventEnvelope(event)
+  if (state.project !== null) {
+    assert(event.projectId === state.project.id, 'wrong_project', '事件不属于当前项目。')
+  }
+  if (event.seq <= state.lastSeq) return false
+  assert(event.seq === state.lastSeq + 1, 'sequence_gap', '事件序号必须连续。')
+  assert(state.project !== null || event.type === 'project.created', 'project_not_created', '首个事件必须是 project.created。')
+  applyPreparedEvent(state, event)
+  return true
+}
+
+/**
+ * Apply one event to a copy of the state. Keeps per-event invariant checking
+ * for callers that need a validated single transition.
+ */
+export function applyEvent(state, event) {
+  assertEventEnvelope(event)
+  if (state.project !== null) {
+    assert(event.projectId === state.project.id, 'wrong_project', '事件不属于当前项目。')
+  }
+  if (event.seq <= state.lastSeq) return state
+  assert(event.seq === state.lastSeq + 1, 'sequence_gap', '事件序号必须连续。')
+  assert(state.project !== null || event.type === 'project.created', 'project_not_created', '首个事件必须是 project.created。')
+  const draft = structuredClone(state)
+  applyPreparedEvent(draft, event)
   assertProjectInvariants(draft)
   return draft
+}
+
+/**
+ * Apply a contiguous batch of events to one deep copy of the state and check
+ * project invariants once at the end. Use this for replay, recovery and
+ * command preparation so a large projection is not cloned per event.
+ */
+export function applyEvents(state, events) {
+  assert(Array.isArray(events), 'invalid_payload', '事件批次必须是数组。')
+  if (events.length === 0) return state
+  const draft = structuredClone(state)
+  const changed = applyEventsInPlace(draft, events)
+  return changed ? draft : state
+}
+
+/**
+ * Mutating batch reducer for states owned by the caller (for example a fresh
+ * structuredClone). Invariants are asserted once when at least one event was
+ * applied; a thrown error leaves the caller's draft discarded.
+ */
+export function applyEventsInPlace(state, events) {
+  assert(Array.isArray(events), 'invalid_payload', '事件批次必须是数组。')
+  let changed = false
+  for (const event of events) {
+    if (applyEventInPlace(state, event)) changed = true
+  }
+  if (changed) assertProjectInvariants(state)
+  return changed
 }
 
 function assertInvariantRiskList(value, label) {
@@ -3737,7 +3790,7 @@ export function assertProjectInvariants(state) {
 }
 
 export function replayProject(events) {
-  let state = createEmptyState()
-  for (const event of events) state = applyEvent(state, event)
+  const state = createEmptyState()
+  applyEventsInPlace(state, events)
   return state
 }

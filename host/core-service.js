@@ -9,6 +9,7 @@ import { budgetStatus, constraintGuardReason, matchesConstraintPattern, normaliz
 import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
 import { buildDiagnostics } from './application/diagnostics.js'
+import { buildWorkbenchView } from './application/workbench-view.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
 export const CORE_TABLE_NAME = 'projects'
@@ -163,9 +164,22 @@ export class CoreService {
     }
   }
 
-  async bootstrap() {
+  async bootstrap(options = {}) {
     await this.requireOpen()
     await this.actor.ensureLoaded()
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new CommandError('invalid_command', '工作台读取参数必须是对象。')
+    }
+    if (options.view !== undefined) {
+      if (options.view !== 'workbench') {
+        throw new CommandError('invalid_command', '未知的工作台视图：' + String(options.view))
+      }
+      return buildWorkbenchView(this.store.peek(), {
+        itemLimit: options.itemLimit,
+        itemCursor: options.itemCursor,
+        focusItemId: options.focusItemId,
+      })
+    }
     const aggregate = this.actor.current()
     return {
       project: aggregate.snapshot.project,
@@ -191,23 +205,24 @@ export class CoreService {
   async sessionWork(sessionId) {
     await this.requireOpen()
     await this.actor.ensureLoaded()
-    return buildSessionWork(this.actor.current(), sessionId)
+    return buildSessionWork(this.store.peek(), sessionId)
   }
 
   /**
    * Owner-only read model for the diagnostic summary and event timeline.
    * Outbox and timer data are reduced to counts and bounded summaries.
    */
-  async diagnostics({ itemId = null, limit } = {}) {
+  async diagnostics({ itemId = null, limit, includeOptions = false } = {}) {
     await this.requireOpen()
     await this.actor.ensureLoaded()
     if (itemId !== null && itemId !== undefined && typeof itemId !== 'string') {
       throw new CommandError('invalid_command', '诊断时间线的 itemId 必须是字符串。')
     }
-    return buildDiagnostics(this.actor.current(), {
+    return buildDiagnostics(this.store.peek(), {
       itemId: itemId ?? null,
       limit,
       now: this.clock(),
+      includeOptions: includeOptions === true,
     })
   }
 

@@ -3,7 +3,7 @@ import { CommandError } from './errors.js'
 import { getCommandDefinition, generateId } from './commands.js'
 import { planDeliveryReconciliation } from './maintenance.js'
 import {
-  applyEvent,
+  applyEvents,
   budgetStatus,
   planAutoAssignments,
   planAutoReviews,
@@ -319,7 +319,7 @@ export class ProjectActor {
   }
 
   revision() {
-    return this.store.current().commitSeq
+    return this.store.peek().commitSeq
   }
 
   snapshot() {
@@ -349,7 +349,7 @@ export class ProjectActor {
 
   async handleMaintenance(command) {
     await this.store.ensureLoaded()
-    const aggregate = this.store.current()
+    const aggregate = this.store.peek()
     if (command.expectedRevision !== undefined) {
       assert(
         command.expectedRevision === aggregate.commitSeq,
@@ -387,7 +387,7 @@ export class ProjectActor {
   async handle(command) {
     const { definition, payload, actor, hash } = validateCommand(command)
     await this.store.ensureLoaded()
-    const aggregate = this.store.current()
+    const aggregate = this.store.peek()
     const existing = aggregate.operations.find(operation => operation.operationId === command.operationId)
     if (existing !== undefined) {
       assert(
@@ -422,8 +422,7 @@ export class ProjectActor {
       at: now,
     }))
     const baseEvents = makeEvents(baseSpecs, 0)
-    let afterBase = aggregate.snapshot
-    for (const event of baseEvents) afterBase = applyEvent(afterBase, event)
+    const afterBase = applyEvents(aggregate.snapshot, baseEvents)
 
     let offset = baseEvents.length
     const usedExceptionIds = new Set(Object.keys(afterBase.exceptions ?? {}))
@@ -469,8 +468,7 @@ export class ProjectActor {
     ]
     const budgetEvents = makeEvents(budgetSpecs, offset)
     offset += budgetEvents.length
-    let afterBudget = afterBase
-    for (const event of budgetEvents) afterBudget = applyEvent(afterBudget, event)
+    const afterBudget = applyEvents(afterBase, budgetEvents)
 
     const settleSpecs = Object.values(afterBudget.runs)
       .filter(run => run.state === 'reported')
@@ -478,8 +476,7 @@ export class ProjectActor {
       .map(run => ({ type: 'run.settled', payload: { runId: run.id } }))
     const settleEvents = makeEvents(settleSpecs, offset)
     offset += settleEvents.length
-    let afterSettle = afterBudget
-    for (const event of settleEvents) afterSettle = applyEvent(afterSettle, event)
+    const afterSettle = applyEvents(afterBudget, settleEvents)
 
     const unlocked = planDependencyUnlocks(afterSettle)
     const unlockSpecs = unlocked.map(workItemId => ({
@@ -488,8 +485,7 @@ export class ProjectActor {
     }))
     const unlockEvents = makeEvents(unlockSpecs, offset)
     offset += unlockEvents.length
-    let afterUnlock = afterSettle
-    for (const event of unlockEvents) afterUnlock = applyEvent(afterUnlock, event)
+    const afterUnlock = applyEvents(afterSettle, unlockEvents)
 
     const gated = planExecutionGates(afterUnlock)
     const gateSpecs = gated.map(workItemId => ({
@@ -498,8 +494,7 @@ export class ProjectActor {
     }))
     const gateEvents = makeEvents(gateSpecs, offset)
     offset += gateEvents.length
-    let afterGate = afterUnlock
-    for (const event of gateEvents) afterGate = applyEvent(afterGate, event)
+    const afterGate = applyEvents(afterUnlock, gateEvents)
 
     const usedRunIds = new Set(Object.keys(afterGate.runs))
     const autoAssignments = planAutoAssignments(afterGate).map(selection => {
@@ -524,8 +519,7 @@ export class ProjectActor {
     }))
     const autoEvents = makeEvents(autoSpecs, offset)
     offset += autoEvents.length
-    let afterAssign = afterGate
-    for (const event of autoEvents) afterAssign = applyEvent(afterAssign, event)
+    const afterAssign = applyEvents(afterGate, autoEvents)
 
     const autoReviews = planAutoReviews(afterAssign).map(selection => {
       let reviewRunId
@@ -549,8 +543,7 @@ export class ProjectActor {
     }))
     const autoReviewEvents = makeEvents(autoReviewSpecs, offset)
     offset += autoReviewEvents.length
-    let finalState = afterAssign
-    for (const event of autoReviewEvents) finalState = applyEvent(finalState, event)
+    const finalState = applyEvents(afterAssign, autoReviewEvents)
 
     const exceptionPlan = planExceptionActions({ finalState, usedExceptionIds })
     const exceptionCloseSpecs = exceptionPlan.closeSpecs.map(item => ({
@@ -564,15 +557,13 @@ export class ProjectActor {
     }))
     const exceptionCloseEvents = makeEvents(exceptionCloseSpecs, offset)
     offset += exceptionCloseEvents.length
-    let afterExceptionClose = finalState
-    for (const event of exceptionCloseEvents) afterExceptionClose = applyEvent(afterExceptionClose, event)
+    const afterExceptionClose = applyEvents(finalState, exceptionCloseEvents)
     const exceptionOpenSpecs = exceptionPlan.openSpecs.map(item => ({
       type: 'exception.opened',
       payload: item,
     }))
     const exceptionOpenEvents = makeEvents(exceptionOpenSpecs, offset)
-    let finalStateWithExceptions = afterExceptionClose
-    for (const event of exceptionOpenEvents) finalStateWithExceptions = applyEvent(finalStateWithExceptions, event)
+    const finalStateWithExceptions = applyEvents(afterExceptionClose, exceptionOpenEvents)
     const timerSpecs = planTimers({ aggregate, finalState: finalStateWithExceptions, now })
 
     const eventSpecs = [

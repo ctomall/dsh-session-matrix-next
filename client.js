@@ -624,6 +624,8 @@ window.__ModuleLoader__.load({
       .smn-select-compact { flex: 0 1 160px; width: auto; max-width: 160px; min-height: 32px; padding: 6px 28px 6px 8px; font-size: 12px; }
       .smn-wb-empty { margin-top: 12px; padding: 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
       .smn-wb-empty-line { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-wb-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding: 12px 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-wb-more-meta { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; white-space: nowrap; }
       .smn-wb-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
       .smn-wb-item-titlewrap .smn-wb-dot { margin-top: 5px; }
       .smn-wb-run > .smn-wb-dot { margin-top: 5px; }
@@ -1033,13 +1035,18 @@ window.__ModuleLoader__.load({
         }, tab.label)))
     }
 
-    function StateRail({ workItems }) {
+    function StateRail({ workItems, stateCounts, total }) {
       const counts = {}
-      for (const item of workItems) counts[item.state] = (counts[item.state] ?? 0) + 1
+      if (stateCounts) {
+        for (const [state, count] of Object.entries(stateCounts)) counts[state] = count
+      } else {
+        for (const item of workItems) counts[item.state] = (counts[item.state] ?? 0) + 1
+      }
+      const totalCount = total ?? workItems.length
       return h('section', { className: 'smn-wb-flow', 'aria-label': '工作项状态' },
         h('div', { className: 'smn-wb-flow-cap' },
           h('span', { className: 'smn-wb-flow-title' }, '工作项状态'),
-          h('span', { className: 'smn-wb-flow-total' }, workItems.length + ' 项')),
+          h('span', { className: 'smn-wb-flow-total' }, totalCount + ' 项')),
         h('div', { className: 'smn-wb-flow-grid' },
           WORK_GROUPS.map(group => {
             const count = group.states.reduce((sum, state) => sum + (counts[state] ?? 0), 0)
@@ -1125,12 +1132,12 @@ window.__ModuleLoader__.load({
             : null)
     }
 
-    function ObjectiveCard({ objective, workItems, seats, workItemsById, runsById, verdicts, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
+    function ObjectiveCard({ objective, workItems, summary, seats, workItemsById, runsById, verdicts, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
       const [title, setTitle] = useState('')
       const [acceptance, setAcceptance] = useState('')
       const [requiredRole, setRequiredRole] = useState('')
-      const done = workItems.filter(item => item.state === 'done').length
-      const total = workItems.length
+      const done = summary?.done ?? workItems.filter(item => item.state === 'done').length
+      const total = summary?.total ?? workItems.length
       const percent = total ? Math.round((done / total) * 100) : 0
 
       async function submit(event) {
@@ -1349,12 +1356,12 @@ window.__ModuleLoader__.load({
           : null)
     }
 
-    function RunPanel({ runs, workItemsById, seatsById, outbox }) {
+    function RunPanel({ runs, workItemsById, seatsById, outbox, totalCount }) {
       const sorted = sortByCreatedAt(runs)
       return h('section', { className: 'smn-wb-panel', 'aria-label': '运行与投递' },
         h('div', { className: 'smn-wb-panel-head' },
           h('h3', { className: 'smn-wb-panel-title' }, '运行与投递'),
-          h('span', { className: 'smn-wb-panel-meta' }, runs.length + ' 次运行')),
+          h('span', { className: 'smn-wb-panel-meta' }, (totalCount ?? runs.length) + ' 次运行')),
         sorted.length
           ? h('ul', { className: 'smn-wb-list' },
               sorted.map(run => {
@@ -2150,8 +2157,9 @@ window.__ModuleLoader__.load({
       const [actionNotice, setActionNotice] = useState('')
       const [actionError, setActionError] = useState('')
       const [confirmAction, setConfirmAction] = useState('')
+      const [workItemOptions, setWorkItemOptions] = useState(null)
       const revision = core?.revision ?? 0
-      const workItems = sortByCreatedAt(Object.values(core?.snapshot?.workItems ?? {}))
+      const workItems = sortByCreatedAt(workItemOptions ?? Object.values(core?.snapshot?.workItems ?? {}))
       const workItemsById = new Map(workItems.map(item => [item.id, item]))
 
       useEffect(() => {
@@ -2162,10 +2170,12 @@ window.__ModuleLoader__.load({
           try {
             const query = new URLSearchParams()
             query.set('limit', '100')
+            query.set('includeOptions', '1')
             if (itemId) query.set('itemId', itemId)
             const fresh = await request('/core/diagnostics?' + query.toString(), { signal: controller.signal })
             if (cancelled) return
             setData(fresh)
+            if (Array.isArray(fresh.workItemOptions)) setWorkItemOptions(fresh.workItemOptions)
             setError('')
           } catch (failed) {
             if (cancelled || failed?.name === 'AbortError') return
@@ -2428,11 +2438,11 @@ window.__ModuleLoader__.load({
         h('span', { className: 'smn-mobile-row-hint' }, '详情')))
     }
 
-    function MobileWorkGroup({ title, items, seatsById, runsById, onOpen, emptyText }) {
+    function MobileWorkGroup({ title, items, seatsById, runsById, onOpen, emptyText, total }) {
       return h('section', { className: 'smn-wb-panel smn-mobile-section', 'aria-label': title },
         h('div', { className: 'smn-wb-panel-head' },
           h('h3', { className: 'smn-wb-panel-title' }, title),
-          h('span', { className: 'smn-wb-panel-meta' }, items.length + ' 项')),
+          h('span', { className: 'smn-wb-panel-meta' }, (total ?? items.length) + ' 项')),
         items.length
           ? h('ul', { className: 'smn-mobile-list' },
               items.map(item => h(MobileWorkItemRow, {
@@ -2551,6 +2561,8 @@ window.__ModuleLoader__.load({
       onResolveException,
       focusItemId,
       onFocusHandled,
+      onLoadMore,
+      loadingMore = false,
     }) {
       const mobile = useMediaQuery('(max-width: 640px)')
       const [mobileView, setMobileView] = useState('workbench')
@@ -2598,12 +2610,15 @@ window.__ModuleLoader__.load({
       const snapshot = core.snapshot ?? {}
       const project = core.project ?? snapshot.project ?? null
       const schedule = project?.schedule === 'paused' ? 'paused' : 'running'
+      const counts = core.counts ?? null
+      const page = core.page ?? null
       const objectives = sortByCreatedAt(Object.values(snapshot.objectives ?? {}))
       const workItems = sortByCreatedAt(Object.values(snapshot.workItems ?? {}))
       const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
       const runs = sortByCreatedAt(Object.values(snapshot.runs ?? {}))
       const outbox = core.outbox ?? []
-      const workItemsById = new Map(workItems.map(item => [item.id, item]))
+      const workItemsById = new Map(Object.entries(snapshot.relatedWorkItems ?? {}))
+      for (const item of workItems) workItemsById.set(item.id, item)
       const seatsById = new Map(seats.map(seat => [seat.id, seat]))
       const runsById = new Map(runs.map(run => [run.id, run]))
       const verdicts = snapshot.verdicts ?? {}
@@ -2618,17 +2633,29 @@ window.__ModuleLoader__.load({
       const roles = roleOptions(project, seats, { executionOnly: true })
       const capabilityMap = roleCapabilityMap(project)
       const activeRunsBySeat = new Map()
-      for (const run of runs) {
-        if (!ACTIVE_RUN_STATES.has(run.state)) continue
-        activeRunsBySeat.set(run.seatId, (activeRunsBySeat.get(run.seatId) ?? 0) + 1)
+      if (counts?.runs?.activeBySeat) {
+        for (const [seatId, count] of Object.entries(counts.runs.activeBySeat)) activeRunsBySeat.set(seatId, count)
+      } else {
+        for (const run of runs) {
+          if (!ACTIVE_RUN_STATES.has(run.state)) continue
+          activeRunsBySeat.set(run.seatId, (activeRunsBySeat.get(run.seatId) ?? 0) + 1)
+        }
       }
       const assignmentMode = snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto'
-      const pendingDelivery = outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
+      const pendingDelivery = counts?.pendingDelivery ?? outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
+      const openExceptionCount = counts?.exceptions?.open ?? openExceptions.length
+      const objectiveTotal = counts?.objectives ?? objectives.length
+      const objectiveCounts = counts?.workItems?.byObjective ?? null
+      const stateCounts = counts?.workItems?.byState ?? null
+      const workItemTotal = counts?.workItems?.total ?? page?.total ?? workItems.length
+      const runsTotal = counts?.runs?.total ?? runs.length
+      const loadedTotal = page?.loaded ?? workItems.length
+      const hasMoreItems = Boolean(page?.hasMore)
       const controlsBusy = busy || loading
       const budgetFlag = budget?.violations?.length > 0
         ? ' · 预算/上下文已达上限'
         : (budget?.warnings?.length > 0 ? ' · 预算接近上限' : '')
-      const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '') + budgetFlag
+      const projectMeta = objectiveTotal + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptionCount ? ' · ' + openExceptionCount + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '') + budgetFlag
 
       const detailItem = detailItemId ? workItemsById.get(detailItemId) ?? null : null
       const detailObjective = detailItem
@@ -2637,6 +2664,22 @@ window.__ModuleLoader__.load({
       const mobileOngoing = workItems.filter(item => MOBILE_ACTIVE_STATES.has(item.state))
       const mobilePending = workItems.filter(item => MOBILE_PENDING_STATES.has(item.state))
       const mobileFinished = workItems.filter(item => MOBILE_FINISHED_STATES.has(item.state))
+      const statesTotal = states => stateCounts
+        ? states.reduce((sum, state) => sum + (stateCounts[state] ?? 0), 0)
+        : null
+      const mobileOngoingTotal = statesTotal([...MOBILE_ACTIVE_STATES]) ?? mobileOngoing.length
+      const mobilePendingTotal = statesTotal([...MOBILE_PENDING_STATES]) ?? mobilePending.length
+      const mobileFinishedTotal = statesTotal([...MOBILE_FINISHED_STATES]) ?? mobileFinished.length
+      const loadMoreBlock = hasMoreItems
+        ? h('div', { className: 'smn-wb-more' },
+            h('button', {
+              className: 'smn-btn',
+              type: 'button',
+              disabled: controlsBusy || loadingMore,
+              onClick: () => { if (typeof onLoadMore === 'function') void onLoadMore() },
+            }, loadingMore ? '正在加载…' : '加载更多工作项'),
+            h('span', { className: 'smn-wb-more-meta' }, '已显示 ' + loadedTotal + ' / ' + workItemTotal + ' 个工作项'))
+        : null
       const openDetail = id => setDetailItemId(id)
       const closeDetail = () => setDetailItemId(null)
 
@@ -2668,6 +2711,7 @@ window.__ModuleLoader__.load({
         key: objective.id,
         objective,
         workItems: itemsByObjective.get(objective.id) ?? [],
+        summary: objectiveCounts?.[objective.id] ?? null,
         seats,
         workItemsById,
         runsById,
@@ -2710,6 +2754,7 @@ window.__ModuleLoader__.load({
               h(MobileWorkGroup, {
                 title: '进行中',
                 items: mobileOngoing,
+                total: mobileOngoingTotal,
                 seatsById,
                 runsById,
                 onOpen: openDetail,
@@ -2718,6 +2763,7 @@ window.__ModuleLoader__.load({
               h(MobileWorkGroup, {
                 title: '待安排',
                 items: mobilePending,
+                total: mobilePendingTotal,
                 seatsById,
                 runsById,
                 onOpen: openDetail,
@@ -2725,7 +2771,7 @@ window.__ModuleLoader__.load({
               }),
               mobileFinished.length
                 ? h('details', { className: 'smn-mobile-fold smn-mobile-fold-panel', 'aria-label': '已结束工作项' },
-                    h('summary', { className: 'smn-mobile-fold-summary' }, '已结束 · ' + mobileFinished.length),
+                    h('summary', { className: 'smn-mobile-fold-summary' }, '已结束 · ' + mobileFinishedTotal),
                     h('div', { className: 'smn-mobile-fold-body' },
                       h('ul', { className: 'smn-mobile-list' },
                         mobileFinished.map(item => h(MobileWorkItemRow, {
@@ -2735,7 +2781,8 @@ window.__ModuleLoader__.load({
                           runsById,
                           onOpen: openDetail,
                         })))))
-                : null))
+                : null,
+              loadMoreBlock))
 
       const mobileGoalsView = h('div', { className: 'smn-mobile-view', 'data-mobile-view': 'goals' },
         createObjectivePanel,
@@ -2747,10 +2794,11 @@ window.__ModuleLoader__.load({
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
             createObjectivePanel,
-            objectives.length ? objectiveCards : objectiveEmpty),
+            objectives.length ? objectiveCards : objectiveEmpty,
+            loadMoreBlock),
           h('aside', { className: 'smn-wb-side' },
             seatPanel,
-            h(RunPanel, { runs, workItemsById, seatsById, outbox }))))
+            h(RunPanel, { runs, workItemsById, seatsById, outbox, totalCount: runsTotal }))))
 
       return h('div', {
         className: 'smn-wb' + (mobile ? ' smn-mobile' : ''),
@@ -2781,8 +2829,8 @@ window.__ModuleLoader__.load({
             mobile
               ? h('details', { className: 'smn-mobile-fold smn-mobile-fold-inline' },
                   h('summary', { className: 'smn-mobile-fold-summary' }, '查看状态分布'),
-                  h('div', { className: 'smn-mobile-fold-body' }, h(StateRail, { workItems })))
-              : h(StateRail, { workItems })),
+                  h('div', { className: 'smn-mobile-fold-body' }, h(StateRail, { workItems, stateCounts, total: workItemTotal })))
+              : h(StateRail, { workItems, stateCounts, total: workItemTotal })),
           mobile ? h(MobileWorkbenchNav, { active: mobileView, onChange: setMobileView }) : null,
           mobile ? (
             mobileView === 'goals'
@@ -2970,6 +3018,8 @@ window.__ModuleLoader__.load({
       const [coreLoading, setCoreLoading] = useState(true)
       const [sessionsLoading, setSessionsLoading] = useState(true)
       const [coreBusy, setCoreBusy] = useState(false)
+      const [coreLoadingMore, setCoreLoadingMore] = useState(false)
+      const [focusLoading, setFocusLoading] = useState(false)
       const [coreError, setCoreError] = useState('')
       const [coreNotice, setCoreNotice] = useState('')
       const [sessionsError, setSessionsError] = useState('')
@@ -2988,10 +3038,19 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function loadCore() {
-        setCoreLoading(true)
+      function coreBootstrapUrl({ itemCursor, focusItemId } = {}) {
+        const query = new URLSearchParams()
+        query.set('view', 'workbench')
+        query.set('itemLimit', '50')
+        if (itemCursor) query.set('itemCursor', itemCursor)
+        if (focusItemId) query.set('focusItemId', focusItemId)
+        return '/core/bootstrap?' + query.toString()
+      }
+
+      async function loadCore({ focusItemId, quiet = false } = {}) {
+        if (!quiet) setCoreLoading(true)
         try {
-          const data = await request('/core/bootstrap')
+          const data = await request(coreBootstrapUrl({ focusItemId }))
           setCore(data)
           if (data?.version) setVersion(data.version)
           setCoreError('')
@@ -3000,7 +3059,43 @@ window.__ModuleLoader__.load({
           setCoreError(friendlyFailure(failed, '无法读取工作台，请检查 DSH 连接后重试。'))
           return false
         } finally {
-          setCoreLoading(false)
+          if (!quiet) setCoreLoading(false)
+        }
+      }
+
+      async function loadMoreCore() {
+        if (coreLoadingMore || coreBusy || coreLoading) return
+        const page = core?.page
+        if (!page?.hasMore || !page?.nextCursor) return
+        setCoreLoadingMore(true)
+        try {
+          const data = await request(coreBootstrapUrl({ itemCursor: page.nextCursor }))
+          if (data?.version) setVersion(data.version)
+          setCore(current => {
+            if (!current || current.revision !== data.revision) return data
+            const previous = current.snapshot ?? {}
+            const incoming = data.snapshot ?? {}
+            const workItems = { ...(previous.workItems ?? {}), ...(incoming.workItems ?? {}) }
+            const runs = { ...(previous.runs ?? {}), ...(incoming.runs ?? {}) }
+            const verdicts = { ...(previous.verdicts ?? {}), ...(incoming.verdicts ?? {}) }
+            const relatedWorkItems = { ...(previous.relatedWorkItems ?? {}), ...(incoming.relatedWorkItems ?? {}) }
+            return {
+              ...current,
+              project: data.project ?? current.project,
+              revision: data.revision,
+              lastSeq: data.lastSeq,
+              budget: data.budget ?? current.budget,
+              outbox: data.outbox ?? current.outbox,
+              counts: data.counts ?? current.counts,
+              page: { ...data.page, loaded: Object.keys(workItems).length },
+              snapshot: { ...previous, ...incoming, workItems, runs, verdicts, relatedWorkItems },
+            }
+          })
+          setCoreError('')
+        } catch (failed) {
+          setCoreError(friendlyFailure(failed, '加载更多工作项失败，请稍后重试。'))
+        } finally {
+          setCoreLoadingMore(false)
         }
       }
 
@@ -3020,7 +3115,7 @@ window.__ModuleLoader__.load({
         await Promise.all([loadCore(), loadSessions()])
       }
 
-      async function submitCore(type, payload, successMessage) {
+      async function submitCore(type, payload, successMessage, options = {}) {
         if (coreBusy) return false
         if (!core) {
           setCoreError('工作台尚未加载，请先刷新。')
@@ -3033,9 +3128,10 @@ window.__ModuleLoader__.load({
         try {
           let revision = core.revision
           let staleRetries = 0
+          let commandResult = null
           while (true) {
             try {
-              await request('/core/commands', {
+              commandResult = await request('/core/commands', {
                 method: 'POST',
                 body: JSON.stringify({
                   type,
@@ -3051,14 +3147,15 @@ window.__ModuleLoader__.load({
               // the same operation id instead of making the owner tap again.
               if (failed?.code !== 'stale_revision' || staleRetries >= 2) throw failed
               staleRetries += 1
-              const fresh = await request('/core/bootstrap')
+              const fresh = await request(coreBootstrapUrl())
               setCore(fresh)
               if (fresh?.version) setVersion(fresh.version)
               setCoreError('')
               revision = fresh.revision
             }
           }
-          const [coreOk] = await Promise.all([loadCore(), loadSessions()])
+          const focusItemId = options?.focusResultField ? commandResult?.data?.[options.focusResultField] : undefined
+          const [coreOk] = await Promise.all([loadCore({ focusItemId }), loadSessions()])
           setCoreNotice(successMessage)
           if (!coreOk) setCoreError('操作已提交，但工作台刷新失败。请稍后点击刷新。')
           return true
@@ -3104,7 +3201,7 @@ window.__ModuleLoader__.load({
             } catch (failed) {
               if (failed?.code !== 'stale_revision' || staleRetries >= 2) throw failed
               staleRetries += 1
-              const fresh = await request('/core/bootstrap')
+              const fresh = await request(coreBootstrapUrl())
               setCore(fresh)
               if (fresh?.version) setVersion(fresh.version)
               revision = fresh.revision
@@ -3128,7 +3225,7 @@ window.__ModuleLoader__.load({
           dependencies: [],
           risk: 'medium',
           requiresApproval: false,
-        }, '工作项已添加。')
+        }, '工作项已添加。', { focusResultField: 'workItemId' })
       }
 
       async function bindSeat(data) {
@@ -3205,7 +3302,18 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         void load()
-        void loadCore()
+        const pending = consumeWorkbenchRequest()
+        if (pending?.itemId) {
+          setTab('workbench')
+          setFocusWorkItemId(pending.itemId)
+          setFocusLoading(true)
+          void loadCore({ focusItemId: pending.itemId, quiet: true }).then(ok => {
+            setFocusLoading(false)
+            if (!ok) setFocusWorkItemId(null)
+          })
+        } else {
+          void loadCore()
+        }
         void loadSessions()
         void checkUpdate(false)
       }, [])
@@ -3213,11 +3321,16 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const listener = request => {
           setTab('workbench')
-          if (request?.itemId) setFocusWorkItemId(request.itemId)
+          if (request?.itemId) {
+            setFocusWorkItemId(request.itemId)
+            setFocusLoading(true)
+            void loadCore({ focusItemId: request.itemId, quiet: true }).then(ok => {
+              setFocusLoading(false)
+              if (!ok) setFocusWorkItemId(null)
+            })
+          }
         }
         workbenchRequestListeners.add(listener)
-        const pending = consumeWorkbenchRequest()
-        if (pending) listener(pending)
         return () => { workbenchRequestListeners.delete(listener) }
       }, [])
 
@@ -3385,8 +3498,10 @@ window.__ModuleLoader__.load({
                 onSetAssignmentMode: setAssignmentMode,
                 onUpdateSeat: updateSeat,
                 onResolveException: resolveException,
-                focusItemId: focusWorkItemId,
+                focusItemId: focusLoading ? null : focusWorkItemId,
                 onFocusHandled: () => setFocusWorkItemId(null),
+                onLoadMore: loadMoreCore,
+                loadingMore: coreLoadingMore,
               }))
           : tab === 'goals'
             ? h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },

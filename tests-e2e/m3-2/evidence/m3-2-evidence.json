@@ -1,0 +1,528 @@
+{
+  "generatedAt": "2027-01-01T05:56:00.178Z",
+  "config": {
+    "projectId": "project_scale",
+    "projectName": "容量压测项目",
+    "items": 2000,
+    "events": 100000,
+    "eventMaxEvents": 20000,
+    "eventMaxAgeDays": 0,
+    "at": "2027-02-01T00:00:00.000Z"
+  },
+  "checks": [
+    {
+      "name": "容量夹具生成 2000 工作项 / 100000 事件并在 80000 处压缩",
+      "passed": true,
+      "detail": "{\"items\":2000,\"events\":100000,\"baseSeq\":80000,\"retainedEvents\":20000,\"compactedEvents\":80000,\"fillerEvents\":97996,\"snapshotBytes\":1189341,\"persistedBytes\":6319641,\"baseSnapshotBytes\":1189340,\"retainedEventsBytes\":3940002}"
+    },
+    {
+      "name": "夹具能在 20 秒内完成构建",
+      "passed": true,
+      "detail": "3719"
+    },
+    {
+      "name": "从 80000 基线 + 20000 保留事件恢复项目",
+      "passed": true,
+      "detail": "{\"recoveryMs\":646}"
+    },
+    {
+      "name": "容量恢复时间目标 <= 10 秒",
+      "passed": true,
+      "detail": "646"
+    },
+    {
+      "name": "全量 bootstrap 载荷超过 200KB 且工作台有界视图低于 200KB",
+      "passed": true,
+      "detail": "{\"fullBootstrapBytes\":1190329,\"viewBytes\":33588,\"viewSnapshotBytes\":32063,\"viewMs\":16,\"secondViewMs\":3}"
+    },
+    {
+      "name": "有界视图首页 50 项、第二页 50 项，聚焦页包含目标工作项",
+      "passed": true,
+      "detail": "{\"first\":{\"view\":\"workbench\",\"limit\":50,\"total\":2000,\"returned\":50,\"offset\":0,\"hasMore\":true,\"nextCursor\":\"WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd\",\"focusItemId\":null,\"sort\":\"createdAt,id\"},\"second\":{\"view\":\"workbench\",\"limit\":50,\"total\":2000,\"returned\":50,\"offset\":50,\"hasMore\":true,\"nextCursor\":\"WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA5OSJd\",\"focusItemId\":null,\"sort\":\"createdAt,id\"},\"focus\":{\"view\":\"workbench\",\"limit\":50,\"total\":2000,\"returned\":50,\"offset\":1475,\"hasMore\":true,\"nextCursor\":\"WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMTUyNCJd\",\"focusItemId\":\"wi_01500\",\"sort\":\"createdAt,id\"}}"
+    },
+    {
+      "name": "状态轨与目标进度计数覆盖全部 2000 项",
+      "passed": true,
+      "detail": "{\"total\":2000,\"byState\":{\"ready\":2000},\"byObjective\":{\"objective_scale\":{\"total\":2000,\"done\":0}}}"
+    },
+    {
+      "name": "恢复后的项目数据在内存目标量级（heap < 40MB）",
+      "passed": true,
+      "detail": "{\"heapUsed\":18936920,\"rss\":154247168}"
+    },
+    {
+      "name": "崩溃注入 before-write 在存储写入边界被 SIGKILL",
+      "passed": true,
+      "detail": "{\"code\":null,\"signal\":\"SIGKILL\",\"stages\":[\"before-write\"],\"stderr\":\"\"}"
+    },
+    {
+      "name": "before-write 崩溃后文件保持旧状态",
+      "passed": true,
+      "detail": "{\"commitSeq\":100000,\"lastSeq\":100000,\"baseSeq\":80000,\"retainedEvents\":20000,\"compactedEvents\":80000,\"compactions\":1,\"items\":2000,\"newItemExists\":false,\"operationPresent\":false,\"operationCount\":0,\"contiguousEvents\":true,\"firstEventSeq\":80001,\"lastEventSeq\":100000,\"baseSnapshotDigestOk\":true,\"snapshotDigest\":\"sha256:fdf9b65fa79aeab4dba0b7e79d9a3107015a176d45324c5beeb2ce358d2cb364\",\"outbox\":0,\"timers\":0}"
+    },
+    {
+      "name": "before-write 崩溃后重试成功且只提交一次",
+      "passed": true,
+      "detail": "{\"result\":{\"operationId\":\"op_scale_crash\",\"revision\":100001,\"lastSeq\":100001,\"replayed\":false,\"eventIds\":[\"evt_d089f854805fc12f317552b8\"]},\"after\":{\"commitSeq\":100001,\"lastSeq\":100001,\"baseSeq\":80001,\"retainedEvents\":20000,\"compactedEvents\":80001,\"compactions\":2,\"items\":2001,\"newItemExists\":true,\"operationPresent\":true,\"operationCount\":1,\"contiguousEvents\":true,\"firstEventSeq\":80002,\"lastEventSeq\":100001,\"baseSnapshotDigestOk\":true,\"snapshotDigest\":\"sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2\",\"outbox\":0,\"timers\":0}}"
+    },
+    {
+      "name": "before-write 恢复 + 重试耗时低于 10 秒",
+      "passed": true,
+      "detail": "{\"openMs\":717,\"retryMs\":868}"
+    },
+    {
+      "name": "before-write 恢复后的投影摘要与其他崩溃点一致",
+      "passed": true,
+      "detail": "{\"digest\":\"sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2\"}"
+    },
+    {
+      "name": "崩溃注入 after-temp 在存储写入边界被 SIGKILL",
+      "passed": true,
+      "detail": "{\"code\":null,\"signal\":\"SIGKILL\",\"stages\":[\"after-temp\"],\"stderr\":\"\"}"
+    },
+    {
+      "name": "after-temp 崩溃后文件保持旧状态",
+      "passed": true,
+      "detail": "{\"commitSeq\":100000,\"lastSeq\":100000,\"baseSeq\":80000,\"retainedEvents\":20000,\"compactedEvents\":80000,\"compactions\":1,\"items\":2000,\"newItemExists\":false,\"operationPresent\":false,\"operationCount\":0,\"contiguousEvents\":true,\"firstEventSeq\":80001,\"lastEventSeq\":100000,\"baseSnapshotDigestOk\":true,\"snapshotDigest\":\"sha256:fdf9b65fa79aeab4dba0b7e79d9a3107015a176d45324c5beeb2ce358d2cb364\",\"outbox\":0,\"timers\":0}"
+    },
+    {
+      "name": "after-temp 崩溃后重试成功且只提交一次",
+      "passed": true,
+      "detail": "{\"result\":{\"operationId\":\"op_scale_crash\",\"revision\":100001,\"lastSeq\":100001,\"replayed\":false,\"eventIds\":[\"evt_d089f854805fc12f317552b8\"]},\"after\":{\"commitSeq\":100001,\"lastSeq\":100001,\"baseSeq\":80001,\"retainedEvents\":20000,\"compactedEvents\":80001,\"compactions\":2,\"items\":2001,\"newItemExists\":true,\"operationPresent\":true,\"operationCount\":1,\"contiguousEvents\":true,\"firstEventSeq\":80002,\"lastEventSeq\":100001,\"baseSnapshotDigestOk\":true,\"snapshotDigest\":\"sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2\",\"outbox\":0,\"timers\":0}}"
+    },
+    {
+      "name": "after-temp 恢复 + 重试耗时低于 10 秒",
+      "passed": true,
+      "detail": "{\"openMs\":722,\"retryMs\":867}"
+    },
+    {
+      "name": "after-temp 恢复后的投影摘要与其他崩溃点一致",
+      "passed": true,
+      "detail": "{\"digest\":\"sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2\"}"
+    },
+    {
+      "name": "崩溃注入 after-rename 在存储写入边界被 SIGKILL",
+      "passed": true,
+      "detail": "{\"code\":null,\"signal\":\"SIGKILL\",\"stages\":[\"after-rename\"],\"stderr\":\"\"}"
+    },
+    {
+      "name": "after-rename 崩溃后文件已是新状态",
+      "passed": true,
+      "detail": "{\"commitSeq\":100001,\"lastSeq\":100001,\"baseSeq\":80001,\"retainedEvents\":20000,\"compactedEvents\":80001,\"compactions\":2,\"items\":2001,\"newItemExists\":true,\"operationPresent\":true,\"operationCount\":1,\"contiguousEvents\":true,\"firstEventSeq\":80002,\"lastEventSeq\":100001,\"baseSnapshotDigestOk\":true,\"snapshotDigest\":\"sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2\",\"outbox\":0,\"timers\":0}"
+    },
+    {
+      "name": "after-rename 幂等重试返回原回执且不重复",
+      "passed": true,
+      "detail": "{\"result\":{\"operationId\":\"op_scale_crash\",\"revision\":100001,\"lastSeq\":100001,\"replayed\":true,\"eventIds\":[\"evt_d089f854805fc12f317552b8\"]},\"after\":{\"commitSeq\":100001,\"lastSeq\":100001,\"baseSeq\":80001,\"retainedEvents\":20000,\"compactedEvents\":80001,\"compactions\":2,\"items\":2001,\"newItemExists\":true,\"operationPresent\":true,\"operationCount\":1,\"contiguousEvents\":true,\"firstEventSeq\":80002,\"lastEventSeq\":100001,\"baseSnapshotDigestOk\":true,\"snapshotDigest\":\"sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2\",\"outbox\":0,\"timers\":0}}"
+    },
+    {
+      "name": "after-rename 恢复 + 重试耗时低于 10 秒",
+      "passed": true,
+      "detail": "{\"openMs\":733,\"retryMs\":1}"
+    },
+    {
+      "name": "after-rename 恢复后的投影摘要与其他崩溃点一致",
+      "passed": true,
+      "detail": "{\"digest\":\"sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2\"}"
+    },
+    {
+      "name": "8 个并发 owner 命令串行提交且全部成功",
+      "passed": true,
+      "detail": "{\"results\":[{\"index\":0,\"operationId\":\"op_scale_conc_0\",\"itemId\":\"wi_conc_00\",\"attempts\":1,\"revision\":100001,\"replayed\":false},{\"index\":1,\"operationId\":\"op_scale_conc_1\",\"itemId\":\"wi_conc_01\",\"attempts\":2,\"revision\":100002,\"replayed\":false},{\"index\":2,\"operationId\":\"op_scale_conc_2\",\"itemId\":\"wi_conc_02\",\"attempts\":3,\"revision\":100003,\"replayed\":false},{\"index\":3,\"operationId\":\"op_scale_conc_3\",\"itemId\":\"wi_conc_03\",\"attempts\":4,\"revision\":100004,\"replayed\":false},{\"index\":4,\"operationId\":\"op_scale_conc_4\",\"itemId\":\"wi_conc_04\",\"attempts\":5,\"revision\":100005,\"replayed\":false},{\"index\":5,\"operationId\":\"op_scale_conc_5\",\"itemId\":\"wi_conc_05\",\"attempts\":6,\"revision\":100006,\"replayed\":false},{\"index\":6,\"operationId\":\"op_scale_conc_6\",\"itemId\":\"wi_conc_06\",\"attempts\":7,\"revision\":100007,\"replayed\":false},{\"index\":7,\"operationId\":\"op_scale_conc_7\",\"itemId\":\"wi_conc_07\",\"attempts\":8,\"revision\":100008,\"replayed\":false}],\"opCounts\":{\"op_scale_conc_0\":1,\"op_scale_conc_1\":1,\"op_scale_conc_2\":1,\"op_scale_conc_3\":1,\"op_scale_conc_4\":1,\"op_scale_conc_5\":1,\"op_scale_conc_6\":1,\"op_scale_conc_7\":1},\"commitSeq\":100008}"
+    },
+    {
+      "name": "并发提交后事件序列连续、基线摘要有效、保留上限保持",
+      "passed": true,
+      "detail": "{\"baseSeq\":80008,\"retained\":20000,\"baseDigestOk\":true}"
+    },
+    {
+      "name": "并发演练恢复耗时低于 10 秒",
+      "passed": true,
+      "detail": "{\"concurrentOpenMs\":656,\"concurrentMs\":6472}"
+    },
+    {
+      "name": "2000 工作项 / 100k 事件规模下从基线重放重建读模型",
+      "passed": true,
+      "detail": "{\"rebuildMs\":845,\"changed\":false,\"baseSeq\":80000,\"eventsReplayed\":20000,\"digest\":\"sha256:fdf9b65fa79aeab4dba0b7e79d9a3107015a176d45324c5beeb2ce358d2cb364\"}"
+    }
+  ],
+  "metrics": {
+    "fixture": {
+      "buildMs": 3719,
+      "items": 2000,
+      "events": 100000,
+      "baseSeq": 80000,
+      "retainedEvents": 20000,
+      "compactedEvents": 80000,
+      "fillerEvents": 97996,
+      "snapshotBytes": 1189341,
+      "persistedBytes": 6319641,
+      "baseSnapshotBytes": 1189340,
+      "retainedEventsBytes": 3940002,
+      "baseRevision": 100000,
+      "baseDigest": "sha256:fdf9b65fa79aeab4dba0b7e79d9a3107015a176d45324c5beeb2ce358d2cb364",
+      "baseFileBytes": 6319641
+    },
+    "bootstrap": {
+      "fullBootstrapBytes": 1190329,
+      "viewBytes": 33588,
+      "viewSnapshotBytes": 32063,
+      "viewMs": 16,
+      "secondViewMs": 3,
+      "recoveryMs": 646,
+      "baseFileBytes": 6319641,
+      "firstPage": {
+        "view": "workbench",
+        "limit": 50,
+        "total": 2000,
+        "returned": 50,
+        "offset": 0,
+        "hasMore": true,
+        "nextCursor": "WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA0OSJd",
+        "focusItemId": null,
+        "sort": "createdAt,id"
+      },
+      "secondPage": {
+        "view": "workbench",
+        "limit": 50,
+        "total": 2000,
+        "returned": 50,
+        "offset": 50,
+        "hasMore": true,
+        "nextCursor": "WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMDA5OSJd",
+        "focusItemId": null,
+        "sort": "createdAt,id"
+      },
+      "focusPage": {
+        "view": "workbench",
+        "limit": 50,
+        "total": 2000,
+        "returned": 50,
+        "offset": 1475,
+        "hasMore": true,
+        "nextCursor": "WyIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ3aV8wMTUyNCJd",
+        "focusItemId": "wi_01500",
+        "sort": "createdAt,id"
+      },
+      "counts": {
+        "objectives": 1,
+        "workItems": {
+          "total": 2000,
+          "byState": {
+            "ready": 2000
+          },
+          "byObjective": {
+            "objective_scale": {
+              "total": 2000,
+              "done": 0
+            }
+          }
+        },
+        "runs": {
+          "total": 0,
+          "active": 0,
+          "activeBySeat": {},
+          "shown": 0
+        },
+        "exceptions": {
+          "open": 0
+        },
+        "outbox": {
+          "pending": 0,
+          "inflight": 0,
+          "failed": 0,
+          "done": 0,
+          "total": 0
+        },
+        "timers": {
+          "total": 0,
+          "active": 0
+        },
+        "pendingDelivery": 0
+      }
+    },
+    "memory": {
+      "scenario": "memory",
+      "openMs": 717,
+      "heapUsed": 18936920,
+      "heapTotal": 89657344,
+      "rss": 154247168,
+      "external": 2928222,
+      "items": 2000,
+      "retainedEvents": 20000,
+      "baseSeq": 80000
+    },
+    "crash": [
+      {
+        "stage": "before-write",
+        "marker": [
+          "before-write"
+        ],
+        "openMs": 717,
+        "retryMs": 868,
+        "result": {
+          "operationId": "op_scale_crash",
+          "revision": 100001,
+          "lastSeq": 100001,
+          "replayed": false,
+          "eventIds": [
+            "evt_d089f854805fc12f317552b8"
+          ]
+        },
+        "before": {
+          "commitSeq": 100000,
+          "lastSeq": 100000,
+          "baseSeq": 80000,
+          "retainedEvents": 20000,
+          "compactedEvents": 80000,
+          "compactions": 1,
+          "items": 2000,
+          "newItemExists": false,
+          "operationPresent": false,
+          "operationCount": 0,
+          "contiguousEvents": true,
+          "firstEventSeq": 80001,
+          "lastEventSeq": 100000,
+          "baseSnapshotDigestOk": true,
+          "snapshotDigest": "sha256:fdf9b65fa79aeab4dba0b7e79d9a3107015a176d45324c5beeb2ce358d2cb364",
+          "outbox": 0,
+          "timers": 0
+        },
+        "after": {
+          "commitSeq": 100001,
+          "lastSeq": 100001,
+          "baseSeq": 80001,
+          "retainedEvents": 20000,
+          "compactedEvents": 80001,
+          "compactions": 2,
+          "items": 2001,
+          "newItemExists": true,
+          "operationPresent": true,
+          "operationCount": 1,
+          "contiguousEvents": true,
+          "firstEventSeq": 80002,
+          "lastEventSeq": 100001,
+          "baseSnapshotDigestOk": true,
+          "snapshotDigest": "sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2",
+          "outbox": 0,
+          "timers": 0
+        }
+      },
+      {
+        "stage": "after-temp",
+        "marker": [
+          "after-temp"
+        ],
+        "openMs": 722,
+        "retryMs": 867,
+        "result": {
+          "operationId": "op_scale_crash",
+          "revision": 100001,
+          "lastSeq": 100001,
+          "replayed": false,
+          "eventIds": [
+            "evt_d089f854805fc12f317552b8"
+          ]
+        },
+        "before": {
+          "commitSeq": 100000,
+          "lastSeq": 100000,
+          "baseSeq": 80000,
+          "retainedEvents": 20000,
+          "compactedEvents": 80000,
+          "compactions": 1,
+          "items": 2000,
+          "newItemExists": false,
+          "operationPresent": false,
+          "operationCount": 0,
+          "contiguousEvents": true,
+          "firstEventSeq": 80001,
+          "lastEventSeq": 100000,
+          "baseSnapshotDigestOk": true,
+          "snapshotDigest": "sha256:fdf9b65fa79aeab4dba0b7e79d9a3107015a176d45324c5beeb2ce358d2cb364",
+          "outbox": 0,
+          "timers": 0
+        },
+        "after": {
+          "commitSeq": 100001,
+          "lastSeq": 100001,
+          "baseSeq": 80001,
+          "retainedEvents": 20000,
+          "compactedEvents": 80001,
+          "compactions": 2,
+          "items": 2001,
+          "newItemExists": true,
+          "operationPresent": true,
+          "operationCount": 1,
+          "contiguousEvents": true,
+          "firstEventSeq": 80002,
+          "lastEventSeq": 100001,
+          "baseSnapshotDigestOk": true,
+          "snapshotDigest": "sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2",
+          "outbox": 0,
+          "timers": 0
+        }
+      },
+      {
+        "stage": "after-rename",
+        "marker": [
+          "after-rename"
+        ],
+        "openMs": 733,
+        "retryMs": 1,
+        "result": {
+          "operationId": "op_scale_crash",
+          "revision": 100001,
+          "lastSeq": 100001,
+          "replayed": true,
+          "eventIds": [
+            "evt_d089f854805fc12f317552b8"
+          ]
+        },
+        "before": {
+          "commitSeq": 100001,
+          "lastSeq": 100001,
+          "baseSeq": 80001,
+          "retainedEvents": 20000,
+          "compactedEvents": 80001,
+          "compactions": 2,
+          "items": 2001,
+          "newItemExists": true,
+          "operationPresent": true,
+          "operationCount": 1,
+          "contiguousEvents": true,
+          "firstEventSeq": 80002,
+          "lastEventSeq": 100001,
+          "baseSnapshotDigestOk": true,
+          "snapshotDigest": "sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2",
+          "outbox": 0,
+          "timers": 0
+        },
+        "after": {
+          "commitSeq": 100001,
+          "lastSeq": 100001,
+          "baseSeq": 80001,
+          "retainedEvents": 20000,
+          "compactedEvents": 80001,
+          "compactions": 2,
+          "items": 2001,
+          "newItemExists": true,
+          "operationPresent": true,
+          "operationCount": 1,
+          "contiguousEvents": true,
+          "firstEventSeq": 80002,
+          "lastEventSeq": 100001,
+          "baseSnapshotDigestOk": true,
+          "snapshotDigest": "sha256:1c772e501dab7f5e939ea97c0a3278ac83e60938cc1c9796041bce6a21c1f4f2",
+          "outbox": 0,
+          "timers": 0
+        }
+      }
+    ],
+    "concurrency": {
+      "workers": 8,
+      "openMs": 656,
+      "totalMs": 6472,
+      "attempts": 36,
+      "maxAttempts": 8,
+      "results": [
+        {
+          "index": 0,
+          "operationId": "op_scale_conc_0",
+          "itemId": "wi_conc_00",
+          "attempts": 1,
+          "revision": 100001,
+          "replayed": false
+        },
+        {
+          "index": 1,
+          "operationId": "op_scale_conc_1",
+          "itemId": "wi_conc_01",
+          "attempts": 2,
+          "revision": 100002,
+          "replayed": false
+        },
+        {
+          "index": 2,
+          "operationId": "op_scale_conc_2",
+          "itemId": "wi_conc_02",
+          "attempts": 3,
+          "revision": 100003,
+          "replayed": false
+        },
+        {
+          "index": 3,
+          "operationId": "op_scale_conc_3",
+          "itemId": "wi_conc_03",
+          "attempts": 4,
+          "revision": 100004,
+          "replayed": false
+        },
+        {
+          "index": 4,
+          "operationId": "op_scale_conc_4",
+          "itemId": "wi_conc_04",
+          "attempts": 5,
+          "revision": 100005,
+          "replayed": false
+        },
+        {
+          "index": 5,
+          "operationId": "op_scale_conc_5",
+          "itemId": "wi_conc_05",
+          "attempts": 6,
+          "revision": 100006,
+          "replayed": false
+        },
+        {
+          "index": 6,
+          "operationId": "op_scale_conc_6",
+          "itemId": "wi_conc_06",
+          "attempts": 7,
+          "revision": 100007,
+          "replayed": false
+        },
+        {
+          "index": 7,
+          "operationId": "op_scale_conc_7",
+          "itemId": "wi_conc_07",
+          "attempts": 8,
+          "revision": 100008,
+          "replayed": false
+        }
+      ],
+      "opCounts": {
+        "op_scale_conc_0": 1,
+        "op_scale_conc_1": 1,
+        "op_scale_conc_2": 1,
+        "op_scale_conc_3": 1,
+        "op_scale_conc_4": 1,
+        "op_scale_conc_5": 1,
+        "op_scale_conc_6": 1,
+        "op_scale_conc_7": 1
+      },
+      "commitSeq": 100008,
+      "lastSeq": 100008,
+      "items": 2008,
+      "baseSeq": 80008,
+      "retainedEvents": 20000,
+      "compactedEvents": 80008,
+      "contiguousEvents": true,
+      "snapshotDigest": "sha256:f60047f06042415bf2b2319e60e630b93b9fdf49fbaa84d031d54f0d864ce77b"
+    },
+    "readModel": {
+      "rebuildMs": 845,
+      "changed": false,
+      "baseSeq": 80000,
+      "eventsReplayed": 20000,
+      "digest": "sha256:fdf9b65fa79aeab4dba0b7e79d9a3107015a176d45324c5beeb2ce358d2cb364"
+    }
+  },
+  "error": null,
+  "finishedAt": "2027-01-01T05:56:23.177Z",
+  "summary": {
+    "total": 27,
+    "passed": 27,
+    "failed": 0
+  }
+}

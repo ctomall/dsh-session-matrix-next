@@ -1,6 +1,6 @@
 # 工作台界面动效与 unslop 记录
 
-按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨，M3-1 按 `原型图-v6` 对齐设置页与诊断页。
+按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨，M3-1 按 `原型图-v6` 对齐设置页与诊断页，M3-2 在既有工作台内加入有界分页与加载更多（不新增页面）。
 
 实现时间：2027-01-01（Asia/Shanghai，UTC+8）  
 环境：DSH `0.4.0-alpha.1`、隔离 `DSH_HOME`、自定义 web profile `next-m05`。  
@@ -570,3 +570,30 @@
 3. 修复过程中确认的布局：桌面导航列 188px 下“策略与自动化”+ 元信息“推进中”不再换行；诊断摘要卡桌面 5 列、≤640px 2 列且第 5 张跨两列；双卡在 ≤640px 堆叠为单列。
 4. 页面无 pageerror、无 console error。
 5. 截图：`settings-m3-1-strategy.png`、`settings-m3-1-retention.png`、`settings-m3-1-diagnostics.png`、`settings-m3-1-maintenance.png`、`settings-m3-1-mobile-strategy.png`、`settings-m3-1-mobile.png`、`settings-m3-1-after-restart.png`。完整记录见 [VERIFICATION-M3-1.md](VERIFICATION-M3-1.md)。
+
+
+## M3-2 容量分页与既有页面约束（2027-01-01）
+
+本轮不新增页面、导航或视觉方向；遵循“优先使用原型页面、禁止自行设计新页面”的约束。2000 工作项/1e5 事件的首屏预算通过服务端有界视图与工作台内分页解决，没有为性能另做仪表盘或新页面。
+
+### 交互与布局
+
+- 工作台首屏只渲染当前页 50 个工作项；目标卡片进度、状态轨总数、运行/投递计数使用服务端全量计数，因此不会把“当前已加载 50 项”误显示成项目总数。
+- 现有目标卡片列表末尾追加一个 `.smn-wb-more` 区域：左侧沿用 `.smn-btn` 的“加载更多工作项”，右侧 12px secondary 文案“已显示 50 / 2000 个工作项”；加载后追加下一页并更新文案；全部加载后该区域隐藏。
+- 新增工作项后，客户端读取命令返回的 `workItemId` 并自动加载包含该工作项的页面；后端聚焦页把工作项放在页面中部，末页向末尾对齐，避免新建项单独成页。
+- 设置诊断页的工作项筛选通过诊断接口的 `includeOptions=1` 取得全量选项，不受工作台分页影响。
+- 未新增页签、弹窗、抽屉或路由；未改变 1440/390px 的既有工作台、设置页和移动端分组结构。
+
+### 三行 token 契约（M3-2 增量）
+
+- **Palette.** 不新增颜色；`.smn-wb-more` 使用既有 `--dsw-alias-border-l2`（虚线边框）、`--dsw-alias-bg-layer-1` 与 `--dsw-alias-label-secondary`。
+- **Type.** 不新增字号；提示保持 12px，按钮沿用既有 13px/500。
+- **Spacing / Motion.** 4px 网格；分页区 12px 内边距、12px 圆角；不新增动画、关键帧或过渡，加载更多只做列表追加与文案更新，不重播 `.smn-wb-body` 进入动画，`prefers-reduced-motion` 既有规则不变。
+
+### 验收总结（M3-2 UI）
+
+1. 真实 DSH 首屏（2000 项）：请求 `?view=workbench&itemLimit=50` 响应 33,690 字节（<200KB），点击插件到工作台可见 162ms（试跑 389ms）；首屏 50 行，状态轨“2000 项”，目标进度“0 / 2000 完成”。
+2. 加载更多：100 行，“已显示 100 / 2000 个工作项”；第二页请求带游标且 33,701 字节。
+3. 大规模项目新增工作项：1905ms 内提交并定位到新项所在页（50 行上下文），状态轨/进度变为 2001。
+4. 390px：首屏 50 行、分组计数 0/2001、按钮高度 44px、加载更多后 100 行、无横向溢出。
+5. 页面无 pageerror/console error。完整记录见 [VERIFICATION-M3-2.md](VERIFICATION-M3-2.md)，截图 `workbench-m3-2-first-screen.png`、`workbench-m3-2-load-more.png`、`workbench-m3-2-after-create.png`、`workbench-m3-2-mobile.png`、`workbench-m3-2-mobile-more.png`。

@@ -53,8 +53,10 @@ const owner = { principal: { kind: 'owner' } }
 
 test('core routes expose owner-only bootstrap, sessions and commands', async () => {
   const commands = []
+  const bootstrapCalls = []
   const engine = {
-    async bootstrap() {
+    async bootstrap(options) {
+      bootstrapCalls.push(options ?? null)
       return {
         project: { id: 'project_1', name: '项目' },
         revision: 3,
@@ -85,6 +87,12 @@ test('core routes expose owner-only bootstrap, sessions and commands', async () 
   assert.equal(bootstrapResponse.status, 200)
   assert.equal(bootstrapResponse.json().data.version, '0.1.1')
   assert.equal(bootstrapResponse.json().data.revision, 3)
+  assert.equal(bootstrapCalls[0], null)
+
+  const workbenchResponse = new MockResponse()
+  await http.handle(getRequest('/core/bootstrap?view=workbench&itemLimit=50&itemCursor=cursor_1&focusItemId=wi_1'), workbenchResponse, owner)
+  assert.equal(workbenchResponse.status, 200)
+  assert.deepEqual(bootstrapCalls[1], { view: 'workbench', itemLimit: '50', itemCursor: 'cursor_1', focusItemId: 'wi_1' })
 
   const sessionsResponse = new MockResponse()
   await http.handle(getRequest('/core/sessions'), sessionsResponse, owner)
@@ -105,6 +113,10 @@ test('core routes expose owner-only bootstrap, sessions and commands', async () 
   const diagnosticsAllResponse = new MockResponse()
   await http.handle(getRequest('/core/diagnostics'), diagnosticsAllResponse, owner)
   assert.deepEqual(diagnosticsAllResponse.json().data.filter, { itemId: null })
+
+  const diagnosticsOptionsResponse = new MockResponse()
+  await http.handle(getRequest('/core/diagnostics?includeOptions=1'), diagnosticsOptionsResponse, owner)
+  assert.deepEqual(diagnosticsOptionsResponse.json().data.filter, { itemId: null, includeOptions: true })
 
   const command = {
     type: 'objective.create',

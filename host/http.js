@@ -187,7 +187,19 @@ export class MatrixNextHttp {
           return
         }
         if (request.method === 'GET' && path === '/core/bootstrap') {
-          const data = await this.engine.bootstrap()
+          const view = url.searchParams.get('view')
+          const itemLimit = url.searchParams.get('itemLimit')
+          const itemCursor = url.searchParams.get('itemCursor')
+          const focusItemId = url.searchParams.get('focusItemId')
+          const hasQuery = view !== null || itemLimit !== null || itemCursor !== null || focusItemId !== null
+          const data = hasQuery
+            ? await this.engine.bootstrap({
+                ...(view === null || view === '' ? {} : { view }),
+                ...(itemLimit === null || itemLimit === '' ? {} : { itemLimit }),
+                ...(itemCursor === null || itemCursor === '' ? {} : { itemCursor }),
+                ...(focusItemId === null || focusItemId === '' ? {} : { focusItemId }),
+              })
+            : await this.engine.bootstrap()
           sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
           return
         }
@@ -203,9 +215,11 @@ export class MatrixNextHttp {
         if (request.method === 'GET' && path === '/core/diagnostics') {
           const itemId = url.searchParams.get('itemId')
           const rawLimit = url.searchParams.get('limit')
+          const includeOptions = url.searchParams.get('includeOptions') === '1'
           const data = await this.engine.diagnostics({
             itemId: itemId === null || itemId === '' ? null : itemId,
             limit: rawLimit === null || rawLimit === '' ? undefined : Number(rawLimit),
+            ...(includeOptions ? { includeOptions: true } : {}),
           })
           sendJson(response, 200, { ok: true, data })
           return

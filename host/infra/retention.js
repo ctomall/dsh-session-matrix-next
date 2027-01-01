@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { applyEvent, createEmptyState } from '../domain/model.js'
+import { applyEventsInPlace, createEmptyState } from '../domain/model.js'
 
 export const DEFAULT_RETENTION_POLICY = Object.freeze({
   eventMaxAgeDays: 30,
@@ -50,8 +50,8 @@ export function normalizeRetentionPolicy(policyRetention) {
 }
 
 export function replayFrom(baseSnapshot, events) {
-  let state = structuredClone(baseSnapshot)
-  for (const event of events) state = applyEvent(state, event)
+  const state = structuredClone(baseSnapshot)
+  applyEventsInPlace(state, events)
   return state
 }
 
