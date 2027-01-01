@@ -2,6 +2,7 @@
 
 ## Unreleased (main)
 
+- 完成 M3-6 发布/回滚演练与 GitHub 更新链路回归：遵守“不创建新 Release、不改动生产 profile”约束，公开版本仍为 v0.1.1；真实 GitHub 清单 v0.1.0→v0.1.1 一键升级、当前 main 固定 commit 多项目数据、临时分支 commit（0.1.2-m36.1）经本地清单升级、回滚 v0.1.1、重装 main 恢复与发布 dry-run 共 22/22 检查通过（隔离 `next-m36`、真实 Chromium；两次升级均由面板按钮触发并返回 `applied`；无 pageerror/console error）；新增 `docs/RELEASE.md` 发布/升级/回滚手册、`docs/VERIFICATION-M3-6.md` 与 `tests-e2e/m3-6/` 脚本/证据/截图；`pnpm test` 177 项通过（未改产品代码），`pnpm run check` 通过；候选分支与 worktree 已删除；未执行 `gh release create`，生产 profile `package.json` 的 sha256 前后一致。
 - 完成 M0-1 至 M0-5 基座：纯领域 reducer、项目级单键提交批次、单写者 Actor 与命令幂等、DSH 存储/会话/工具/上下文用量适配层，以及真实 DSH 存储域上的 owner-only Owner API。
 - 完成 M0-6 崩溃注入与恢复验证：真实子进程 `SIGKILL` 在提交前、临时文件写后、rename 后三个边界注入，验证 Actor 命令回执、outbox 与定时器批次全有或全无，重试幂等；共 43 项测试通过。记录见 `docs/VERIFICATION-M0-6.md`。
 - 完成 M0-7 插件生命周期验证：GitHub 固定 commit 安装、真实 DSH 加载与最小集成、进程重启、插件管理器禁用/启用、经 `pluginManager.updateBundle` 与 HMR 的测试版本热更新、卸载清理；工作台数据按设计保留。同时更新插件管理器展示描述，使其覆盖当前工作台。记录见 `docs/VERIFICATION-M0-7.md`。

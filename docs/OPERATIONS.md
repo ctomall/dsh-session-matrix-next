@@ -1,6 +1,6 @@
 # 长期运行与多项目运维手册（M3-5）
 
-本手册面向在单个 DSH Host、单个 owner 下长期运行 `dsh-session-matrix-next` 的部署。v1 不包含多 Host 高可用、多租户、跨项目共享任务或跨项目统一并发调度；这些能力的边界见文末。
+本手册面向在单个 DSH Host、单个 owner 下长期运行 `dsh-session-matrix-next` 的部署。v1 不包含多 Host 高可用、多租户、跨项目共享任务或跨项目统一并发调度；这些能力的边界见文末。发布、升级、回滚与不创建 Release 的演练步骤见 [RELEASE.md](RELEASE.md)。
 
 ## 1. 运行前提与拓扑
 
@@ -60,7 +60,7 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 
 - **每班次/每日**：检查各项目 `schedule`、异常收件箱、`outbox.failed`、`timers.overdue`、`dataVersion.mode`；查看 `hub.sessionDirectory.conflicts`；确认 DSH 进程存活。
 - **每周**：检查日志文件大小并轮转；检查保留策略是否仍符合事件量；运行 `diagnostics.reconcile`（必要时）与 `retention.refresh`（需要立即压缩时）；对 `DSH_HOME/sessions` 与 `storages` 做完整备份。
-- **变更前/升级前**：暂停相关项目或确认在途运行可控；按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 备份并记录 revision/lastSeq、策略与暂停状态；按 M3-6 的发布/回滚流程执行。
+- **变更前/升级前**：暂停相关项目或确认在途运行可控；按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 备份并记录 revision/lastSeq、策略与暂停状态；按 [RELEASE.md](RELEASE.md) 的发布/回滚流程执行。
 - **长期归档**：事件保留默认 30 天 / 20000 条；超限事件折叠为基线快照与摘要。运行指标和 Actor/日志缓冲是派生统计，重启归零，不作为审计账本；审计以事件与迁移记录为准。
 
 ## 5. 常见故障处理
@@ -90,8 +90,8 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 ## 7. 备份、升级与回滚
 
 - 备份：停止或低峰时复制 `DSH_HOME/sessions` 与 `DSH_HOME/storages`，并记录 DSH/插件版本、项目列表、每项目 revision/lastSeq、策略与暂停状态。
-- 升级：使用 M3-6 验证的固定 commit / GitHub Release 流程；启动后检查 `projects`、`diagnostics.dataVersion`、`hub` 目录摘要与异常收件箱。
-- 回滚：优先按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 的迁移回滚/DSH_HOME 备份流程；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 是辅助目录，旧版本插件忽略它们；回到 M3-5 时会按项目席位重新对账。
+- 升级：使用 [RELEASE.md](RELEASE.md) 中 M3-6 验证的固定 commit / GitHub Release 流程；启动后检查 `projects`、`diagnostics.dataVersion`、`hub` 目录摘要与异常收件箱。
+- 回滚：插件版本回滚（固定 commit 切换）与数据版本回滚（[DATA-VERSIONING.md](DATA-VERSIONING.md) 的 `data.rollback` / `DSH_HOME` 备份）按 [RELEASE.md](RELEASE.md) 区分处理；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 是辅助目录，旧版本插件忽略它们；回到 M3-5 时会按项目席位重新对账。
 - 恢复后验证：项目列表、项目聚合 revision/lastSeq、策略/暂停、工作项/异常、会话绑定与工具路由。
 
 ## 8. 明确限制
