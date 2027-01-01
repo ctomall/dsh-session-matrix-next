@@ -83,7 +83,7 @@ async function addConstraint(engine, constraint) {
   return result.data.constraintId
 }
 
-async function createItem(engine, objectiveId, title) {
+async function createItem(engine, objectiveId, title, overrides = {}) {
   return await submit(engine, 'workItem.create', {
     objectiveId,
     title,
@@ -94,6 +94,7 @@ async function createItem(engine, objectiveId, title) {
     dependencies: [],
     risk: 'medium',
     requiresApproval: false,
+    ...overrides,
   })
 }
 
@@ -291,6 +292,90 @@ test('run snapshots keep constraints stable while new runs use the updated versi
     assert.equal(newRead.workOrder.constraints[0].reviewRequired, true)
     const text = JSON.stringify(newRead.workOrder)
     assert.match(text, /Second wording/)
+  } finally {
+    await cleanup(context)
+  }
+})
+
+test('taskType scope filters work-order constraints', async () => {
+  const context = await setup()
+  const { engine, execSession, objectiveId } = context
+  try {
+    await addConstraint(engine, {
+      type: 'guideline',
+      title: 'Deploy checklist',
+      description: 'Applies only to deploy tasks.',
+      scope: { roles: ['backend'], taskTypes: ['deploy'] },
+      reviewRequired: false,
+    })
+    const deploy = await createItem(engine, objectiveId, 'Deploy item', { taskType: 'deploy' })
+    const refactor = await createItem(engine, objectiveId, 'Refactor item', { taskType: 'refactor' })
+    const untyped = await createItem(engine, objectiveId, 'Untyped item')
+    for (const [item, seq] of [[deploy, 1], [refactor, 2], [untyped, 3]]) {
+      const runId = item.data.autoAssignments?.[0]?.runId
+      assert.ok(runId)
+      await deliver(engine, runId, seq)
+    }
+    const readOf = async item => await engine.agentWorkRead(
+      execSession.sessionId,
+      item.data.autoAssignments[0].runId,
+    )
+    const deployRead = await readOf(deploy)
+    const refactorRead = await readOf(refactor)
+    const untypedRead = await readOf(untyped)
+    assert.equal(deployRead.workOrder.constraints.some(constraint => constraint.title === 'Deploy checklist'), true)
+    assert.equal(refactorRead.workOrder.constraints.some(constraint => constraint.title === 'Deploy checklist'), false)
+    assert.equal(untypedRead.workOrder.constraints.some(constraint => constraint.title === 'Deploy checklist'), false)
+    assert.equal(deployRead.workOrder.taskType, 'deploy')
+    const view = await engine.bootstrap()
+    assert.equal(view.snapshot.workItems[deploy.data.workItemId].taskType, 'deploy')
+    assert.equal(view.snapshot.workItems[refactor.data.workItemId].taskType, 'refactor')
+    assert.equal(view.snapshot.workItems[untyped.data.workItemId].taskType, null)
+  } finally {
+    await cleanup(context)
+  }
+})
+
+test('deny scope actions, paths and active task type guard tool calls', async () => {
+  const context = await setup()
+  const { engine, execSession, objectiveId } = context
+  try {
+    await addConstraint(engine, {
+      type: 'deny',
+      title: 'Scoped deploy deny',
+      description: 'Only deploy tasks may not write secrets with write/apply tools.',
+      scope: {
+        roles: ['backend'],
+        actions: ['write', 'apply_*'],
+        paths: ['secrets/*'],
+        taskTypes: ['deploy'],
+      },
+      tool: '*',
+      argument: 'path',
+      pattern: '*',
+    })
+    await createItem(engine, objectiveId, 'Refactor item', { taskType: 'refactor' })
+    assert.equal(engine.toolGuardDenial(execSession.sessionId, {
+      name: 'write',
+      arguments: { file_path: 'secrets/key.txt' },
+    }), undefined)
+    await createItem(engine, objectiveId, 'Deploy item', { taskType: 'deploy' })
+    assert.match(engine.toolGuardDenial(execSession.sessionId, {
+      name: 'write',
+      arguments: { file_path: 'secrets/key.txt' },
+    }), /Scoped deploy deny/)
+    assert.match(engine.toolGuardDenial(execSession.sessionId, {
+      name: 'apply_patch',
+      arguments: { file_path: 'secrets/key.txt' },
+    }), /Scoped deploy deny/)
+    assert.equal(engine.toolGuardDenial(execSession.sessionId, {
+      name: 'read',
+      arguments: { file_path: 'secrets/key.txt' },
+    }), undefined)
+    assert.equal(engine.toolGuardDenial(execSession.sessionId, {
+      name: 'write',
+      arguments: { file_path: 'src/app.js' },
+    }), undefined)
   } finally {
     await cleanup(context)
   }

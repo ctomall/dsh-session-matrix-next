@@ -126,6 +126,7 @@ export function buildWorkOrder({
     deadline,
     expectedToolProtocol: expectedToolFor(run),
     requiredRole: workItem.requiredRole ?? null,
+    taskType: workItem.taskType ?? null,
     requiredCapabilities: Array.isArray(workItem.requiredCapabilities)
       ? [...workItem.requiredCapabilities]
       : [],
@@ -276,6 +277,9 @@ export function renderWorkOrderText(workOrder) {
   for (const criterion of criteria) lines.push('- ' + criterion)
   if (workOrder.requiredRole !== null && workOrder.requiredRole !== undefined) {
     lines.push('requiredRole: ' + workOrder.requiredRole)
+  }
+  if (typeof workOrder.taskType === 'string' && workOrder.taskType.length > 0) {
+    lines.push('taskType: ' + workOrder.taskType)
   }
   if (Array.isArray(workOrder.requiredCapabilities) && workOrder.requiredCapabilities.length > 0) {
     lines.push('requiredCapabilities: ' + workOrder.requiredCapabilities.join(', '))

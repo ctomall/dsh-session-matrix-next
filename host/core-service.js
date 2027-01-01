@@ -472,11 +472,20 @@ export class CoreService {
     const snapshot = this.actor.snapshot()
     const seat = findBoundSeat(snapshot, sessionId)
     if (seat === null) return undefined
+    const activeRunStates = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
+    const taskTypes = []
+    for (const run of Object.values(snapshot.runs ?? {})) {
+      if (run.seatId !== seat.id || run.sessionId !== sessionId) continue
+      if (!activeRunStates.has(run.state)) continue
+      const item = snapshot.workItems?.[run.workItemId]
+      if (typeof item?.taskType === 'string' && item.taskType.length > 0) taskTypes.push(item.taskType)
+    }
     return constraintGuardReason(
       snapshot.project?.constraints ?? [],
       seat.roles,
       execution?.name,
       execution?.arguments,
+      taskTypes,
     )
   }
 

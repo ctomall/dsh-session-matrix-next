@@ -705,7 +705,7 @@ test('accepted plans create mapped work items, dependencies, readiness and repla
     planId: 'plan_1',
     objectiveId: 'objective_1',
     items: [
-      planItem('api', { dependencies: ['item_done'], requiredRole: 'backend' }),
+      planItem('api', { dependencies: ['item_done'], requiredRole: 'backend', taskType: 'deploy' }),
       planItem('ui', { dependencies: ['api'] }),
       planItem('audit', { dependencies: ['item_open'] }),
       planItem('docs', { requiredRole: 'qa', risk: 'high' }),
@@ -731,6 +731,8 @@ test('accepted plans create mapped work items, dependencies, readiness and repla
   assert.equal(state.workItems.wi_api.state, 'ready')
   assert.deepEqual(state.workItems.wi_api.acceptanceCriteria, ['done'])
   assert.equal(state.workItems.wi_api.requiredRole, 'backend')
+  assert.equal(state.workItems.wi_api.taskType, 'deploy')
+  assert.equal(state.workItems.wi_ui.taskType, null)
   assert.deepEqual(state.workItems.wi_ui.dependencies, ['wi_api'])
   assert.deepEqual(state.workItems.wi_ui.waitingOn, { kind: 'dependency' })
   assert.equal(state.workItems.wi_ui.state, 'open')
@@ -1729,5 +1731,91 @@ test('project constraints gate matching roles, guard deny calls and protect refe
   throwsCode(() => h.apply('project.updated', {
     roles: withCustom.filter(role => role.id !== 'custom'),
   }), 'role_in_use')
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('constraint scope supports task types, actions and paths with bounded wildcard matching', () => {
+  const h = new Harness()
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_deploy_gate',
+      type: 'gate',
+      title: 'Deploy execution approval',
+      gateStage: 'execution',
+      scope: { taskTypes: ['deploy'] },
+    },
+  })
+  addItem(h, 'item_deploy', { requiredRole: 'backend', taskType: 'deploy' })
+  addItem(h, 'item_refactor', { requiredRole: 'backend', taskType: 'refactor' })
+  addItem(h, 'item_untyped', { requiredRole: 'backend' })
+  assert.equal(h.state.workItems.item_deploy.state, 'waiting_human')
+  assert.equal(h.state.workItems.item_refactor.state, 'ready')
+  assert.equal(h.state.workItems.item_untyped.state, 'ready')
+
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_scoped_deny',
+      type: 'deny',
+      title: 'Scoped deploy deny',
+      scope: {
+        roles: ['backend'],
+        actions: ['write', 'apply_*'],
+        paths: ['secrets/*', 'infra/*'],
+        taskTypes: ['deploy'],
+      },
+      tool: '*',
+      argument: 'path',
+      pattern: '*',
+    },
+  })
+  assert.match(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'write', { file_path: 'secrets/key.txt' }, ['deploy']),
+    /Scoped deploy deny/,
+  )
+  assert.match(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'apply_patch', { file_path: 'infra/db.json' }, ['deploy']),
+    /Scoped deploy deny/,
+  )
+  assert.equal(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'read', { file_path: 'secrets/key.txt' }, ['deploy']),
+    undefined,
+  )
+  assert.equal(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'write', { file_path: 'src/app.js' }, ['deploy']),
+    undefined,
+  )
+  assert.equal(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'write', { file_path: 'secrets/key.txt' }, ['refactor']),
+    undefined,
+  )
+  assert.equal(
+    constraintGuardReason(h.state.project.constraints, ['backend'], 'write', { file_path: 'secrets/key.txt' }),
+    undefined,
+  )
+  throwsCode(() => h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_bad_scope_paths',
+      type: 'guideline',
+      title: 'Path scope on guideline',
+      scope: { paths: ['secrets/*'] },
+    },
+  }), 'invalid_payload')
+  throwsCode(() => h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_bad_scope_actions',
+      type: 'gate',
+      title: 'Action scope on gate',
+      gateStage: 'execution',
+      scope: { actions: ['write'] },
+    },
+  }), 'invalid_payload')
+  throwsCode(() => h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_bad_scope_types',
+      type: 'guideline',
+      title: 'Bad task type list',
+      scope: { taskTypes: ['deploy', 3] },
+    },
+  }), 'invalid_payload')
   assert.deepEqual(replayProject(h.events), h.state)
 })

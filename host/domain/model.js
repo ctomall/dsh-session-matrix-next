@@ -154,6 +154,7 @@ export const PLAN_LIMITS = Object.freeze({
   maxDependencies: 20,
   maxDependencyLength: 80,
   maxRoleLength: 80,
+  maxTaskTypeLength: 80,
   maxRequiredCapabilities: 10,
   maxCapabilityLength: 80,
 })
@@ -187,6 +188,8 @@ export const CONSTRAINT_LIMITS = Object.freeze({
   maxTitleLength: 80,
   maxDescriptionLength: 500,
   maxRoleCount: 20,
+  maxScopeValueCount: 20,
+  maxScopeValueLength: 300,
   maxToolLength: 100,
   maxPatternLength: 200,
   maxRequiredChecks: 20,
@@ -208,6 +211,7 @@ const PLAN_ITEM_FIELDS = new Set([
   'acceptanceCriteria',
   'requiredRole',
   'requiredCapabilities',
+  'taskType',
   'dependencies',
   'risk',
 ])
@@ -1279,6 +1283,14 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       add(path, 'unsatisfiable_requirements', '没有角色同时满足该工作项的角色和能力要求。')
     }
 
+    if (raw.taskType !== undefined && raw.taskType !== null) {
+      if (typeof raw.taskType !== 'string' || raw.taskType.trim().length === 0) {
+        add(path + '.taskType', 'invalid_type', '任务类型必须是非空字符串或 null。')
+      } else if (raw.taskType.length > PLAN_LIMITS.maxTaskTypeLength) {
+        add(path + '.taskType', 'too_long', '任务类型不能超过 ' + PLAN_LIMITS.maxTaskTypeLength + ' 个字符。')
+      }
+    }
+
     const risk = raw.risk ?? 'medium'
     if (!RISK_LEVEL_SET.has(risk)) {
       add(path + '.risk', 'invalid_value', '工作项风险级别必须是 low、medium 或 high。')
@@ -1386,6 +1398,8 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       objectiveId,
       risk,
       requiresApproval: false,
+      requiredRole: raw.requiredRole ?? null,
+      taskType: raw.taskType ?? null,
     })
     return {
       id: entry.workItemId,
@@ -1397,6 +1411,7 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       acceptanceCriteria: [...raw.acceptanceCriteria],
       requiredRole: raw.requiredRole ?? null,
       requiredCapabilities: [...entry.requiredCapabilities],
+      taskType: raw.taskType ?? null,
       dependencies,
       risk,
       requiresApproval: false,
@@ -2015,6 +2030,57 @@ export function constraintAppliesToRoles(constraint, roles) {
   return candidates.some(role => scopedRoles.includes(role))
 }
 
+function constraintScopeList(constraint, field) {
+  const values = constraint?.scope?.[field]
+  return Array.isArray(values) ? values : []
+}
+
+function constraintScopeMatches(patterns, candidates) {
+  const scoped = Array.isArray(patterns) ? patterns : []
+  if (scoped.length === 0) return true
+  const values = (Array.isArray(candidates) ? candidates : [candidates])
+    .filter(value => typeof value === 'string' && value.length > 0)
+  return values.some(value => scoped.some(pattern => matchesConstraintPattern(pattern, value)))
+}
+
+function constraintTaskTypesOf(constraint) {
+  return constraintScopeList(constraint, 'taskTypes')
+}
+
+export function constraintAppliesToTaskTypes(constraint, taskTypes) {
+  const scoped = constraintTaskTypesOf(constraint)
+  if (scoped.length === 0) return true
+  const values = (Array.isArray(taskTypes) ? taskTypes : [taskTypes])
+    .filter(value => typeof value === 'string' && value.length > 0)
+  return values.some(value => scoped.some(pattern => matchesConstraintPattern(pattern, value)))
+}
+
+/**
+ * Work-item-level constraint applicability: role comes from the work item's
+ * requiredRole and taskTypes from its optional taskType. Tool-only dimensions
+ * (paths/actions) are evaluated separately by the deny tool guard.
+ */
+export function constraintAppliesToWorkItem(constraint, item) {
+  const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
+  return constraintAppliesToRoles(constraint, role)
+    && constraintAppliesToTaskTypes(constraint, item?.taskType ?? [])
+}
+
+function constraintPathValues(args) {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return []
+  const values = []
+  for (const key of ['file_path', 'path', 'file', 'target', 'workdir']) {
+    if (typeof args[key] === 'string' && args[key].length > 0) values.push(args[key])
+  }
+  for (const key of ['paths', 'files']) {
+    if (!Array.isArray(args[key])) continue
+    for (const value of args[key]) {
+      if (typeof value === 'string' && value.length > 0) values.push(value)
+    }
+  }
+  return values
+}
+
 function constraintArgumentText(argument, args) {
   if (args === null || args === undefined) return null
   if (typeof args !== 'object' || Array.isArray(args)) {
@@ -2038,11 +2104,14 @@ function constraintArgumentText(argument, args) {
  * Pure guard decision for deny constraints. It only inspects observable tool
  * names and arguments; the DSH sandbox and approvals remain the real boundary.
  */
-export function constraintGuardReason(constraints, roles, toolName, args) {
+export function constraintGuardReason(constraints, roles, toolName, args, taskTypes = []) {
   if (!Array.isArray(constraints) || typeof toolName !== 'string') return undefined
   for (const constraint of constraints) {
     if (constraint?.enabled === false || constraint?.type !== 'deny') continue
     if (!constraintAppliesToRoles(constraint, roles)) continue
+    if (!constraintScopeMatches(constraintScopeList(constraint, 'actions'), [toolName])) continue
+    if (!constraintScopeMatches(constraintScopeList(constraint, 'paths'), constraintPathValues(args))) continue
+    if (!constraintAppliesToTaskTypes(constraint, taskTypes)) continue
     const tool = typeof constraint.tool === 'string' && constraint.tool ? constraint.tool : '*'
     if (tool !== '*' && tool !== toolName) continue
     const text = constraintArgumentText(constraint.argument ?? 'any', args)
@@ -2054,6 +2123,30 @@ export function constraintGuardReason(constraints, roles, toolName, args) {
     return '项目约束「' + constraint.title + '」拒绝工具 ' + toolName + detail
   }
   return undefined
+}
+
+function normalizeConstraintScopeValues(value, label) {
+  if (value === undefined) return []
+  assert(Array.isArray(value), 'invalid_payload', label + '必须是数组。')
+  assert(
+    value.length <= CONSTRAINT_LIMITS.maxScopeValueCount,
+    'invalid_payload',
+    label + '最多允许 ' + CONSTRAINT_LIMITS.maxScopeValueCount + ' 个。',
+  )
+  const normalized = []
+  for (const item of value) {
+    assert(typeof item === 'string' && item.trim().length > 0, 'invalid_payload', label + '必须是非空字符串数组。')
+    const text = item.trim()
+    assert(
+      text.length <= CONSTRAINT_LIMITS.maxScopeValueLength,
+      'invalid_payload',
+      label + '的单项不能超过 ' + CONSTRAINT_LIMITS.maxScopeValueLength + ' 个字符。',
+    )
+    assert(!text.includes('\u0000'), 'invalid_payload', label + '不能包含空字符。')
+    normalized.push(text)
+  }
+  assertUniqueStrings(normalized, label)
+  return normalized
 }
 
 function normalizeConstraint(raw, state, id) {
@@ -2087,10 +2180,17 @@ function normalizeConstraint(raw, state, id) {
   assert(typeof (raw.enabled ?? true) === 'boolean', 'invalid_payload', '约束 enabled 必须是布尔值。')
   assert(typeof (raw.reviewRequired ?? false) === 'boolean', 'invalid_payload', '约束 reviewRequired 必须是布尔值。')
   let roles = []
+  let paths = []
+  let actions = []
+  let taskTypes = []
   if (raw.scope !== undefined) {
     assertPlainObject(raw.scope, '约束作用域')
     for (const field of Object.keys(raw.scope)) {
-      assert(field === 'roles', 'invalid_payload', '约束作用域包含不支持的字段：' + field)
+      assert(
+        field === 'roles' || field === 'paths' || field === 'actions' || field === 'taskTypes',
+        'invalid_payload',
+        '约束作用域包含不支持的字段：' + field,
+      )
     }
     if (raw.scope.roles !== undefined) {
       assert(Array.isArray(raw.scope.roles), 'invalid_payload', '约束角色必须是数组。')
@@ -2109,6 +2209,13 @@ function normalizeConstraint(raw, state, id) {
       }
       roles = [...raw.scope.roles]
     }
+    paths = normalizeConstraintScopeValues(raw.scope.paths, '约束路径')
+    actions = normalizeConstraintScopeValues(raw.scope.actions, '约束动作')
+    taskTypes = normalizeConstraintScopeValues(raw.scope.taskTypes, '约束任务类型')
+  }
+  if (type !== 'deny') {
+    assert(paths.length === 0, 'invalid_payload', '只有 deny 约束支持路径作用域。')
+    assert(actions.length === 0, 'invalid_payload', '只有 deny 约束支持动作作用域。')
   }
   const constraint = {
     id,
@@ -2117,7 +2224,7 @@ function normalizeConstraint(raw, state, id) {
     description,
     enabled: raw.enabled ?? true,
     reviewRequired: raw.reviewRequired ?? false,
-    scope: { roles },
+    scope: { roles, paths, actions, taskTypes },
   }
   if (type === 'deny') {
     const tool = raw.tool ?? '*'
@@ -2228,28 +2335,25 @@ function normalizeConstraint(raw, state, id) {
 }
 
 function constraintGateMatches(state, item, stage) {
-  const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
   return (state.project?.constraints ?? []).some(constraint => (
     constraint?.enabled !== false
     && constraint.type === 'gate'
     && constraint.gateStage === stage
-    && constraintAppliesToRoles(constraint, role)
+    && constraintAppliesToWorkItem(constraint, item)
   ))
 }
 
 function executeConstraintsForItem(state, item) {
-  const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
   return (state.project?.constraints ?? [])
-    .filter(constraint => constraint?.enabled !== false && constraintAppliesToRoles(constraint, role))
+    .filter(constraint => constraint?.enabled !== false && constraintAppliesToWorkItem(constraint, item))
     .map(constraint => structuredClone(constraint))
 }
 
 function reviewConstraintsForItem(state, item) {
-  const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
   return (state.project?.constraints ?? [])
     .filter(constraint => (
       constraint?.enabled !== false
-      && (constraint.reviewRequired === true || constraintAppliesToRoles(constraint, role))
+      && constraintAppliesToWorkItem(constraint, item)
     ))
     .map(constraint => structuredClone(constraint))
 }
@@ -2593,6 +2697,15 @@ function applyPreparedEvent(draft, event) {
       assertUniqueStrings(payload.acceptanceCriteria, '验收标准')
       const requiredRole = payload.requiredRole ?? null
       if (requiredRole !== null) assertNonEmptyString(requiredRole, '负责角色')
+      const taskType = payload.taskType ?? null
+      if (taskType !== null) {
+        assertNonEmptyString(taskType, '任务类型')
+        assert(
+          taskType.length <= PLAN_LIMITS.maxTaskTypeLength,
+          'invalid_payload',
+          '任务类型不能超过 ' + PLAN_LIMITS.maxTaskTypeLength + ' 个字符。',
+        )
+      }
       const requiredCapabilities = payload.requiredCapabilities ?? []
       assertStringArray(requiredCapabilities, '能力要求')
       assertUniqueStrings(requiredCapabilities, '能力要求')
@@ -2634,6 +2747,7 @@ function applyPreparedEvent(draft, event) {
         risk,
         requiresApproval,
         requiredRole,
+        taskType,
       })
       let state = 'ready'
       let waitingOn = { kind: 'assignment' }
@@ -2655,6 +2769,7 @@ function applyPreparedEvent(draft, event) {
         acceptanceCriteria: [...payload.acceptanceCriteria],
         requiredRole,
         requiredCapabilities: [...requiredCapabilities],
+        taskType,
         dependencies: [...dependencies],
         risk,
         requiresApproval,

@@ -719,7 +719,7 @@
 1. 真实 DSH 1440×1000：收件箱“处理”打开含 3 个分区的抽屉，“稍后”隐藏后刷新恢复；工作台行与目标节点均打开独立工作项详情页；团队页打开选择会话抽屉和席位详情抽屉并可编辑角色/容量。
 2. 真实 DSH 390×844：工作台与目标流程无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
 3. 页面无 pageerror/console error；`pnpm test` 177 项通过，`pnpm run check` 通过；原型对齐脚本 17/17 通过。
-4. 新截图：`proto-inbox-drawer-desktop.png`、`proto-item-detail-desktop.png`、`proto-team-session-picker.png`、`proto-team-seat-detail.png`。剩余项（会话策略与换新会话继续、约束作用域、历史 e2e、最终文档）见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md) 与 Timeline `proto-remaining`。
+4. 新截图：`proto-inbox-drawer-desktop.png`、`proto-item-detail-desktop.png`、`proto-team-session-picker.png`、`proto-team-seat-detail.png`。剩余项（会话策略与换新会话继续、最终文档）见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md) 与 Timeline `proto-remaining`。
 
 
 ## 原型剩余项第二批：全部项目聚合（2027-01-01，面板任务 38）
@@ -740,4 +740,25 @@
 1. 真实 DSH 1440×1000：工作台可切到“全部项目”，显示 6 个聚合 KPI、2 个项目状态和带 2 个项目标签的收件箱；“稍后”隐藏后刷新恢复；“处理”切换到所属项目并打开对应处理抽屉。
 2. 真实 DSH 390×844：工作台与目标流程仍无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
 3. 页面无 pageerror/console error；`pnpm test` 179 项通过，`pnpm run check` 通过；原型对齐脚本 21/21 通过。
-4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并重跑通过；仍待继续：任务 36、37、40。
+4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并重跑通过；仍待继续：任务 36、40。
+
+
+## 原型剩余项第三批：约束作用域与文档预览（2027-01-01，面板任务 37）
+
+- **作用域**：约束抽屉新增“作用域任务类型”；`deny` 额外显示“作用域动作”“作用域路径”。`taskTypes` 按工作项的可选 `taskType` 过滤门禁、工作单与评审快照；`paths`/`actions` 只在工具守卫按可观察参数匹配，其他类型不支持路径/动作作用域（保存会被后端拒绝）。
+- **文档预览**：`guideline` 抽屉在“生效预览”卡中显示文档 path 与 hash；未提供 hash 时明确显示“仅按路径提示”。这是引用预览，不读取文档内容，也不自动计算哈希。
+- **生效预览**：抽屉底部显示“生效位置”（工具守卫/报告校验/人工门禁/提示评审）与解析后的作用域；工作项表单新增可选任务类型，工作项详情显示“任务类型”。
+- **限制**：`taskType` 必须显式填写，未填写的工作项不会命中带 `taskTypes` 的约束；路径/动作只匹配带路径参数的可观察工具调用。
+
+### 三行 token 契约（增量）
+
+- **Palette / Type / Spacing**：复用既有常量 token 与边框/圆角；只新增“生效预览”的卡片样式，最小字号 12px、4px 网格。
+- **Motion.** 不新增关键帧、循环、弹跳或布局属性动画；约束抽屉沿用既有静态显示。
+- **No extra page.** 作用域输入与文档预览放在既有约束抽屉内，不新增路由或页面。
+
+### 验收总结（剩余项第三批）
+
+1. 真实 DSH 1440×1000：切换到 `deny` 时显示动作/路径输入；预览含“动作 write, apply_*”“路径 secrets/*”“任务类型 deploy”和工具守卫说明；切回 `guideline` 后填写 `AGENTS.md` / `sha256-demo-agent`，预览显示文档 path 与 hash；保存后 API 约束与列表均含 `taskTypes: ['deploy']` 和 `docRef`。
+2. 真实 DSH 390×844：工作台与目标流程无横向溢出；前 4 个 KPI 与隐藏右侧数据列保持。
+3. 页面无 pageerror/console error；`pnpm test` 182 项通过，`pnpm run check` 通过；原型对齐脚本 23/23 通过。
+4. 截图：`proto-rule-drawer-desktop.png`（含作用域、生效预览、文档 path/hash）。仍待继续：任务 36、40。

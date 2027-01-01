@@ -233,6 +233,9 @@ window.__ModuleLoader__.load({
         title: constraint?.title ?? '',
         description: constraint?.description ?? '',
         rolesText: (constraint?.scope?.roles ?? []).join(', '),
+        pathsText: (constraint?.scope?.paths ?? []).join(', '),
+        actionsText: (constraint?.scope?.actions ?? []).join(', '),
+        taskTypesText: (constraint?.scope?.taskTypes ?? []).join(', '),
         enabled: constraint?.enabled ?? true,
         reviewRequired: constraint?.reviewRequired ?? false,
         tool: constraint?.tool ?? '*',
@@ -246,6 +249,34 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function constraintScopeFromForm(form) {
+      const scope = { roles: parseList(form.rolesText) }
+      const taskTypes = parseList(form.taskTypesText)
+      const paths = form.type === 'deny' ? parseList(form.pathsText) : []
+      const actions = form.type === 'deny' ? parseList(form.actionsText) : []
+      if (taskTypes.length) scope.taskTypes = taskTypes
+      if (paths.length) scope.paths = paths
+      if (actions.length) scope.actions = actions
+      return scope
+    }
+
+    function constraintScopeText(scope) {
+      const parts = []
+      const roles = Array.isArray(scope?.roles) ? scope.roles : []
+      parts.push(roles.length ? '角色 ' + roles.join(', ') : '全部角色')
+      if (Array.isArray(scope?.taskTypes) && scope.taskTypes.length) parts.push('任务类型 ' + scope.taskTypes.join(', '))
+      if (Array.isArray(scope?.actions) && scope.actions.length) parts.push('动作 ' + scope.actions.join(', '))
+      if (Array.isArray(scope?.paths) && scope.paths.length) parts.push('路径 ' + scope.paths.join(', '))
+      return parts.join(' · ')
+    }
+
+    function constraintEnforcementText(type) {
+      if (type === 'deny') return 'DSH 工具守卫（仅拦截匹配动作/路径的可观察调用；沙箱与审批仍是边界）'
+      if (type === 'require') return '完成汇报校验（必填检查项与成果）'
+      if (type === 'gate') return '人工门禁（进入 owner 收件箱）'
+      return '工作单与评审提示（仅提示/评审，不冒充硬保证）'
+    }
+
     function constraintPayloadFrom(form) {
       const common = {
         type: form.type,
@@ -253,7 +284,7 @@ window.__ModuleLoader__.load({
         description: form.description.trim(),
         enabled: form.enabled,
         reviewRequired: form.reviewRequired,
-        scope: { roles: parseList(form.rolesText) },
+        scope: constraintScopeFromForm(form),
       }
       if (form.type === 'deny') {
         return {
@@ -915,6 +946,10 @@ window.__ModuleLoader__.load({
       .smn-constraint-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-constraint-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-constraint-checks { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+      .smn-constraint-preview { margin-top: 12px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-constraint-preview-title { color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 1.5; }
+      .smn-constraint-preview .smn-constraint-meta { margin-top: 3px; }
+      .smn-constraint-preview-doc { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-mobile-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
       .smn-mobile-nav-btn { min-height: 44px; padding: 8px 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), border-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease); }
       .smn-mobile-nav-btn:hover:not([aria-pressed="true"]) { color: var(--dsw-alias-label-primary); }
@@ -1265,7 +1300,7 @@ window.__ModuleLoader__.load({
       .smn-v3-tree-meta { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-v3-tree-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
       .smn-v3-form-card { margin-top: 12px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-base); }
-      .smn-v3-form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, .5fr) auto; gap: 8px; align-items: end; }
+      .smn-v3-form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, .5fr) minmax(120px, .35fr) auto; gap: 8px; align-items: end; }
       .smn-v3-form-grid .smn-input, .smn-v3-form-grid .smn-select { min-height: 36px; font-size: 12px; }
       .smn-v3-drawer-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; justify-content: flex-end; background: rgba(0, 0, 0, .42); }
       .smn-v3-drawer { display: flex; flex-direction: column; width: min(420px, 100%); height: 100%; border-left: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); box-shadow: -10px 0 28px rgba(0, 0, 0, .2); }
@@ -1515,6 +1550,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-wb-item-meta' },
             h('span', null, state.label),
             item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+            item.taskType ? h('span', null, '类型 ' + item.taskType) : null,
             requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
             acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
             dependencies.length ? h('span', { className: 'smn-wb-item-acceptance', title: dependencies.join(' · ') }, '依赖：' + dependencies.join(' · ')) : null,
@@ -1987,6 +2023,7 @@ window.__ModuleLoader__.load({
       const [workTitle, setWorkTitle] = useState('')
       const [workAcceptance, setWorkAcceptance] = useState('')
       const [workRole, setWorkRole] = useState('')
+      const [workTaskType, setWorkTaskType] = useState('')
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
       const createVisible = createOpen || showCreate
@@ -2044,11 +2081,13 @@ window.__ModuleLoader__.load({
           title: workTitle.trim(),
           acceptance: workAcceptance.trim(),
           requiredRole: workRole || null,
+          taskType: workTaskType.trim() || null,
         })
         if (ok) {
           setWorkTitle('')
           setWorkAcceptance('')
           setWorkRole('')
+          setWorkTaskType('')
           setShowWorkItemForm(false)
         }
       }
@@ -2151,6 +2190,9 @@ window.__ModuleLoader__.load({
             h('label', { className: 'smn-project-field' },
               h('span', { className: 'smn-project-field-label' }, '验收标准'),
               h('input', { className: 'smn-input', value: workAcceptance, maxLength: 500, disabled: busy, placeholder: '可检查的验收标准', 'aria-label': '验收标准', onChange: event => setWorkAcceptance(event.target.value) })),
+            h('label', { className: 'smn-project-field' },
+              h('span', { className: 'smn-project-field-label' }, '任务类型（可选）'),
+              h('input', { className: 'smn-input', value: workTaskType, maxLength: 80, disabled: busy, placeholder: '如 deploy、refactor', 'aria-label': '任务类型', onChange: event => setWorkTaskType(event.target.value) })),
             h('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-end' } },
               h('select', { className: 'smn-select', value: workRole, disabled: busy, 'aria-label': '角色要求', onChange: event => setWorkRole(event.target.value) },
                 h('option', { value: '' }, '不限角色'), projectRoles.map(role => h('option', { key: role, value: role }, role))),
@@ -3126,8 +3168,7 @@ window.__ModuleLoader__.load({
                       ? h('div', { className: 'smn-constraint-meta' }, constraint.description)
                       : null,
                     h('div', { className: 'smn-constraint-meta' },
-                      (constraint.scope?.roles?.length ? '角色：' + constraint.scope.roles.join(', ') : '角色：全部')
-                      + ' · ' + constraintSummary(constraint))),
+                      constraintScopeText(constraint.scope) + ' · ' + constraintSummary(constraint))),
                   h('div', { className: 'smn-constraint-actions' },
                     h('button', {
                       className: 'smn-btn quiet',
@@ -3185,6 +3226,15 @@ window.__ModuleLoader__.load({
               placeholder: roles.length ? '留空=全部；' + roles.join(', ') : '留空=全部',
               'aria-label': '约束作用域角色',
               onChange: event => setField('rolesText', event.target.value),
+            })),
+            field('作用域任务类型', h('input', {
+              className: 'smn-input',
+              value: form.taskTypesText,
+              maxLength: 300,
+              disabled: busy,
+              placeholder: '留空=全部；例如 deploy, release',
+              'aria-label': '约束作用域任务类型',
+              onChange: event => setField('taskTypesText', event.target.value),
             }))),
           h('div', { className: 'smn-policy-fields' },
             field('说明', h('input', {
@@ -3196,6 +3246,27 @@ window.__ModuleLoader__.load({
               'aria-label': '约束说明',
               onChange: event => setField('description', event.target.value),
             }))),
+          form.type === 'deny'
+            ? h('div', { className: 'smn-policy-fields' },
+                field('作用域动作', h('input', {
+                  className: 'smn-input',
+                  value: form.actionsText,
+                  maxLength: 300,
+                  disabled: busy,
+                  placeholder: '留空=全部；匹配工具名，如 write, edit, apply_*',
+                  'aria-label': '约束作用域动作',
+                  onChange: event => setField('actionsText', event.target.value),
+                })),
+                field('作用域路径', h('input', {
+                  className: 'smn-input',
+                  value: form.pathsText,
+                  maxLength: 300,
+                  disabled: busy,
+                  placeholder: '留空=全部；匹配文件参数，如 secrets/*',
+                  'aria-label': '约束作用域路径',
+                  onChange: event => setField('pathsText', event.target.value),
+                })))
+            : null,
           form.type === 'deny'
             ? h('div', { className: 'smn-policy-fields' },
                 field('工具', h('input', {
@@ -3278,6 +3349,18 @@ window.__ModuleLoader__.load({
                   onChange: event => setField('docHash', event.target.value),
                 })))
             : null,
+          h('div', { className: 'smn-constraint-preview', 'aria-label': '约束生效预览' },
+            h('div', { className: 'smn-constraint-preview-title' }, '生效预览'),
+            h('div', { className: 'smn-constraint-meta' }, '生效位置：' + constraintEnforcementText(form.type)),
+            h('div', { className: 'smn-constraint-meta' }, '作用域：' + constraintScopeText(constraintScopeFromForm(form))),
+            form.type === 'deny'
+              ? h('div', { className: 'smn-constraint-meta' }, '动作和路径只匹配可观察的工具调用；未命中路径参数时不会拦截。')
+              : null,
+            form.type === 'guideline'
+              ? h('div', { className: 'smn-constraint-preview-doc' },
+                  h('div', { className: 'smn-constraint-meta' }, '文档预览：' + (form.docPath.trim() || '未指定')),
+                  h('div', { className: 'smn-constraint-meta' }, '文档哈希：' + (form.docHash.trim() || '未提供（仅按路径提示）')))
+              : null),
           h('div', { className: 'smn-constraint-checks' },
             check('评审必审（要求 constraintFindings 覆盖）', form.reviewRequired, value => setField('reviewRequired', value)),
             check('启用', form.enabled, value => setField('enabled', value))),
@@ -3878,6 +3961,7 @@ window.__ModuleLoader__.load({
           row('目标', objective?.title ?? null),
           row('当前等待', waitingOnText(item)),
           row('负责角色', item.requiredRole ?? '不限角色'),
+          row('任务类型', item.taskType ?? null),
           row('能力要求', capabilities.length ? capabilities.join(', ') : null),
           row('执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)),
           row('评审席位', reviewer?.label ?? (item.state === 'review' ? '等待选择评审席位' : null)),
@@ -3931,6 +4015,7 @@ window.__ModuleLoader__.load({
         ['目标', objective?.title ?? null],
         ['当前等待', waitingOnText(item)],
         ['负责角色', item.requiredRole ?? '不限角色'],
+        ['任务类型', item.taskType ?? null],
         ['能力要求', capabilities.length ? capabilities.join(', ') : null],
         ['执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)],
         ['评审席位', reviewer?.label ?? (item.state === 'review' ? '等待选择评审席位' : null)],
@@ -5136,6 +5221,7 @@ window.__ModuleLoader__.load({
           brief: '',
           acceptanceCriteria: [data.acceptance],
           requiredRole: data.requiredRole ?? null,
+          taskType: data.taskType ?? null,
           dependencies: [],
           risk: 'medium',
           requiresApproval: false,
