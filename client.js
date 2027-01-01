@@ -508,35 +508,40 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-      .smn-root { --smn-ease: cubic-bezier(0.22, 1, 0.36, 1); box-sizing: border-box; width: 100%; max-width: 1160px; margin: 0 auto; padding: 24px 32px 48px; color: var(--dsw-alias-label-primary); font-family: inherit; background: var(--dsw-alias-bg-base); }
+      .smn-root { --smn-ease: cubic-bezier(0.22, 1, 0.36, 1); --smn-duration-fast: 150ms; --smn-duration-med: 200ms; --smn-duration-tab: 220ms; --smn-duration-sheet: 240ms; --smn-duration-enter: 240ms; --smn-press-scale: 0.98; --smn-stagger: 30ms; box-sizing: border-box; width: 100%; max-width: 1160px; margin: 0 auto; padding: 24px 32px 48px; color: var(--dsw-alias-label-primary); font-family: inherit; background: var(--dsw-alias-bg-base); }
       .smn-root *, .smn-root *::before, .smn-root *::after { box-sizing: border-box; }
       .smn-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
       .smn-head-copy { min-width: 0; flex: 1 1 420px; }
-      .smn-eyebrow { margin: 0 0 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+      .smn-eyebrow { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 0 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+      .smn-eyebrow-version { font-variant-numeric: tabular-nums; }
       .smn-title { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: 0; }
       .smn-sub { max-width: 720px; margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
-      .smn-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .smn-version { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      .smn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color 150ms var(--smn-ease), border-color 150ms var(--smn-ease), color 150ms var(--smn-ease), transform 150ms var(--smn-ease); }
+      .smn-version { display: inline-flex; align-items: center; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .smn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), border-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease), transform var(--smn-duration-fast) var(--smn-ease); }
       .smn-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
-      .smn-btn:active:not(:disabled) { transform: scale(.98); }
+      .smn-btn:active:not(:disabled) { transform: scale(var(--smn-press-scale)); }
       .smn-btn:disabled { opacity: .45; cursor: not-allowed; }
-      .smn-btn.primary { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, var(--dsw-alias-bg-layer-1)); font-weight: 600; }
+      .smn-btn.primary { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, var(--dsw-alias-bg-layer-1)); }
       .smn-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, var(--dsw-alias-bg-layer-2)); }
       .smn-btn.quiet { border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
       .smn-btn.quiet:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent); color: var(--dsw-alias-label-primary); }
       .smn-btn:focus-visible, .smn-input:focus-visible, .smn-select:focus-visible, .smn-status:focus-visible, .smn-tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .smn-tabs { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 360px); margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
-      .smn-tab-indicator { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); transition: transform 220ms var(--smn-ease); will-change: transform; }
-      .smn-tab { position: relative; z-index: 1; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; cursor: pointer; transition: color 150ms var(--smn-ease); }
+      .smn-tab-indicator { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); transition: transform var(--smn-duration-tab) var(--smn-ease); will-change: transform; }
+      .smn-tab { position: relative; z-index: 1; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; cursor: pointer; transition: color var(--smn-duration-fast) var(--smn-ease); }
+      .smn-tab:hover:not([aria-selected="true"]) { color: var(--dsw-alias-label-primary); }
       .smn-tab[aria-selected="true"] { color: var(--dsw-alias-label-primary); }
       .smn-update { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }
+      .smn-update.quiet { align-items: center; margin-top: 12px; padding: 8px 12px 8px 16px; }
+      .smn-update.quiet .smn-update-copy { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+      .smn-update.quiet .smn-update-note { margin-top: 0; }
       .smn-update-copy { flex: 1 1 300px; min-width: 0; }
       .smn-update-title { font-weight: 600; }
       .smn-update-note { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
       .smn-update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-update.attention { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 58%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 7%, var(--dsw-alias-bg-layer-1)); }
-      .smn-update.attention .smn-btn.primary { border-color: var(--dsw-alias-state-warn-primary); background: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-bg-base); }
+      .smn-update.attention .smn-btn.upgrade { border-color: var(--dsw-alias-state-warn-primary); background: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-bg-base); }
+      .smn-update.attention .smn-btn.upgrade:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 86%, var(--dsw-alias-bg-base)); }
       .smn-update.error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 58%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent); }
       .smn-notice, .smn-error { margin-top: 12px; padding: 8px 12px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
       .smn-notice { border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-border-l1)); color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 6%, transparent); }
@@ -557,12 +562,12 @@ window.__ModuleLoader__.load({
       .smn-goal-note { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-goal-progress { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .smn-progress { height: 4px; margin-top: 12px; overflow: hidden; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); }
-      .smn-progress > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--dsw-alias-state-success-primary); transform-origin: left center; transition: transform 200ms var(--smn-ease); }
+      .smn-progress > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--dsw-alias-state-success-primary); transform-origin: left center; transition: transform var(--smn-duration-med) var(--smn-ease); }
       .smn-task-list, .smn-wb-items, .smn-wb-list { margin: 12px 0 0; padding: 0; list-style: none; }
       .smn-task { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-task-title { min-width: 0; flex: 1 1 auto; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-task-title.done { color: var(--dsw-alias-label-secondary); text-decoration: line-through; }
-      .smn-status { flex: none; min-width: 64px; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 1.2; cursor: pointer; transition: background-color 150ms var(--smn-ease); }
+      .smn-status { flex: none; min-width: 64px; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 1.2; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease); }
       .smn-status:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
       .smn-status:disabled { opacity: .5; cursor: not-allowed; }
       .smn-status.doing { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); }
@@ -572,9 +577,9 @@ window.__ModuleLoader__.load({
       .smn-task-form .smn-btn { min-height: 36px; flex: none; font-size: 12px; }
       .smn-empty { margin: 16px 0 0; padding: 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
       .smn-empty-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-      .smn-foot { margin-top: 24px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
       .smn-loading { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
       .smn-wb { margin-top: 16px; }
+      .smn-wb-body { animation: smn-wb-enter var(--smn-duration-enter) var(--smn-ease) both; }
       .smn-wb-overview { padding: 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
       .smn-wb-overview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
       .smn-wb-overview-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -638,20 +643,31 @@ window.__ModuleLoader__.load({
       .smn-wb-inbox-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
       .smn-wb-inbox-count { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .smn-wb-inbox-list { margin: 12px 0 0; padding: 0; list-style: none; }
-      .smn-wb-inbox-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); animation: smn-inbox-item-in 200ms var(--smn-ease) both; }
+      .smn-wb-inbox-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); animation: smn-inbox-item-in var(--smn-duration-med) var(--smn-ease) both; animation-delay: calc(var(--smn-stagger) * var(--smn-item-index, 0)); }
       .smn-wb-inbox-main { flex: 1 1 320px; min-width: 0; }
       .smn-wb-inbox-titlewrap { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
       .smn-wb-inbox-titlewrap .smn-wb-dot { margin-top: 5px; }
       .smn-wb-inbox-label { min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-wb-inbox-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
       .smn-wb-inbox-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .smn-wb-inbox-empty { margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
-      .smn-wb-note { margin-top: 16px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-wb-inbox-empty { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-wb-settings { margin-top: 16px; }
+      .smn-wb-settings-details { margin: 0; }
+      .smn-wb-settings-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 56px; padding: 12px 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); list-style: none; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease); }
+      .smn-wb-settings-summary::-webkit-details-marker { display: none; }
+      .smn-wb-settings-summary:hover { background: var(--dsw-alias-bg-layer-2); }
+      .smn-wb-settings-summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-wb-settings-main { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
+      .smn-wb-settings-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .smn-wb-settings-meta { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-wb-settings-summary::after { content: '展开'; flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 400; }
+      .smn-wb-settings-details[open] > .smn-wb-settings-summary::after { content: '收起'; }
+      .smn-wb-settings-body { margin-top: 0; }
       .smn-policy { margin-top: 16px; }
       .smn-policy-copy { min-width: 0; }
       .smn-policy-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-policy-state { display: inline-flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
-      .smn-policy-state-enter { animation: smn-policy-state-in 200ms var(--smn-ease) both; }
+      .smn-policy-state-enter { animation: smn-policy-state-in var(--smn-duration-med) var(--smn-ease) both; }
       .smn-policy-form { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
       .smn-policy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
       .smn-policy-group { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -689,12 +705,13 @@ window.__ModuleLoader__.load({
       .smn-constraint-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-constraint-title { font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-constraint-type, .smn-constraint-badge { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
-      .smn-constraint-badge { padding: 1px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; }
+      .smn-constraint-badge { padding: 1px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; }
       .smn-constraint-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-constraint-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-constraint-checks { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
       .smn-mobile-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
-      .smn-mobile-nav-btn { min-height: 44px; padding: 8px 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color 150ms var(--smn-ease), border-color 150ms var(--smn-ease), color 150ms var(--smn-ease); }
+      .smn-mobile-nav-btn { min-height: 44px; padding: 8px 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), border-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease); }
+      .smn-mobile-nav-btn:hover:not([aria-pressed="true"]) { color: var(--dsw-alias-label-primary); }
       .smn-mobile-nav-btn[aria-pressed="true"] { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
       .smn-mobile-nav-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .smn-mobile-view { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; min-width: 0; }
@@ -725,8 +742,8 @@ window.__ModuleLoader__.load({
       .smn-mobile-fold-panel { padding: 0 16px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
       .smn-mobile-fold-panel > .smn-mobile-fold-summary { padding: 12px 0; }
       .smn-mobile-fold-panel .smn-mobile-list { margin-top: 0; }
-      .smn-sheet-backdrop { position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.42); animation: smn-sheet-fade 200ms var(--smn-ease) both; }
-      .smn-sheet { width: 100%; max-width: 480px; max-height: 88vh; overflow-y: auto; padding: 0 16px calc(16px + env(safe-area-inset-bottom)); border: 1px solid var(--dsw-alias-border-l1); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.12); animation: smn-sheet-in 240ms var(--smn-ease) both; }
+      .smn-sheet-backdrop { position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.42); animation: smn-sheet-fade var(--smn-duration-med) var(--smn-ease) both; }
+      .smn-sheet { width: 100%; max-width: 480px; max-height: 88vh; overflow-y: auto; padding: 0 16px calc(16px + env(safe-area-inset-bottom)); border: 1px solid var(--dsw-alias-border-l1); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.12); animation: smn-sheet-in var(--smn-duration-sheet) var(--smn-ease) both; }
       .smn-sheet-grab { width: 40px; height: 4px; margin: 8px auto 0; border-radius: 999px; background: var(--dsw-alias-border-l2); }
       .smn-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 0 4px; }
       .smn-sheet-heading { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -747,7 +764,7 @@ window.__ModuleLoader__.load({
       .smn-session-card { padding: 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
       .smn-session-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
       .smn-session-head-copy { min-width: 0; flex: 1 1 260px; }
-      .smn-session-title { margin: 4px 0 0; font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+      .smn-session-title { margin: 4px 0 0; font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: 0; overflow-wrap: anywhere; }
       .smn-session-meta { margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
       .smn-session-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
       .smn-session-pause { margin-top: 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 50%, var(--dsw-alias-border-l1)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 6%, transparent); color: var(--dsw-alias-state-warn-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -762,10 +779,10 @@ window.__ModuleLoader__.load({
       .smn-session-item-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
       .smn-session-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 10px 0 0; }
       .smn-session-fact { min-width: 0; }
-      .smn-session-fact dt { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-session-fact dt { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
       .smn-session-fact dd { margin: 2px 0 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-session-report { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
-      .smn-session-report-label { display: block; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-session-report-label { display: block; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
       .smn-session-report-summary { margin: 4px 0 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
       .smn-session-item-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
       .smn-session-join { margin-top: 16px; }
@@ -775,9 +792,9 @@ window.__ModuleLoader__.load({
       .smn-session-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
       .smn-session-field-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
       .smn-session-readonly { display: flex; align-items: center; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
-      .smn-session-field-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-session-field-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-session-join-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .smn-session-join-note { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.45; flex: 1 1 180px; }
+      .smn-session-join-note { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; flex: 1 1 180px; }
       .smn-session-loading { padding: 20px 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.5; }
       .smn-session-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
       .smn-diagnostics { margin-top: 12px; }
@@ -791,9 +808,9 @@ window.__ModuleLoader__.load({
       .smn-diagnostics-body { margin-top: 8px; }
       .smn-diagnostics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 12px; }
       .smn-diagnostic-cell { min-width: 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); }
-      .smn-diagnostic-label { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-diagnostic-label { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
       .smn-diagnostic-value { margin: 4px 0 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
-      .smn-diagnostic-sub { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-diagnostic-sub { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
       .smn-diagnostics-filter { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
       .smn-diagnostics-filter .smn-session-field { flex: 1 1 220px; }
       .smn-diagnostics-filter .smn-select { max-width: 380px; }
@@ -805,21 +822,22 @@ window.__ModuleLoader__.load({
       .smn-diagnostics-error-item { padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-diagnostics-error-item:first-child { border-top: 0; padding-top: 4px; }
       .smn-diagnostics-error-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.45; }
-      .smn-diagnostics-error-source { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+      .smn-diagnostics-error-source { color: var(--dsw-alias-label-secondary); font-size: 12px; }
       .smn-diagnostics-error-message { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-diagnostics-empty { margin-top: 12px; padding: 12px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-timeline { margin: 12px 0 0; padding: 0; list-style: none; }
       .smn-timeline-item { padding: 10px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-timeline-item:first-child { border-top: 0; padding-top: 4px; }
       .smn-timeline-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-      .smn-timeline-seq { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+      .smn-timeline-seq { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
       .smn-timeline-title { min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
-      .smn-timeline-time { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .smn-timeline-time { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
       .smn-timeline-summary { margin: 4px 0 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-      .smn-timeline-meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-timeline-meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
       .smn-timeline-meta > span { min-width: 0; overflow-wrap: anywhere; }
       @keyframes smn-sheet-fade { from { opacity: 0; } to { opacity: 1; } }
       @keyframes smn-sheet-in { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+      @keyframes smn-wb-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
       @keyframes smn-policy-state-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
       @keyframes smn-inbox-item-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
       @media (max-width: 900px) {
@@ -880,6 +898,8 @@ window.__ModuleLoader__.load({
         .smn-btn, .smn-tab, .smn-tab-indicator, .smn-progress > span, .smn-status { transition: none; }
         .smn-mobile-nav-btn { transition: none; }
         .smn-btn:active:not(:disabled) { transform: none; }
+        .smn-wb-body { animation: none; }
+        .smn-wb-settings-summary { transition: none; }
         .smn-policy-state-enter { animation: none; }
         .smn-wb-inbox-item { animation: none; }
         .smn-sheet, .smn-sheet-backdrop { animation: none; }
@@ -1362,8 +1382,8 @@ window.__ModuleLoader__.load({
       h('div', { className: 'smn-wb-inbox-head' },
         h('div', {},
           h('h3', { className: 'smn-wb-inbox-title' }, '异常收件箱'),
-          h('p', { className: 'smn-muted' }, '需要你决定的异常和门禁；处理后引擎会继续推进。')),
-        h('span', { className: 'smn-wb-inbox-count' }, count === 0 ? '没有待处理' : count + ' 项待处理')),
+          count === 0 ? null : h('p', { className: 'smn-muted' }, '需要你决定的异常和门禁；处理后引擎会继续推进。')),
+        count === 0 ? null : h('span', { className: 'smn-wb-inbox-count' }, count + ' 项待处理')),
       count === 0
         ? h('p', { className: 'smn-wb-inbox-empty' }, '没有需要你处理的事')
         : h('ul', { className: 'smn-wb-inbox-list' },
@@ -1376,7 +1396,7 @@ window.__ModuleLoader__.load({
               return h('li', {
                 key: exception.id,
                 className: 'smn-wb-inbox-item',
-                style: { animationDelay: Math.min(index, 4) * 30 + 'ms' },
+                style: { '--smn-item-index': Math.min(index, 4) },
               },
               h('div', { className: 'smn-wb-inbox-main' },
                 h('div', { className: 'smn-wb-inbox-titlewrap' },
@@ -2380,6 +2400,13 @@ window.__ModuleLoader__.load({
       const budgetFlag = budget?.violations?.length > 0
         ? ' · 预算/上下文已达上限'
         : (budget?.warnings?.length > 0 ? ' · 预算接近上限' : '')
+      const budgetState = budget?.violations?.length > 0
+        ? '预算已达上限'
+        : (budget?.warnings?.length > 0 ? '预算接近上限' : '预算正常')
+      const settingsMeta = (schedule === 'paused' ? '自动推进已暂停' : '自动推进中')
+        + ' · ' + (assignmentMode === 'manual' ? '手动分派' : '自动分派')
+        + ' · ' + budgetState
+        + ' · 规约 v' + (project?.constraintsVersion ?? 0)
       const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '') + budgetFlag
 
       const detailItem = detailItemId ? workItemsById.get(detailItemId) ?? null : null
@@ -2423,6 +2450,17 @@ window.__ModuleLoader__.load({
         onDeleteConstraint,
       })
       const diagnosticsPanel = h(DiagnosticsPanel, { core })
+      const settingsPanel = h('section', { className: 'smn-wb-settings', 'aria-label': '策略与规约' },
+        h('details', { className: 'smn-wb-settings-details' },
+          h('summary', { className: 'smn-wb-settings-summary' },
+            h('span', { className: 'smn-wb-settings-main' },
+              h('span', { className: 'smn-wb-settings-title' }, '策略与规约'),
+              h('span', { className: 'smn-wb-settings-meta' }, settingsMeta))),
+          h('div', { className: 'smn-wb-settings-body' },
+            policyPanel,
+            budgetPanel,
+            constraintPanel,
+            diagnosticsPanel)))
       const seatPanel = h(SeatPanel, {
         seats,
         sessions,
@@ -2525,18 +2563,14 @@ window.__ModuleLoader__.load({
 
       const desktopContent = h(React.Fragment, null,
         inboxPanel,
-        policyPanel,
-        budgetPanel,
-        constraintPanel,
-        diagnosticsPanel,
+        settingsPanel,
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
             createObjectivePanel,
             objectives.length ? objectiveCards : objectiveEmpty),
           h('aside', { className: 'smn-wb-side' },
             seatPanel,
-            h(RunPanel, { runs, workItemsById, seatsById, outbox }))),
-        h('p', { className: 'smn-wb-note' }, '当前工作台支持自动与手动分派、Outbox 投递、结构化汇报、独立评审、依赖解锁、异常收件箱、调度策略与预算并发；预算或上下文达到上限会自动暂停并建立预算异常，暂停后仍可手动分派与处理异常。'))
+            h(RunPanel, { runs, workItemsById, seatsById, outbox }))))
 
       return h('div', {
         className: 'smn-wb' + (mobile ? ' smn-mobile' : ''),
@@ -2544,38 +2578,39 @@ window.__ModuleLoader__.load({
       },
         errorBlock,
         noticeBlock,
-        h('section', { className: 'smn-wb-overview', 'aria-label': '项目概览' },
-          h('div', { className: 'smn-wb-overview-head' },
-            h('div', { className: 'smn-wb-overview-copy' },
-              h('div', { className: 'smn-wb-kicker' }, '项目'),
-              h('h2', { className: 'smn-wb-project-name' }, project?.name ?? '默认项目'),
-              h('p', { className: 'smn-wb-project-meta' }, projectMeta)),
-            h('div', { className: 'smn-wb-overview-actions' },
-              h('button', {
-                className: 'smn-btn quiet',
-                type: 'button',
-                disabled: controlsBusy,
-                onClick: () => { void onSetAssignmentMode(assignmentMode === 'auto' ? 'manual' : 'auto') },
-              }, assignmentMode === 'auto' ? '切换为手动分派' : '切换为自动分派'),
-              h('button', {
-                className: 'smn-btn quiet',
-                type: 'button',
-                disabled: controlsBusy,
-                onClick: onRefresh,
-              }, loading ? '刷新中…' : '刷新'))),
-          mobile
-            ? h('details', { className: 'smn-mobile-fold smn-mobile-fold-inline' },
-                h('summary', { className: 'smn-mobile-fold-summary' }, '查看状态分布'),
-                h('div', { className: 'smn-mobile-fold-body' }, h(StateRail, { workItems })))
-            : h(StateRail, { workItems })),
-        mobile ? h(MobileWorkbenchNav, { active: mobileView, onChange: setMobileView }) : null,
-        mobile ? (
-          mobileView === 'goals'
-            ? mobileGoalsView
-            : mobileView === 'policy'
-              ? mobilePolicyView
-              : mobileWorkbenchView
-        ) : desktopContent,
+        h('div', { className: 'smn-wb-body' },
+          h('section', { className: 'smn-wb-overview', 'aria-label': '项目概览' },
+            h('div', { className: 'smn-wb-overview-head' },
+              h('div', { className: 'smn-wb-overview-copy' },
+                h('div', { className: 'smn-wb-kicker' }, '项目'),
+                h('h2', { className: 'smn-wb-project-name' }, project?.name ?? '默认项目'),
+                h('p', { className: 'smn-wb-project-meta' }, projectMeta)),
+              h('div', { className: 'smn-wb-overview-actions' },
+                h('button', {
+                  className: 'smn-btn quiet',
+                  type: 'button',
+                  disabled: controlsBusy,
+                  onClick: () => { void onSetAssignmentMode(assignmentMode === 'auto' ? 'manual' : 'auto') },
+                }, assignmentMode === 'auto' ? '切换为手动分派' : '切换为自动分派'),
+                h('button', {
+                  className: 'smn-btn quiet',
+                  type: 'button',
+                  disabled: controlsBusy,
+                  onClick: onRefresh,
+                }, loading ? '刷新中…' : '刷新'))),
+            mobile
+              ? h('details', { className: 'smn-mobile-fold smn-mobile-fold-inline' },
+                  h('summary', { className: 'smn-mobile-fold-summary' }, '查看状态分布'),
+                  h('div', { className: 'smn-mobile-fold-body' }, h(StateRail, { workItems })))
+              : h(StateRail, { workItems })),
+          mobile ? h(MobileWorkbenchNav, { active: mobileView, onChange: setMobileView }) : null,
+          mobile ? (
+            mobileView === 'goals'
+              ? mobileGoalsView
+              : mobileView === 'policy'
+                ? mobilePolicyView
+                : mobileWorkbenchView
+          ) : desktopContent),
         mobile && detailItem
           ? h(MobileDetailSheet, {
               key: detailItem.id,
@@ -2905,8 +2940,7 @@ window.__ModuleLoader__.load({
         if (!update) {
           return h('div', { className: 'smn-update', role: 'status' },
             h('div', { className: 'smn-update-copy' },
-              h('div', { className: 'smn-update-title' }, 'GitHub 更新'),
-              h('div', { className: 'smn-update-note' }, '正在检查 GitHub 上的新版本…')),
+              h('div', { className: 'smn-update-title' }, '正在检查更新…')),
             h('div', { className: 'smn-update-actions' },
               h('button', { className: 'smn-btn quiet', type: 'button', disabled: updateBusy, onClick: () => void checkUpdate(true) }, '检查更新')))
         }
@@ -2934,17 +2968,17 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'smn-update attention', role: 'status' },
             h('div', { className: 'smn-update-copy' },
               h('div', { className: 'smn-update-title' }, 'GitHub 上有新版本 v' + update.latest.version),
-              h('div', { className: 'smn-update-note' }, '当前 v' + update.currentVersion + '，发布清单来自 GitHub Releases。')),
+              h('div', { className: 'smn-update-note' }, '当前 v' + update.currentVersion + ' · 发布清单来自 GitHub Releases')),
             h('div', { className: 'smn-update-actions' },
-              h('button', { className: 'smn-btn primary', type: 'button', disabled: updateBusy, onClick: startUpdate }, updateBusy ? '启动中…' : '一键升级'),
+              h('button', { className: 'smn-btn upgrade', type: 'button', disabled: updateBusy, onClick: startUpdate }, updateBusy ? '启动中…' : '一键升级'),
               h('button', { className: 'smn-btn quiet', type: 'button', disabled: updateBusy, onClick: () => void checkUpdate(true) }, '重新检查')))
         }
-        return h('div', { className: 'smn-update', role: 'status' },
+        return h('div', { className: 'smn-update quiet', role: 'status' },
           h('div', { className: 'smn-update-copy' },
-            h('div', { className: 'smn-update-title' }, update.updateSupported ? '已是最新版本' : '当前安装方式不支持一键升级'),
-            h('div', { className: 'smn-update-note' }, update.updateSupported
-              ? '当前 v' + update.currentVersion + '；检查通过 GitHub Releases 的 latest.json。'
-              : '请使用 GitHub 地址安装插件后再启用 DSH 内更新。')),
+            h('div', { className: 'smn-update-title' }, update.updateSupported
+              ? '已是最新版本 · v' + update.currentVersion
+              : '当前安装方式不支持一键升级'),
+            update.updateSupported ? null : h('div', { className: 'smn-update-note' }, '从 GitHub 地址安装后可启用')),
           h('div', { className: 'smn-update-actions' },
             h('button', { className: 'smn-btn quiet', type: 'button', disabled: updateBusy, onClick: () => void checkUpdate(true) }, '检查更新')))
       }
@@ -2955,14 +2989,13 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         h('header', { className: 'smn-head' },
           h('div', { className: 'smn-head-copy' },
-            h('div', { className: 'smn-eyebrow' }, '会话矩阵 Next'),
+            h('div', { className: 'smn-eyebrow' },
+              '会话矩阵 Next',
+              version ? h('span', { className: 'smn-eyebrow-version' }, 'v' + version) : null),
             h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : '目标与任务'),
             h('p', { className: 'smn-sub' }, tab === 'workbench'
-              ? '把目标拆成带验收标准的工作项，绑定 DSH 会话席位后分派；运行、待投递与需要你处理的事项集中显示。'
-              : '记录目标并拆成任务；点击任务状态可在待开始、进行中、已完成之间切换。')),
-          h('div', { className: 'smn-head-side' },
-            version ? h('span', { className: 'smn-version' }, 'v' + version) : null,
-            h('button', { className: 'smn-btn quiet', type: 'button', disabled: updateBusy, onClick: () => void checkUpdate(true) }, '检查更新'))),
+              ? '把目标拆成工作项，绑定会话席位后分派；运行、投递与待处理事项集中在这里。'
+              : '记录目标并拆成任务；点击任务状态切换 待开始 / 进行中 / 已完成。'))),
         h(Tabs, { active: tab, onChange: setTab }),
         renderUpdate(),
         tab === 'workbench'
@@ -3010,7 +3043,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'smn-card-head' },
                   h('div', {},
                     h('h2', { className: 'smn-card-title' }, '新建目标'),
-                    h('p', { className: 'smn-muted' }, '目标是要达成的结果，任务挂在目标下。点击任务状态可切换 待开始 / 进行中 / 已完成。'))),
+                    h('p', { className: 'smn-muted' }, '目标是要达成的结果，任务挂在目标下。'))),
                 h('form', { className: 'smn-goal-form', onSubmit: createGoal },
                   h('input', {
                     id: 'smn-goal-title',
@@ -3056,8 +3089,7 @@ window.__ModuleLoader__.load({
                 busy,
                 onAddTask: addTask,
                 onCycleTask: cycleTask,
-              }))),
-        h('p', { className: 'smn-foot' }, '更新提示仅检查 GitHub Releases 的 latest.json；一键升级由 DSH 插件管理器执行，Git 安装会更新到发布清单指定的 commit。不会自动升级，必须由你点击。'))
+              }))))
     }
 
     function SessionWorkView({ sessionId, onOpenWorkbench }) {

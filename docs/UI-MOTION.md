@@ -1,4 +1,6 @@
-# 工作台界面动效与 unslop 记录（M0-5）
+# 工作台界面动效与 unslop 记录
+
+按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨。
 
 实现时间：2027-01-01（Asia/Shanghai，UTC+8）  
 环境：DSH `0.4.0-alpha.1`、隔离 `DSH_HOME`、自定义 web profile `next-m05`。  
@@ -448,3 +450,87 @@
 2. 真实 DSH 验证 38 项检查全部通过：延迟加载、空态/下一步聚焦、核心/目标/会话/更新/诊断失败与重试、会话/诊断初始请求 `AbortError`、更新轮询卸载后不再新增请求、底部详情 keydown 计数与 body 滚动锁恢复。
 3. 无 pageerror；控制台只有 5 次主动注入网络失败，无额外 console error。
 4. 页面未新增 color、type、spacing 或 motion token；加载/空/失败状态不依赖动画。
+
+## M2-7 前端动效与界面打磨（2027-01-01）
+
+本轮同时加载 `ui-motion` 与 `unslop` 两个技能：先拍真实 DSH 页面并用 Chromium 取样，按 `signs.md` 做改前审计，再按九轮顺序（Spacing → Color → Icons → Copy → Type → Layout → Details → Visuals → Motion）打磨，最后按 `ui-motion` 的方法与验收清单选择并落地动效。方向与检查清单参考 unslop（作者 @heydamir，CC BY 4.0）。改前见 `workbench-m2-7-before.png`，改后见 `workbench-m2-7-top.png`。
+
+### 方向（五问）
+
+- **Product.** 给单一 owner 在 DeepSeek Harness 里处理待决定事项、维护目标/工作项并查看运行与投递的控制台。
+- **Character.** 安静、精确、列表优先、像仪表。
+- **World.** 夜班控制台/仪表台；石墨中性表面，颜色只落在状态点、图表与唯一强调色。
+- **Moments.** 工作项状态轨、异常收件箱与工作项行是主要时刻；策略、预算、规约、诊断退到可展开的配置区。
+- **Signature.** 8px 状态点与 12px 等宽数字；同一套状态点出现在状态轨、收件箱、工作项行、运行行与详情中。
+
+### 三行 token 契约（最终复核）
+
+- **Palette.** 不新增颜色值，全部使用 DSH 主题 token：表面 `--dsw-alias-bg-base` / `bg-layer-1` / `bg-layer-2`；文本 primary / secondary；边框 border-l1 / border-l2；唯一强调色 `--dsw-alias-brand-primary`；success / warn / error 仅用于状态语义。没有渐变、彩色阴影、光晕或彩色洗底。
+- **Type.** 字号 12 / 13 / 15 / 20 / 22 / 24；字重 400 / 500 / 600；计数、版本、时间与诊断序号使用 `font-variant-numeric: tabular-nums`。不加载 webfont，沿用 DSH 系统字体栈。11px 已全部移除；不再使用负字距。
+- **Spacing.** 4px 网格，使用 4 / 8 / 12 / 16 / 20 / 24 / 32 / 48；控件圆角 8、标签页 12、卡片/面板 16（≤640px 12）、小徽标 6、状态点圆形；动效参数外置为 `--smn-ease`、`--smn-duration-fast/med/tab/sheet/enter`、`--smn-press-scale`、`--smn-stagger`。
+
+### 改前审计（真实 DSH 1440px / 390px 与 probe）
+
+- **重复更新入口**：`.smn-head-side` 有“检查更新”，`.smn-update` 里又有“检查更新”；默认“安装不支持”状态仍是一张 66px 高、两行文字 + 按钮的卡片；`.smn-version` 是 999px 胶囊（24px 高）。
+- **首屏被配置区占满**：`.smn-wb` 子节点顺序为 overview → inbox → policy（471px）→ budget → constraint → diagnostics → grid → note；页面根高 3265px，`.smn-wb-note` 在 y=3125、`.smn-foot` 在 y=3186，真正的工作项列表在首屏之后。
+- **小字与字重不一致**：probe 在 1440px 采到 30+ 个 11px 叶子文本（诊断标签/副文、时间线 seq/时间/元信息、会话事实与字段提示等）；`.smn-session-title` 带 `-0.01em` 负字距；`.smn-btn.primary` 字重 600，其它按钮为 500。
+- **圆角不成组**：`.smn-version`、`.smn-status`、`.smn-constraint-badge` 都是 999px 全胶囊，而控件为 8、面板为 16。
+- **文案冗余**：工作台底部有一段开发者说明，页脚又有一段更新机制说明；旧目标页副标题与卡片说明重复点击提示；空收件箱同时出现“没有待处理”、说明与“没有需要你处理的事”。
+- **动效参数与状态**：150 / 200 / 220 / 240ms、`scale(.98)` 与 30ms 错落写死在规则里；加载行切到内容主体没有过渡（改前页面上只有策略状态 200ms 动画在跑）；标签与移动视图按钮没有 hover 颜色反馈。没有 emoji、渐变、光晕、循环动画或彩色阴影。
+
+### 九轮处理摘要
+
+| 轮次 | 改动与取值 |
+|---|---|
+| 1. Spacing | 不新增间距；折叠摘要 56px 高、展开后四个面板保持 16px 间距；空收件箱收为 85px；改前 3265px（3 个工作项、无待办收件箱）→ 改后 1635px（6 个工作项，含 1 个待批门禁）。 |
+| 2. Color | 不新增颜色；更新默认态改为中性 `quiet`，可用更新/升级中/结果/错误才使用 warn/error 语义；“一键升级”改为 warn 填充的提示按钮而不是品牌 primary；深色主题只走宿主 token。 |
+| 3. Icons | 不新增图标或 emoji；继续使用 8px 状态点与文字动作；删除无功能的页头操作区。 |
+| 4. Copy | 更新检查加载改为“正在检查更新…”；不支持安装缩为“从 GitHub 地址安装后可启用”；已是最新合并为“已是最新版本 · v0.1.1”；可用更新说明缩短；工作台副标题缩短；目标页点击提示只保留一处；删除 `.smn-wb-note` 与 `.smn-foot`；空收件箱只保留结论。 |
+| 5. Type | 11px 全部提升为 12px：`.smn-status`、`.smn-session-fact dt`、`.smn-session-report-label`、`.smn-session-field-hint`、`.smn-session-join-note`、`.smn-diagnostic-label`、`.smn-diagnostic-sub`、`.smn-diagnostics-error-source`、`.smn-timeline-seq`、`.smn-timeline-time`、`.smn-timeline-meta`；`.smn-session-title` 字距归 0；主按钮字重 500；字重保持 400 / 500 / 600，数字保持 tabular。没有替换字体族。 |
+| 6. Layout | 桌面把策略、预算、规约、诊断收进默认收起的“策略与规约”`<details>`，摘要显示“自动推进中 · 手动分派 · 预算正常 · 规约 v0”；主栅格与“新建工作目标”进入首屏（y=732 < 900）；移动端三视图不变；375/768/1280/1440 全部无横向溢出。 |
+| 7. Details | 版本胶囊与“升级中”改普通文本；`.smn-status` 圆角 8、`.smn-constraint-badge` 圆角 6；标签、移动视图按钮与设置摘要补 hover；主操作只有“创建目标”，更新可用时“一键升级”不是 primary；焦点环 2px、禁用透明度 0.45、按压 scale 0.98 保持。 |
+| 8. Visuals | 不生成图片、不加插画；状态轨仍是产品自身唯一的数据时刻；不添加装饰图形或假数据。 |
+| 9. Motion | 新 `LOAD-04` 推导“工作台内容落位”，240ms、6px、只动 opacity/transform；动效参数全部外置为 CSS 变量；reduced-motion 覆盖新类；既有标签、收件箱、策略状态、移动抽屉与按压动效保留。 |
+
+### 明确跳过
+
+- RTL：界面为中文，方向与宿主一致；未做自定义镜像。
+- 独立 Storybook / 单文件 demo：真实 DSH 隔离 profile 就是可运行页面，直接验证真实组件。
+- 开源动效库：没有新增依赖；所有效果用 CSS `transform` / `opacity`。
+- Story video / 图片生成：unslop 的 Story video 录制器未随包提供（需要额外安装 Playwright 与 ffmpeg）；仪表盘不需要生成图片，也没有图片提示词。
+
+### ui-motion 选型
+
+| 用途 | 选型 | 理由 |
+|---|---|---|
+| 本轮主效果：工作台内容落位 | `LOAD-04`（列表落位，库外推导） | 从“正在读取工作台…”切到内容主体是一次状态切换；整体一次短落位即可说明内容到达，不把每张卡做成入场。 |
+| 标签切换 | `NAV-01`（既有） | 两段标签唯一导航；指示器滑动保持 220ms。 |
+| 收件箱条目 | 库外推导（M1-7 既有） | 新异常出现时 200ms 淡入 + 4px 上移、30ms 错落，保留并改为 CSS 变量驱动。 |
+| 策略状态 | 库外推导（M2-1 既有） | 暂停/恢复的状态反馈 200ms 淡入 + 2px 上移，保留。 |
+| 移动端底部抽屉 | `NAV-01` 底部弹窗（M2-4 既有） | 遮罩 200ms + 抽屉 240ms，同一缓动，保留。 |
+| 按压反馈 | 库外推导（M0-5 既有） | 150ms `scale(0.98)`，只动 transform。 |
+
+### 六段式提示词（工作台内容落位，按 LOAD-04 推导）
+
+```text
+我想在 DSH Web Client 插件 client.js 里实现工作台内容落位。
+
+【效果】工作台内容落位
+【触发】core bootstrap 首次到达、工作台主体挂载；从其它页签返回工作台时重新挂载
+【过程】0–240ms：整体从 opacity 0、translateY(6px) 到 opacity 1、translateY(0)；不做逐卡错落，不改变布局高度
+【结束与反馈】停在原位；不回弹；不阻塞按钮；刷新和审批写入不重播
+【参数】时长 240ms；缓动 cubic-bezier(0.22, 1, 0.36, 1)；位移 6px；只播放一次
+【约束】60fps；只动 opacity / transform；不影响布局；支持 prefers-reduced-motion；不阻塞主操作
+【不要】瞬间出现 / 硬切 / 整页从不同方向飞入 / 卡片弹跳 / 动画 width 或 height / 循环
+```
+
+实现位置：`client.js` 的 `.smn-wb-body` 与 `@keyframes smn-wb-enter`；参数变量 `--smn-duration-enter`（240ms）、`--smn-ease` 与 6px 位移；`prefers-reduced-motion: reduce` 下关闭。
+
+### 验收总结（M2-7）
+
+1. 真实 DSH 1440px 首屏：根高 1635px、主栅格 y=732，首屏可见“新建工作目标”；更新入口 1 个、默认态高 54px；策略与规约默认收起，展开后四个面板完好。
+2. 无 11px 以下文本、无渐变/阴影/emoji/负字距/循环动画；字重 400 / 500 / 600；唯一 primary 为“创建目标”，模拟更新可用时“一键升级”仍不是 primary。
+3. 动效：`.smn-wb-body` 0.24s、`cubic-bezier(0.22, 1, 0.36, 1)`、只播一次；刷新与审批后 animationstart 不增加；标签、收件箱、策略状态、抽屉和按压的既有值与 M0-5/M1-7/M2-1/M2-4 一致；所有 keyframes 只含 opacity/transform。
+4. `prefers-reduced-motion` 下进入、收件箱、策略状态、抽屉与按钮/标签过渡全部关闭；移动详情 Escape 关闭并恢复滚动锁。
+5. 375 / 390 / 768 / 1280 / 1440 下工作台与目标页无横向溢出；390px 触控目标全部 ≥ 44px；深色主题只显示宿主 token；无 pageerror，无意外 console error（仅 1 次注入的网络中止）。
+6. 截图：`workbench-m2-7-before.png`、`workbench-m2-7-top.png`、`workbench-m2-7-settings.png`、`workbench-m2-7-work-items.png`、`goals-m2-7.png`、`workbench-m2-7-update-available.png`、`workbench-m2-7-empty-inbox.png`、`workbench-m2-7-dark.png`、`workbench-m2-7-mobile.png`、`workbench-m2-7-mobile-goals.png`、`workbench-m2-7-mobile-policy.png`、`workbench-m2-7-mobile-detail.png`。完整记录见 [VERIFICATION-M2-7.md](VERIFICATION-M2-7.md)。
