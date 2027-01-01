@@ -309,6 +309,18 @@ test('optional notifications are disabled by default, send minimal webhook summa
   assert.equal(JSON.stringify(notification).includes('敏感验收'), false)
   assert.equal(Object.hasOwn(notification, 'payload'), false)
   assert.equal(Object.hasOwn(notification, 'report'), false)
+  const slaEscalationNotification = buildExceptionNotification(aggregate, {
+    ...event,
+    payload: {
+      ...event.payload,
+      kind: 'sla_escalated',
+      reason: 'execute_sla_escalated',
+      options: ['continue', 'cancel'],
+    },
+  })
+  assert.equal(slaEscalationNotification.kind, 'sla_escalated')
+  assert.equal(slaEscalationNotification.summary.includes('SLA 升级'), true)
+  assert.equal(slaEscalationNotification.summary.includes('execute_sla_escalated'), true)
   assert.deepEqual(readNotificationConfig({ SMN_NOTIFY_WEBHOOK_URL: ' http://127.0.0.1:9/hook ', SMN_NOTIFY_TIMEOUT_MS: '500' }), {
     url: 'http://127.0.0.1:9/hook',
     timeoutMs: 500,

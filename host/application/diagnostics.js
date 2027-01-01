@@ -69,11 +69,14 @@ const EXCEPTION_LABELS = Object.freeze({
   dependency_cancelled: '依赖已取消',
   budget: '预算超限',
   input: '等待输入',
+  sla_escalated: 'SLA 升级',
 })
 
 const TIMER_LABELS = Object.freeze({
   'run.sla': '执行超时检查',
   'review.sla': '评审超时检查',
+  'run.sla.escalation': '执行 SLA 升级',
+  'review.sla.escalation': '评审 SLA 升级',
   'run.retry': '重试退避',
   'seat.recover': '席位恢复',
 })

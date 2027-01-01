@@ -49,6 +49,7 @@ export const RETRY_BACKOFF_BASE_MS = 30_000
 export const RETRY_BACKOFF_MAX_MS = 300_000
 export const RUN_SLA_MS = 10 * 60_000
 export const REVIEW_SLA_MS = 20 * 60_000
+export const SLA_ESCALATION_DEFAULT_MS = 2 * 60_000
 export const BUDGET_WARN_RATIO = 0.8
 
 export const POLICY_LIMITS = Object.freeze({
@@ -60,6 +61,7 @@ export const POLICY_LIMITS = Object.freeze({
   retryQuarantineMs: Object.freeze({ min: 1_000, max: 3_600_000 }),
   slaExecuteMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
   slaReviewMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
+  slaEscalationMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
   budgetsProjectDailyTokens: Object.freeze({ min: 0, max: 1_000_000_000 }),
   budgetsProjectDailyWakeups: Object.freeze({ min: 0, max: 1_000_000 }),
   budgetsProjectMaxConcurrentRuns: Object.freeze({ min: 1, max: 100 }),
@@ -85,6 +87,7 @@ export function createDefaultPolicy() {
     sla: {
       executeMs: RUN_SLA_MS,
       reviewMs: REVIEW_SLA_MS,
+      escalationMs: SLA_ESCALATION_DEFAULT_MS,
     },
     budgets: {
       project: { dailyTokens: 2_000_000, dailyWakeups: 120, maxConcurrentRuns: 4 },
@@ -125,6 +128,22 @@ export function sessionPolicyOf(policy) {
   }
 }
 
+/**
+ * Read SLA policy with safe fallbacks. Aggregates compacted before the
+ * escalation delay existed keep loading; the second-stage delay defaults to
+ * two minutes until the next policy update.
+ */
+export function slaPolicyOf(policy) {
+  const raw = policy?.sla ?? {}
+  return {
+    executeMs: Number.isSafeInteger(raw.executeMs) ? raw.executeMs : RUN_SLA_MS,
+    reviewMs: Number.isSafeInteger(raw.reviewMs) ? raw.reviewMs : REVIEW_SLA_MS,
+    escalationMs: Number.isSafeInteger(raw.escalationMs)
+      ? raw.escalationMs
+      : SLA_ESCALATION_DEFAULT_MS,
+  }
+}
+
 export const EXCEPTION_KINDS = [
   'gate',
   'blocked',
@@ -137,6 +156,7 @@ export const EXCEPTION_KINDS = [
   'dependency_cancelled',
   'budget',
   'input',
+  'sla_escalated',
 ]
 
 export const EXCEPTION_OPTIONS_BY_KIND = Object.freeze({
@@ -151,6 +171,7 @@ export const EXCEPTION_OPTIONS_BY_KIND = Object.freeze({
   dependency_cancelled: Object.freeze(['requeue', 'cancel']),
   budget: Object.freeze(['acknowledge']),
   input: Object.freeze(['retry', 'cancel']),
+  sla_escalated: Object.freeze(['continue', 'cancel']),
 })
 
 export const DEFAULT_ROLE_CATALOG = Object.freeze([
@@ -579,6 +600,7 @@ function parsePolicyPatch(value) {
     const fieldSpecs = {
       executeMs: ['executeMs', POLICY_LIMITS.slaExecuteMs],
       reviewMs: ['reviewMs', POLICY_LIMITS.slaReviewMs],
+      escalationMs: ['escalationMs', POLICY_LIMITS.slaEscalationMs],
     }
     for (const field of Object.keys(value.sla)) {
       const specification = fieldSpecs[field]
@@ -1916,6 +1938,22 @@ function resolveOpenExceptionsForItem(draft, workItemId, at, { value, reason = n
   }
 }
 
+function resolveOpenSlaEscalationForRun(draft, run, at) {
+  for (const exception of Object.values(draft.exceptions ?? {})) {
+    if (exception.state !== 'open' || exception.kind !== 'sla_escalated') continue
+    if (exception.runId !== run.id) continue
+    exception.state = 'resolved'
+    exception.decision = {
+      actor: 'system',
+      value: 'auto_resolved',
+      reason: 'state_changed',
+      at,
+    }
+    exception.resolvedAt = at
+    exception.updatedAt = at
+  }
+}
+
 function requireException(state, id) {
   assertNonEmptyString(id, '异常 ID')
   const exception = state.exceptions?.[id]
@@ -1965,6 +2003,44 @@ export function workItemExceptionSpec(state, item) {
       }
     }
     return null
+  }
+  if (
+    (item.state === 'assigned' || item.state === 'running')
+    && waiting.kind === 'run'
+    && typeof waiting.refId === 'string'
+  ) {
+    const run = state.runs?.[waiting.refId]
+    if (
+      run !== undefined
+      && run.kind === 'execute'
+      && (run.state === 'delivered' || run.state === 'active')
+      && run.reportIdempotencyKey === undefined
+      && typeof run.slaEscalatedAt === 'string'
+    ) {
+      return {
+        kind: 'sla_escalated',
+        runId: run.id,
+        reason: 'execute_sla_escalated',
+        options: [...EXCEPTION_OPTIONS_BY_KIND.sla_escalated],
+      }
+    }
+  }
+  if (item.state === 'review' && waiting.kind === 'review' && typeof waiting.refId === 'string') {
+    const run = state.runs?.[waiting.refId]
+    if (
+      run !== undefined
+      && run.kind === 'review'
+      && (run.state === 'delivered' || run.state === 'active')
+      && run.reportIdempotencyKey === undefined
+      && typeof run.slaEscalatedAt === 'string'
+    ) {
+      return {
+        kind: 'sla_escalated',
+        runId: run.id,
+        reason: 'review_sla_escalated',
+        options: [...EXCEPTION_OPTIONS_BY_KIND.sla_escalated],
+      }
+    }
   }
   if (item.state === 'blocked' && waiting.kind === 'input') {
     return {
@@ -3756,6 +3832,7 @@ function applyPreparedEvent(draft, event) {
           waitingOn: { kind: 'input', reason: report.blockedReason ?? 'blocked', refId: run.id },
         })
       }
+      resolveOpenSlaEscalationForRun(draft, run, event.at)
       break
     }
 
@@ -3897,6 +3974,7 @@ function applyPreparedEvent(draft, event) {
           refId: run.id,
         }, { clearAssignee: true, clearReviewer: true })
       }
+      resolveOpenSlaEscalationForRun(draft, run, event.at)
       break
     }
 
@@ -4037,6 +4115,32 @@ function applyPreparedEvent(draft, event) {
           assert(payload.value === 'requeue', 'invalid_payload', '前置项异常只能强制继续或取消。')
           assert(item.state === 'open' && item.waitingOn?.kind === 'dependency', 'invalid_transition', '工作项当前不在等待依赖。')
           moveToReady(item, event.at, 'exception_requeue')
+        } else if (exception.kind === 'sla_escalated') {
+          assert(payload.value === 'continue', 'invalid_payload', 'SLA 升级异常只能继续等待或取消。')
+          const escalatedRun = exception.runId === null || exception.runId === undefined
+            ? null
+            : draft.runs[exception.runId]
+          assert(
+            escalatedRun !== undefined && escalatedRun !== null,
+            'invalid_transition',
+            'SLA 升级异常缺少活动运行。',
+          )
+          assert(
+            typeof escalatedRun.slaEscalatedAt === 'string',
+            'invalid_transition',
+            '运行当前没有待处理的 SLA 升级。',
+          )
+          assert(
+            item.waitingOn?.refId === escalatedRun.id
+              && (
+                (escalatedRun.kind === 'execute' && item.waitingOn?.kind === 'run')
+                || (escalatedRun.kind === 'review' && item.waitingOn?.kind === 'review')
+              ),
+            'invalid_transition',
+            '工作项当前不在该运行上等待。',
+          )
+          escalatedRun.slaEscalatedAt = null
+          escalatedRun.updatedAt = event.at
         } else if (exception.kind === 'review_cycles_exhausted' || exception.kind === 'review_run_failed') {
           assert(payload.value === 'retry_review', 'invalid_payload', '评审异常只能重新评审或取消。')
           assert(item.state === 'waiting_human' && item.waitingOn?.kind === 'input', 'invalid_transition', '工作项当前不在等待人工输入。')
@@ -4086,9 +4190,17 @@ function applyPreparedEvent(draft, event) {
           || item.waitingOn.refId !== run.id
         ) break
         moveToReady(item, event.at, 'retry_due')
-      } else if (payload.kind === 'run.sla' || payload.kind === 'review.sla') {
+      } else if (
+        payload.kind === 'run.sla'
+        || payload.kind === 'review.sla'
+        || payload.kind === 'run.sla.escalation'
+        || payload.kind === 'review.sla.escalation'
+      ) {
         if (run === undefined) break
-        const expectedKind = payload.kind === 'run.sla' ? 'execute' : 'review'
+        const escalation = payload.kind === 'run.sla.escalation' || payload.kind === 'review.sla.escalation'
+        const expectedKind = payload.kind === 'run.sla' || payload.kind === 'run.sla.escalation'
+          ? 'execute'
+          : 'review'
         if (run.kind !== expectedKind) break
         if (run.state !== 'delivered' && run.state !== 'active') break
         if (run.reportIdempotencyKey !== undefined) break
@@ -4101,11 +4213,20 @@ function applyPreparedEvent(draft, event) {
           if (item.state !== 'review') break
           if (item.waitingOn?.kind !== 'review' || item.waitingOn.refId !== run.id) break
         }
-        if (payload.sessionIdle !== true) break
-        const error = run.kind === 'execute'
-          ? { code: 'no_report', message: '执行运行在 SLA 期限内未提交汇报。' }
-          : { code: 'no_verdict', message: '评审运行在 SLA 期限内未提交结论。' }
-        applyRunFailure(draft, run, { at: event.at, retryable: true, error })
+        if (payload.sessionIdle === true) {
+          const error = run.kind === 'execute'
+            ? { code: 'no_report', message: '执行运行在 SLA 期限内未提交汇报。' }
+            : { code: 'no_verdict', message: '评审运行在 SLA 期限内未提交结论。' }
+          applyRunFailure(draft, run, { at: event.at, retryable: true, error })
+        } else if (escalation) {
+          if (run.slaEscalatedAt === undefined || run.slaEscalatedAt === null) {
+            run.slaEscalatedAt = event.at
+            run.updatedAt = event.at
+          }
+        } else if (payload.nudged === true) {
+          run.slaNudgedAt = event.at
+          run.updatedAt = event.at
+        }
       }
       break
     }
@@ -4229,6 +4350,16 @@ export function assertProjectInvariants(state) {
   assert(isPlainObject(state.policy?.sla), 'invariant_violation', 'sla 策略无效。')
   assertInvariantPolicyInteger(state.policy.sla.executeMs, 'sla.executeMs', POLICY_LIMITS.slaExecuteMs)
   assertInvariantPolicyInteger(state.policy.sla.reviewMs, 'sla.reviewMs', POLICY_LIMITS.slaReviewMs)
+  assert(
+    state.policy.sla.escalationMs === undefined
+      || (
+        Number.isSafeInteger(state.policy.sla.escalationMs)
+        && state.policy.sla.escalationMs >= POLICY_LIMITS.slaEscalationMs.min
+        && state.policy.sla.escalationMs <= POLICY_LIMITS.slaEscalationMs.max
+      ),
+    'invariant_violation',
+    'sla.escalationMs 无效。',
+  )
   assert(isPlainObject(state.policy?.gates), 'invariant_violation', 'gates 策略无效。')
   assertInvariantRiskList(state.policy.gates.executionRisks, 'gates.executionRisks')
   assertInvariantRiskList(state.policy.gates.completionRisks, 'gates.completionRisks')
@@ -4493,6 +4624,15 @@ export function assertProjectInvariants(state) {
     assert(run.deliveryId === null || (typeof run.deliveryId === 'string' && run.deliveryId.length > 0), 'invariant_violation', '运行 deliveryId 无效：' + id)
     assert(run.messageId === null || (typeof run.messageId === 'string' && run.messageId.length > 0), 'invariant_violation', '运行 messageId 无效：' + id)
     assert(run.receiptSeq === null || (Number.isSafeInteger(run.receiptSeq) && run.receiptSeq >= 0), 'invariant_violation', '运行 receiptSeq 无效：' + id)
+    for (const field of ['slaNudgedAt', 'slaEscalatedAt']) {
+      assert(
+        run[field] === undefined
+          || run[field] === null
+          || (typeof run[field] === 'string' && !Number.isNaN(Date.parse(run[field]))),
+        'invariant_violation',
+        '运行 ' + field + ' 无效：' + id,
+      )
+    }
     assert(run.kind === 'plan' || run.workItemId !== null, 'invariant_violation', '执行/评审运行必须关联工作项：' + id)
     if (run.kind === 'plan') {
       assert(typeof run.objectiveId === 'string' && Object.hasOwn(state.objectives, run.objectiveId), 'invariant_violation', '计划运行必须关联目标：' + id)

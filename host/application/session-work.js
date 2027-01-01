@@ -103,7 +103,13 @@ function deadlineView(aggregate, item) {
     .filter(timer => (
       (timer.firedAt === null || timer.firedAt === undefined)
       && timer.refId === waiting.refId
-      && (timer.kind === 'run.sla' || timer.kind === 'review.sla' || timer.kind === 'run.retry')
+      && (
+        timer.kind === 'run.sla'
+        || timer.kind === 'review.sla'
+        || timer.kind === 'run.sla.escalation'
+        || timer.kind === 'review.sla.escalation'
+        || timer.kind === 'run.retry'
+      )
     ))
     .sort((left, right) => String(left.dueAt).localeCompare(String(right.dueAt)))
   return timers.length > 0

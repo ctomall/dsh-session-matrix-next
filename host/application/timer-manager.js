@@ -237,7 +237,7 @@ export class TimerManager {
     return true
   }
 
-  async submitTimerFire(timer, sessionIdle) {
+  async submitTimerFire(timer, sessionIdle, nudged = false) {
     const result = await this.core.submitTimer({
       type: 'timer.fire',
       operationId: 'timer-fire:' + timer.id,
@@ -246,10 +246,15 @@ export class TimerManager {
         kind: timer.kind,
         refId: timer.refId,
         sessionIdle: sessionIdle === true,
+        ...(nudged === true ? { nudged: true } : {}),
         ...(timer.kind === 'seat.recover' ? { untilAt: timer.dueAt } : {}),
       },
     })
-    const isRunTimer = timer.kind === 'run.retry' || timer.kind === 'run.sla' || timer.kind === 'review.sla'
+    const isRunTimer = timer.kind === 'run.retry'
+      || timer.kind === 'run.sla'
+      || timer.kind === 'review.sla'
+      || timer.kind === 'run.sla.escalation'
+      || timer.kind === 'review.sla.escalation'
     const nowMs = Date.parse(this.clock())
     const dueMs = Date.parse(timer.dueAt)
     this.structuredLogger?.info?.('timer', 'timer.fired', {
@@ -270,7 +275,9 @@ export class TimerManager {
       await this.submitTimerFire(timer, false)
       return
     }
-    if (timer.kind !== 'run.sla' && timer.kind !== 'review.sla') {
+    const slaTimer = timer.kind === 'run.sla' || timer.kind === 'review.sla'
+    const escalationTimer = timer.kind === 'run.sla.escalation' || timer.kind === 'review.sla.escalation'
+    if (!slaTimer && !escalationTimer) {
       await this.submitTimerFire(timer, false)
       return
     }
@@ -279,7 +286,9 @@ export class TimerManager {
       await this.submitTimerFire(timer, false)
       return
     }
-    const expectedKind = timer.kind === 'run.sla' ? 'execute' : 'review'
+    const expectedKind = timer.kind === 'run.sla' || timer.kind === 'run.sla.escalation'
+      ? 'execute'
+      : 'review'
     if (run.kind !== expectedKind) {
       await this.submitTimerFire(timer, false)
       return
@@ -327,10 +336,20 @@ export class TimerManager {
       return
     }
 
+    if (escalationTimer) {
+      // The second check never interrupts an active or waiting session. The
+      // reducer records the SLA escalation and the Actor opens an owner inbox
+      // exception; no prompt is re-delivered.
+      await this.submitTimerFire(timer, false)
+      return
+    }
+
+    let nudged = false
     if (stateError === null) {
       await this.nudge(timer, snapshot, run)
+      nudged = true
     }
-    await this.submitTimerFire(timer, false)
+    await this.submitTimerFire(timer, false, nudged)
   }
 
   async nudge(timer, snapshot, run) {

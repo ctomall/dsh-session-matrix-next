@@ -1517,6 +1517,7 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
   assert.equal(h.state.policy.retry.quarantineAfterFailures, 3)
   assert.equal(h.state.policy.sla.executeMs, 600_000)
   assert.equal(h.state.policy.sla.reviewMs, 1_200_000)
+  assert.equal(h.state.policy.sla.escalationMs, 120_000)
   assert.deepEqual(h.state.policy.sessions, {
     autoCreateSeats: false,
     rotationMode: 'manual',
@@ -1533,7 +1534,7 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
       quarantineAfterFailures: 2,
       quarantineMs: 5_000,
     },
-    sla: { executeMs: 2_000, reviewMs: 4_000 },
+    sla: { executeMs: 2_000, reviewMs: 4_000, escalationMs: 5_000 },
     gates: { executionRisks: [], completionRisks: ['medium', 'high'] },
     sessions: {
       autoCreateSeats: true,
@@ -1546,7 +1547,7 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
   assert.equal(h.state.policy.retry.maxAttempts, 1)
   assert.equal(h.state.policy.retry.backoffMaxMs, 2_000)
   assert.equal(h.state.policy.retry.quarantineAfterFailures, 2)
-  assert.deepEqual(h.state.policy.sla, { executeMs: 2_000, reviewMs: 4_000 })
+  assert.deepEqual(h.state.policy.sla, { executeMs: 2_000, reviewMs: 4_000, escalationMs: 5_000 })
   assert.deepEqual(h.state.policy.gates, { executionRisks: [], completionRisks: ['medium', 'high'] })
   assert.deepEqual(h.state.policy.sessions, {
     autoCreateSeats: true,
@@ -1562,6 +1563,7 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
     { retry: { backoffMaxMs: 900 } },
     { retry: { unknown: 1 } },
     { sla: { executeMs: 999 } },
+    { sla: { escalationMs: 999 } },
     { gates: { executionRisks: ['critical'] } },
     { gates: { completionRisks: ['high', 'high'] } },
     { review: {} },

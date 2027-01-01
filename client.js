@@ -61,6 +61,7 @@ window.__ModuleLoader__.load({
       dependency_cancelled: { label: '前置项已取消', hint: '依赖的前置项已取消或被取代' },
       budget: { label: '预算告警', hint: '预算或上下文达到上限，自动推进已暂停' },
       input: { label: '等待输入', hint: '工作项在等待人工输入' },
+      sla_escalated: { label: 'SLA 升级', hint: '活动或等待审批的会话在首次催办后仍未完成，请选择继续等待或取消工作项' },
     }
 
     const EXCEPTION_OPTION = {
@@ -72,6 +73,7 @@ window.__ModuleLoader__.load({
       requeue: '强制继续',
       cancel: '取消工作项',
       acknowledge: '知道了',
+      continue: '继续等待',
     }
 
     const RISK_OPTIONS = [
@@ -148,6 +150,8 @@ window.__ModuleLoader__.load({
     const TIMER_KIND_LABEL = {
       'run.sla': '执行超时检查',
       'review.sla': '评审超时检查',
+      'run.sla.escalation': '执行 SLA 升级',
+      'review.sla.escalation': '评审 SLA 升级',
       'run.retry': '重试退避',
       'seat.recover': '席位恢复',
     }
@@ -182,6 +186,7 @@ window.__ModuleLoader__.load({
         quarantineSec: policySeconds(retry.quarantineMs, 300),
         executeSec: policySeconds(sla.executeMs, 600),
         reviewSec: policySeconds(sla.reviewMs, 1200),
+        escalationSec: policySeconds(sla.escalationMs, 120),
         executionRisks: Array.isArray(gates.executionRisks) ? [...gates.executionRisks] : ['high'],
         completionRisks: Array.isArray(gates.completionRisks) ? [...gates.completionRisks] : ['high'],
         eventMaxAgeDays: String(retention.eventMaxAgeDays ?? 30),
@@ -207,6 +212,7 @@ window.__ModuleLoader__.load({
         && integerIn(form.quarantineSec, 1, 3600)
         && integerIn(form.executeSec, 1, 86400)
         && integerIn(form.reviewSec, 1, 86400)
+        && integerIn(form.escalationSec, 1, 86400)
         && integerIn(form.eventMaxAgeDays, 0, 3650)
         && integerIn(form.eventMaxEvents, 0, 1000000)
         && integerIn(form.sessionContextHighWater, 1, 100)
@@ -3117,6 +3123,7 @@ window.__ModuleLoader__.load({
           sla: {
             executeMs: Number(form.executeSec) * 1000,
             reviewMs: Number(form.reviewSec) * 1000,
+            escalationMs: Number(form.escalationSec) * 1000,
           },
           gates: {
             executionRisks: [...form.executionRisks],
@@ -3216,10 +3223,11 @@ window.__ModuleLoader__.load({
                 numberField('maxCycles', '最多评审轮次', 1, 20, '次'))),
             h('fieldset', { className: 'smn-policy-group' },
               h('legend', { className: 'smn-policy-legend' }, '超时'),
-              h('p', { className: 'smn-policy-hint' }, '会话空闲且无汇报或结论时按超时处理；运行中的会话只催办一次。'),
+              h('p', { className: 'smn-policy-hint' }, '会话空闲且无汇报或结论时按超时处理；运行或等待审批的会话首次只催办一次，间隔后复查，仍活动则升级到收件箱。'),
               h('div', { className: 'smn-policy-fields' },
                 numberField('executeSec', '执行超时', 1, 86400, '秒'),
-                numberField('reviewSec', '评审超时', 1, 86400, '秒'))),
+                numberField('reviewSec', '评审超时', 1, 86400, '秒'),
+                numberField('escalationSec', '催办后升级', 1, 86400, '秒'))),
             h('fieldset', { className: 'smn-policy-group' },
               h('legend', { className: 'smn-policy-legend' }, '事件保留'),
               h('p', { className: 'smn-policy-hint' }, '事件超过保留期或数量上限时压缩为基线快照与摘要；0 表示关闭对应条件。'),

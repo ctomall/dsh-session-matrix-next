@@ -14,6 +14,7 @@ import {
   planAutoReviews,
   planDependencyUnlocks,
   planExecutionGates,
+  slaPolicyOf,
   workItemExceptionSpec,
 } from '../domain/model.js'
 
@@ -216,15 +217,27 @@ function planTimers({ aggregate, finalState, now }) {
       compareText(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
       || compareText(left.id, right.id)
     ))
+  const slaPolicy = slaPolicyOf(finalState.policy)
   for (const run of sortedRuns) {
     if (run.state !== 'delivered' && run.state !== 'active') continue
     if (run.reportIdempotencyKey !== undefined) continue
     if (run.kind !== 'execute' && run.kind !== 'review') continue
     const kind = run.kind === 'execute' ? 'run.sla' : 'review.sla'
-    const delay = run.kind === 'execute' ? finalState.policy.sla.executeMs : finalState.policy.sla.reviewMs
+    const delay = run.kind === 'execute' ? slaPolicy.executeMs : slaPolicy.reviewMs
     const baseMs = Date.parse(run.deliveredAt ?? run.createdAt ?? now)
     const dueAt = new Date((Number.isNaN(baseMs) ? nowMs : baseMs) + delay).toISOString()
     add(kind, run.id, dueAt)
+    if (
+      typeof run.slaNudgedAt === 'string'
+      && (run.slaEscalatedAt === undefined || run.slaEscalatedAt === null)
+    ) {
+      const escalationKind = run.kind === 'execute' ? 'run.sla.escalation' : 'review.sla.escalation'
+      const nudgeMs = Date.parse(run.slaNudgedAt)
+      const escalationDueAt = new Date(
+        (Number.isNaN(nudgeMs) ? nowMs : nudgeMs) + slaPolicy.escalationMs,
+      ).toISOString()
+      add(escalationKind, run.id, escalationDueAt)
+    }
   }
   const sortedSeats = Object.values(finalState.seats ?? {})
     .sort((left, right) => compareText(left.id, right.id))
@@ -452,7 +465,13 @@ function eventLogFields(projectId, event, aggregate, operationId, commandType) {
     case 'timer.fired': {
       fields.timerId = payload.timerId ?? null
       fields.kind = payload.kind ?? null
-      if (payload.kind === 'run.retry' || payload.kind === 'run.sla' || payload.kind === 'review.sla') {
+      if (
+        payload.kind === 'run.retry'
+        || payload.kind === 'run.sla'
+        || payload.kind === 'review.sla'
+        || payload.kind === 'run.sla.escalation'
+        || payload.kind === 'review.sla.escalation'
+      ) {
         runId = payload.refId ?? null
         if (runId !== null) {
           const run = snapshot.runs?.[runId]

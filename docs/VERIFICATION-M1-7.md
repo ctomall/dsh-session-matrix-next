@@ -77,7 +77,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 
 ### 真实 DSH 中未覆盖、由自动化测试覆盖的路径
 
-- 真实 DSH 起始会话均处于 idle，因此本轮真实环境验证的是 `sessionIdle = true` 的超时失败；`running` 与 `pendingInput` 场景下的“仅催办一次、不失败”由 `tests/timer-flow.test.mjs` 覆盖。
+- 真实 DSH 起始会话均处于 idle，因此本轮真实环境验证的是 `sessionIdle = true` 的超时失败；`running` 与 `pendingInput` 场景下的“仅催办一次、不失败”由 `tests/timer-flow.test.mjs` 覆盖（后续 P1 任务 4 的二次检查与 owner 升级另由 M1-8 `sla-escalation` 场景在真实 DSH 上验证，见 [VERIFICATION-SLA-ESCALATION.md](VERIFICATION-SLA-ESCALATION.md)）。
 - 真实 DSH 首次启动的过期 Timer 是启动对账为旧聚合补齐后立即触发的；第二次启动验证了已有 Timer 的恢复与不重复。`持久化过期 Timer 在新进程启动后触发` 由重启自动化测试覆盖，真实 DSH 未单独构造该场景。
 - 三轮重试耗尽进入 `retry_exhausted`、评审 SLA/`retry_review`、阻塞报告、`not_retryable`、运行取消与门禁拒绝后的后续异常由自动化测试覆盖；真实 DSH 验证了 `dependency_cancelled`、`gate` 与超时→退避→重试链路。
 - 本轮真实 DSH 未执行模型自主调用、脚本化模型端到端或 SIGKILL 崩溃注入；模型闭环已由 M1-8 完成，提交崩溃边界由 M0-6 覆盖。
@@ -97,7 +97,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 
 ## 限制与未实现项
 
-- 当前活动会话或等待审批会话的 SLA 只催办一次；尚未在催办后、或会话终止但未汇报时继续复查/升级。可配置 SLA、连续失败席位隔离与重派恢复已由 M2-1 完成，见 [VERIFICATION-M2-1.md](VERIFICATION-M2-1.md)；催办后的再次升级与催办节奏仍未实现。
+- 本记录中活动会话或等待审批会话的 SLA 只催办一次；催办后的二次检查与 owner 升级路径已由后续 P1 任务 4 补齐（见 [VERIFICATION-SLA-ESCALATION.md](VERIFICATION-SLA-ESCALATION.md)）。M1-7 当时的验证范围仍是单次催办；后续任务新增了持久二次检查、`sla_escalated` 收件箱异常与继续/取消决定，并保留“不判失败、不取消、不重投”。
 - 重试次数、退避基数/上限、执行与评审 SLA 已由 M2-1 改为可配置策略，并提供 owner 命令与工作台策略面板，见 [VERIFICATION-M2-1.md](VERIFICATION-M2-1.md)。
 - 启动对账每次会提交一条 `timer.reconciled` 事件；事件压缩与保留策略属于 M3-1。
 - 工作台只展示 open 异常；已解决异常的决定保留在 `snapshot.exceptions` 与事件日志中，但还没有独立的已处理历史视图（M2-5/M2-6）。

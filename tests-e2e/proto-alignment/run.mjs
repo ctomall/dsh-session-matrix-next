@@ -990,6 +990,8 @@ async function main() {
     await page.waitForFunction(name => (
       document.querySelector('.smn-settings-nav-sub')?.textContent?.includes(name)
     ), ownerUiProject.name, { timeout: 30000 })
+    const escalationSec = await page.locator('.smn-policy input[aria-label="催办后升级"]').inputValue()
+    check('设置-策略页显示可配置的 SLA 二次升级延迟', escalationSec === '120', { escalationSec })
     const roleIdInputs = page.locator('.smn-role-row input[aria-label="角色 ID"]')
     await roleIdInputs.first().waitFor({ state: 'visible', timeout: 30000 })
     const originalRoleValues = await roleIdInputs.evaluateAll(inputs => inputs.map(input => input.value))

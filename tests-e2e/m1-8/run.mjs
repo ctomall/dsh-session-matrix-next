@@ -1707,6 +1707,216 @@ async function scenarioOrphanCleanup() {
   }, checks)
 }
 
+async function scenarioSlaEscalation() {
+  const scenarioId = 'sla-escalation'
+  line('scenario: ' + scenarioId)
+  await setModelMode('baseline')
+  await ensureSeats(scenarioId, 1)
+  let view = await runtime.api.bootstrap()
+  if (view.snapshot.seats?.seat_coord) {
+    await submitCommand('seat.unbind', {
+      seatId: 'seat_coord',
+      sessionId: runtime.sessions.coord,
+      reason: 'M1-8 SLA escalation uses automatic execution assignment',
+    }, operationId(scenarioId, 'unbind_coord'))
+  }
+  await submitCommand('policy.update', {
+    assignment: { mode: 'manual' },
+    sla: { executeMs: 2_000, escalationMs: 8_000 },
+  }, operationId(scenarioId, 'policy'))
+  await setModelMode('hold-work-order-response')
+  const plan = await createPlan(scenarioId, {
+    title: 'M1-8 SLA escalation',
+    items: [workItem('sla', 'Active session SLA escalation')],
+  })
+  const itemId = plan.items[0].workItemId
+  assert.equal(plan.autoAssignments.length, 0, 'manual SLA scenario should not auto-assign existing ready items')
+  const assignment = await submitCommand('workItem.assign', {
+    id: itemId,
+    seatId: 'seat_exec',
+  }, operationId(scenarioId, 'assign'))
+  const runId = assignment.data.runId
+
+  const held = await waitFor(`${scenarioId}: work order response held`, async () => {
+    const control = await readModelControl()
+    return control.held?.runId === runId ? control : null
+  }, 60000, 300)
+
+  const firstSla = await waitFor(`${scenarioId}: first SLA nudge recorded`, async () => {
+    const current = await runtime.api.bootstrap()
+    const run = current.snapshot.runs?.[runId]
+    if (!run || typeof run.slaNudgedAt !== 'string') return null
+    const slaTimer = current.timers.find(timer => timer.kind === 'run.sla' && timer.refId === runId)
+    const escalationTimer = current.timers.find(timer => timer.kind === 'run.sla.escalation' && timer.refId === runId)
+    if (!slaTimer?.firedAt || !escalationTimer || escalationTimer.firedAt) return null
+    return { view: current, slaTimer, escalationTimer }
+  }, 30000, 300)
+  const firstView = firstSla.view
+  const nudgeId = 'smn-nudge:' + firstSla.slaTimer.id
+  const firstAudit = await waitFor(`${scenarioId}: nudge message and running session observed`, () => {
+    const audit = readJsonFile(auditPath)
+    if (!audit) return null
+    const exec = audit.sessions?.exec
+    const nudgeCount = (exec?.counts?.[nudgeId] ?? 0) + (exec?.inboxCounts?.[nudgeId] ?? 0)
+    if (nudgeCount < 1) return null
+    return { audit, nudgeCount, exec }
+  }, 30000, 300)
+
+  const escalated = await waitFor(`${scenarioId}: SLA escalation exception opened`, async () => {
+    const current = await runtime.api.bootstrap()
+    const exception = Object.values(current.snapshot.exceptions ?? {})
+      .find(entry => entry.state === 'open' && entry.kind === 'sla_escalated' && entry.workItemId === itemId)
+    if (!exception) return null
+    return { view: current, exception }
+  }, 30000, 300)
+  const escalationView = escalated.view
+  const effect = escalationView.outbox.find(entry => entry.payload?.runId === runId)
+  const deliveryId = effect ? 'smn-deliver:' + effect.id : null
+  const escalationAudit = await waitFor(`${scenarioId}: escalation audit observed`, () => {
+    const audit = readJsonFile(auditPath)
+    if (!audit) return null
+    const exec = audit.sessions?.exec
+    const nudgeCount = (exec?.counts?.[nudgeId] ?? 0) + (exec?.inboxCounts?.[nudgeId] ?? 0)
+    const deliveryUser = deliveryId === null ? 0 : exec?.counts?.[deliveryId] ?? 0
+    const deliveryInbox = deliveryId === null ? 0 : exec?.inboxCounts?.[deliveryId] ?? 0
+    if (nudgeCount !== 1 || deliveryUser !== 1 || deliveryInbox !== 1) return null
+    if (exec?.sessionState?.running !== true) return null
+    return { audit, nudgeCount, deliveryUser, deliveryInbox, exec }
+  }, 30000, 300)
+
+  await submitCommand('exception.resolve', {
+    id: escalated.exception.id,
+    decision: 'continue',
+    reason: 'M1-8 owner keeps the active session running',
+  }, operationId(scenarioId, 'continue'))
+  const afterContinue = await waitFor(`${scenarioId}: owner continue recorded`, async () => {
+    const current = await runtime.api.bootstrap()
+    const decision = current.snapshot.exceptions?.[escalated.exception.id]
+    if (!decision || decision.state !== 'resolved' || decision.decision?.value !== 'continue') return null
+    return current
+  }, 30000, 300)
+  const continueAudit = await waitFor(`${scenarioId}: no duplicate nudge after continue`, () => {
+    const audit = readJsonFile(auditPath)
+    if (!audit) return null
+    const exec = audit.sessions?.exec
+    const nudgeCount = (exec?.counts?.[nudgeId] ?? 0) + (exec?.inboxCounts?.[nudgeId] ?? 0)
+    if (nudgeCount !== 1) return null
+    return { audit, nudgeCount, exec }
+  }, 30000, 300)
+
+  await submitCommand('workItem.cancel', {
+    id: itemId,
+    reason: 'M1-8 SLA escalation verification complete',
+  }, operationId(scenarioId, 'cancel'))
+  const afterCancel = await waitFor(`${scenarioId}: owner cancel recorded`, async () => {
+    const current = await runtime.api.bootstrap()
+    const run = current.snapshot.runs?.[runId]
+    const item = current.snapshot.workItems?.[itemId]
+    if (run?.state !== 'cancelled' || item?.state !== 'cancelled') return null
+    return current
+  }, 30000, 300)
+
+  const openAfterContinue = Object.values(afterContinue.snapshot.exceptions ?? {})
+    .filter(entry => entry.state === 'open')
+  const openAfterCancel = Object.values(afterCancel.snapshot.exceptions ?? {})
+    .filter(entry => entry.state === 'open')
+  const runAtFirstSla = firstView.snapshot.runs?.[runId] ?? null
+  const itemAtFirstSla = firstView.snapshot.workItems?.[itemId] ?? null
+  const runAtEscalation = escalationView.snapshot.runs?.[runId] ?? null
+  const itemAtEscalation = escalationView.snapshot.workItems?.[itemId] ?? null
+  const runAfterContinue = afterContinue.snapshot.runs?.[runId] ?? null
+  const itemAfterContinue = afterContinue.snapshot.workItems?.[itemId] ?? null
+  const checks = []
+  addCheck(checks, 'SLA policy persists execute and escalation delay', {
+    executeMs: firstView.snapshot.policy?.sla?.executeMs ?? null,
+    escalationMs: firstView.snapshot.policy?.sla?.escalationMs ?? null,
+  }, { executeMs: 2_000, escalationMs: 8_000 })
+  addCheck(checks, 'first SLA check nudges once and schedules a persistent second check', {
+    runActive: ['delivered', 'active'].includes(runAtFirstSla?.state),
+    itemActive: ['assigned', 'running'].includes(itemAtFirstSla?.state),
+    runNudged: typeof runAtFirstSla?.slaNudgedAt === 'string',
+    firstTimerFired: Boolean(firstSla.slaTimer.firedAt),
+    secondTimerPending: firstSla.escalationTimer.firedAt === null,
+    nudgeMessages: firstAudit.nudgeCount,
+    sessionRunning: firstAudit.exec?.sessionState?.running === true,
+  }, {
+    runActive: true,
+    itemActive: true,
+    runNudged: true,
+    firstTimerFired: true,
+    secondTimerPending: true,
+    nudgeMessages: 1,
+    sessionRunning: true,
+  })
+  addCheck(checks, 'second SLA check opens an owner exception without failing the active run', {
+    exceptionKind: escalated.exception.kind,
+    exceptionReason: escalated.exception.reason,
+    options: escalated.exception.options,
+    runActive: ['delivered', 'active'].includes(runAtEscalation?.state),
+    itemActive: ['assigned', 'running'].includes(itemAtEscalation?.state),
+    escalated: typeof runAtEscalation?.slaEscalatedAt === 'string',
+    openExceptions: Object.values(escalationView.snapshot.exceptions ?? {})
+      .filter(entry => entry.state === 'open').length,
+  }, {
+    exceptionKind: 'sla_escalated',
+    exceptionReason: 'execute_sla_escalated',
+    options: ['continue', 'cancel'],
+    runActive: true,
+    itemActive: true,
+    escalated: true,
+    openExceptions: 1,
+  })
+  addCheck(checks, 'second check does not re-deliver or send another nudge', {
+    nudgeMessages: escalationAudit.nudgeCount,
+    deliveryUserMessages: escalationAudit.deliveryUser,
+    deliveryInboxMessages: escalationAudit.deliveryInbox,
+    modelHold: escalationAudit.exec?.sessionState?.running === true && held.held?.runId === runId,
+  }, {
+    nudgeMessages: 1,
+    deliveryUserMessages: 1,
+    deliveryInboxMessages: 1,
+    modelHold: true,
+  })
+  addCheck(checks, 'owner continue acknowledges escalation and keeps the run active', {
+    decision: afterContinue.snapshot.exceptions?.[escalated.exception.id]?.decision?.value ?? null,
+    runActive: ['delivered', 'active'].includes(runAfterContinue?.state),
+    itemActive: ['assigned', 'running'].includes(itemAfterContinue?.state),
+    openExceptions: openAfterContinue.length,
+    nudgeMessages: continueAudit.nudgeCount,
+  }, {
+    decision: 'continue',
+    runActive: true,
+    itemActive: true,
+    openExceptions: 0,
+    nudgeMessages: 1,
+  })
+  addCheck(checks, 'owner cancel terminates the escalated run and work item', {
+    runState: afterCancel.snapshot.runs?.[runId]?.state ?? null,
+    itemState: afterCancel.snapshot.workItems?.[itemId]?.state ?? null,
+    openExceptions: openAfterCancel.length,
+  }, {
+    runState: 'cancelled',
+    itemState: 'cancelled',
+    openExceptions: 0,
+  })
+  finishScenario(scenarioId, '活动会话首次催办后二次升级到 owner 收件箱，不误判、不重投', {
+    objectiveId: plan.objectiveId,
+    itemId,
+    runId,
+    firstSlaTimerId: firstSla.slaTimer.id,
+    escalationTimerId: firstSla.escalationTimer.id,
+    exceptionId: escalated.exception.id,
+    modelHold: { mode: held.held?.mode ?? null, runId: held.held?.runId ?? null },
+    nudgeId,
+    deliveryId,
+    auditAt: {
+      first: firstAudit.audit.at ?? null,
+      escalation: escalationAudit.audit.at ?? null,
+      continue: continueAudit.audit.at ?? null,
+    },
+  }, checks)
+}
+
 const SCENARIOS = [
   ['baseline', scenarioBaseline],
   ['crash-after-delivery', scenarioCrashAfterDelivery],
@@ -1716,6 +1926,7 @@ const SCENARIOS = [
   ['coordinator-plan', scenarioCoordinatorPlan],
   ['seat-lifecycle', scenarioSeatLifecycle],
   ['orphan-cleanup', scenarioOrphanCleanup],
+  ['sla-escalation', scenarioSlaEscalation],
 ]
 
 async function main() {

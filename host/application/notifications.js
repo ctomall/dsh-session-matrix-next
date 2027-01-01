@@ -12,6 +12,7 @@ export const NOTIFICATION_LABELS = Object.freeze({
   dependency_cancelled: '依赖已取消',
   budget: '预算超限',
   input: '等待输入',
+  sla_escalated: 'SLA 升级',
 })
 
 export const DEFAULT_NOTIFICATION_TIMEOUT_MS = 2000

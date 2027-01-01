@@ -131,7 +131,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - 真实 DSH 验证没有模型 API key：门禁、暂停、隔离与恢复通过工作台/Owner API 和真实 Outbox 投递失败触发，没有让模型自主走策略流程。重试次数/退避/SLA/评审轮次的精确时序由 `tests/policy-flow.test.mjs` 覆盖，未在真实 DSH 上等待完整 SLA 或多次退避。
 - 真实 DSH 的 Phase 3/Phase 4 使用假会话 id 触发 `session/not-found`；这不是完整的 DSH 会话执行，不代表真实模型的汇报/评审行为。真实模型端到端仍以 M1-8 为基础。
 - 本轮未新增 owner 手动覆盖命令 `run.cancel`、`run.retry` 或 `item.reassign`；这些命令仍未加入 Owner API 白名单。现有的异常收件箱 `retry` / `cancel` 与 owner 手动分派继续工作。
-- 活动会话/等待审批会话的 SLA 仍只催办一次；M2-1 没有加入催办后的再次升级或催办节奏配置。
+- M2-1 时活动会话/等待审批会话的 SLA 只催办一次；后续 P1 任务 4 已加入可配置的 `sla.escalationMs`、持久二次检查与 owner 升级路径（见 [VERIFICATION-SLA-ESCALATION.md](VERIFICATION-SLA-ESCALATION.md)），M2-1 本身未包含该升级路径。
 - `seat.recover` 之外的 Timer 仍按 kind/refId 唯一；`seat.recover` 的多 Timer 行为是为连续隔离保留审计记录而做的显式例外。
 - 未在本轮实现 M2-2（预算/并发/Token 上限）、M2-3（约束分级）、M2-4（完整移动端交互）、M2-5（会话内工作视图/诊断时间线）与 M2-6（完整空/加载/失败态）；390px 仅验证策略面板与工作台的横向溢出，未验证所有移动端交互。
 - 未在真实 DSH 上验证跨 principal 的 HTTP 越权；owner 命令隔离由 `tests/core-service.test.mjs` 覆盖，未认证 401 已在本轮验证。

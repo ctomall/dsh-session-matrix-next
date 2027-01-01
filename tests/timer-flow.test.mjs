@@ -272,7 +272,7 @@ for (const scenario of [
     },
   },
 ]) {
-  test('SLA nudges a ' + scenario.name + ' session once and never fails it', async () => {
+  test('SLA nudges a ' + scenario.name + ' session once, then escalates to the owner without failing it', async () => {
     const context = await setup()
     const { engine, sessions, clock, worker, timers, executorSession, objectiveId } = context
     const item = await createItem(engine, objectiveId)
@@ -292,23 +292,276 @@ for (const scenario of [
     const sla = view.timers.find(timer => timer.kind === 'run.sla' && timer.refId === runId)
     assert.ok(sla)
     assert.ok(sla.firedAt)
+    assert.equal(view.snapshot.runs[runId].slaNudgedAt !== undefined, true)
+    const escalation = view.timers.find(timer => timer.kind === 'run.sla.escalation' && timer.refId === runId)
+    assert.ok(escalation)
+    assert.equal(escalation.firedAt, null)
     const nudges = sessions.calls.filter(call => (
       call.method === 'promptText' && String(call.requestId).startsWith('smn-nudge:')
     ))
     assert.equal(nudges.length, 1)
     assert.match(nudges[0].text, new RegExp(runId))
 
+    clock.advance(2 * 60_000)
+    assert.equal(await timers.tick(), 1)
+    view = await engine.bootstrap()
+    const escalated = openExceptionOf(view, itemId)
+    assert.ok(escalated)
+    assert.equal(escalated.kind, 'sla_escalated')
+    assert.equal(escalated.reason, 'execute_sla_escalated')
+    assert.deepEqual(escalated.options, ['continue', 'cancel'])
+    assert.equal(view.snapshot.runs[runId].state, 'delivered')
+    assert.equal(view.snapshot.runs[runId].slaEscalatedAt !== undefined, true)
+    const nudgesAtEscalation = sessions.calls.filter(call => (
+      call.method === 'promptText' && String(call.requestId).startsWith('smn-nudge:')
+    ))
+    assert.equal(nudgesAtEscalation.length, 1)
+
+    const resolved = await engine.submitCommand({
+      type: 'exception.resolve',
+      operationId: nextOperation('continue_sla'),
+      expectedRevision: view.revision,
+      payload: { id: escalated.id, decision: 'continue', reason: 'keep the active session running' },
+    })
+    assert.equal(resolved.replayed, false)
+    view = await engine.bootstrap()
+    assert.equal(view.snapshot.exceptions[escalated.id].state, 'resolved')
+    assert.equal(view.snapshot.exceptions[escalated.id].decision.value, 'continue')
+    assert.equal(openExceptionOf(view, itemId), null)
+    assert.equal(view.snapshot.runs[runId].state, 'delivered')
+    assert.equal(view.snapshot.runs[runId].slaEscalatedAt, null)
+    assert.equal(view.snapshot.workItems[itemId].state, 'assigned')
+    assert.equal(view.timers.filter(timer => timer.kind === 'run.sla' && timer.refId === runId).length, 1)
+    assert.equal(view.timers.filter(timer => timer.kind === 'run.sla.escalation' && timer.refId === runId).length, 1)
     clock.advance(30 * 60_000)
     assert.equal(await timers.tick(), 0)
+
     view = await engine.bootstrap()
     const nudgesAfter = sessions.calls.filter(call => (
       call.method === 'promptText' && String(call.requestId).startsWith('smn-nudge:')
     ))
     assert.equal(nudgesAfter.length, 1)
-    assert.equal(view.timers.filter(timer => timer.kind === 'run.sla' && timer.refId === runId).length, 1)
     assert.equal(view.snapshot.workItems[itemId].state, 'assigned')
   })
 }
+
+test('configured SLA escalation rechecks an idle session at the second deadline and starts a retry', async () => {
+  const context = await setup()
+  const { engine, sessions, clock, worker, timers, executorSession, objectiveId } = context
+  let view = await engine.bootstrap()
+  await engine.submitCommand({
+    type: 'policy.update',
+    operationId: nextOperation('sla_escalation_policy'),
+    expectedRevision: view.revision,
+    payload: { sla: { executeMs: 2_000, escalationMs: 3_000 } },
+  })
+  const item = await createItem(engine, objectiveId)
+  const itemId = item.workItemId
+  const runId = item.data.autoAssignments[0].runId
+  assert.equal(await worker.tick(), 1)
+
+  clock.advance(2_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.runs[runId].slaNudgedAt !== undefined, true)
+  assert.equal(openExceptionOf(view, itemId), null)
+  const followUp = view.timers.find(timer => timer.kind === 'run.sla.escalation' && timer.refId === runId)
+  assert.ok(followUp)
+  assert.equal(
+    Date.parse(followUp.dueAt) - Date.parse(view.snapshot.runs[runId].slaNudgedAt),
+    3_000,
+  )
+
+  clock.advance(2_999)
+  assert.equal(await timers.tick(), 0)
+  sessions.finishTurn(executorSession.sessionId)
+  clock.advance(1)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  const current = view.snapshot.workItems[itemId]
+  assert.equal(current.state, 'ready')
+  assert.equal(current.waitingOn.kind, 'retry')
+  assert.equal(current.waitingOn.refId, runId)
+  assert.equal(view.snapshot.runs[runId].state, 'failed')
+  assert.equal(view.snapshot.runs[runId].error.code, 'no_report')
+  assert.equal(openExceptionOf(view, itemId), null)
+  const firedFollowUp = view.timers.find(timer => timer.kind === 'run.sla.escalation' && timer.refId === runId)
+  assert.ok(firedFollowUp?.firedAt)
+})
+
+test('review SLA second check escalates an active review instead of failing it', async () => {
+  const context = await setup({ reviewer: true })
+  const { engine, sessions, clock, worker, timers, executorSession, reviewerSession, objectiveId } = context
+  let view = await engine.bootstrap()
+  await engine.submitCommand({
+    type: 'policy.update',
+    operationId: nextOperation('review_sla_escalation_policy'),
+    expectedRevision: view.revision,
+    payload: { sla: { reviewMs: 2_000, escalationMs: 3_000 } },
+  })
+  const item = await createItem(engine, objectiveId)
+  const itemId = item.workItemId
+  const runId = item.data.autoAssignments[0].runId
+  assert.equal(await worker.tick(), 1)
+  sessions.finishTurn(executorSession.sessionId)
+  const report = await engine.agentWorkReport(executorSession.sessionId, reportDone(runId))
+  assert.equal(report.workItemState, 'review')
+  view = await engine.bootstrap()
+  const reviewRunId = view.snapshot.workItems[itemId].waitingOn.refId
+  assert.equal(view.snapshot.workItems[itemId].waitingOn.kind, 'review')
+  assert.equal(await worker.tick(), 1)
+  assert.equal(sessions.requireSession(reviewerSession.sessionId).state.running, true)
+
+  clock.advance(2_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.runs[reviewRunId].slaNudgedAt !== undefined, true)
+  assert.equal(openExceptionOf(view, itemId), null)
+  clock.advance(3_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  const exception = openExceptionOf(view, itemId)
+  assert.ok(exception)
+  assert.equal(exception.kind, 'sla_escalated')
+  assert.equal(exception.reason, 'review_sla_escalated')
+  assert.deepEqual(exception.options, ['continue', 'cancel'])
+  assert.equal(view.snapshot.runs[reviewRunId].state, 'delivered')
+  assert.equal(view.snapshot.workItems[itemId].state, 'review')
+  const nudges = sessions.calls.filter(call => (
+    call.method === 'promptText' && String(call.requestId).startsWith('smn-nudge:')
+  ))
+  assert.equal(nudges.length, 1)
+
+  await engine.submitCommand({
+    type: 'exception.resolve',
+    operationId: nextOperation('continue_review_sla'),
+    expectedRevision: view.revision,
+    payload: { id: exception.id, decision: 'continue', reason: 'keep the review running' },
+  })
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.exceptions[exception.id].state, 'resolved')
+  assert.equal(view.snapshot.exceptions[exception.id].decision.value, 'continue')
+  assert.equal(openExceptionOf(view, itemId), null)
+  assert.equal(view.snapshot.runs[reviewRunId].state, 'delivered')
+  assert.equal(view.snapshot.workItems[itemId].state, 'review')
+})
+
+test('owner can cancel an active run from an SLA escalation exception', async () => {
+  const context = await setup()
+  const { engine, clock, worker, timers, objectiveId } = context
+  let view = await engine.bootstrap()
+  await engine.submitCommand({
+    type: 'policy.update',
+    operationId: nextOperation('sla_cancel_policy'),
+    expectedRevision: view.revision,
+    payload: { sla: { executeMs: 2_000, escalationMs: 3_000 } },
+  })
+  const item = await createItem(engine, objectiveId)
+  const itemId = item.workItemId
+  const runId = item.data.autoAssignments[0].runId
+  assert.equal(await worker.tick(), 1)
+  clock.advance(2_000)
+  assert.equal(await timers.tick(), 1)
+  clock.advance(3_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  const exception = openExceptionOf(view, itemId)
+  assert.ok(exception)
+  assert.equal(exception.kind, 'sla_escalated')
+
+  await engine.submitCommand({
+    type: 'exception.resolve',
+    operationId: nextOperation('cancel_sla_run'),
+    expectedRevision: view.revision,
+    payload: { id: exception.id, decision: 'cancel', reason: 'owner stopped the long-running session' },
+  })
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.exceptions[exception.id].state, 'resolved')
+  assert.equal(view.snapshot.exceptions[exception.id].decision.value, 'cancel')
+  assert.equal(view.snapshot.runs[runId].state, 'cancelled')
+  assert.equal(view.snapshot.workItems[itemId].state, 'cancelled')
+  assert.equal(openExceptionOf(view, itemId), null)
+  assert.equal(await timers.tick(), 0)
+})
+
+test('a report after an SLA escalation closes the owner exception automatically', async () => {
+  const context = await setup()
+  const { engine, sessions, clock, worker, timers, executorSession, objectiveId } = context
+  let view = await engine.bootstrap()
+  await engine.submitCommand({
+    type: 'policy.update',
+    operationId: nextOperation('sla_auto_close_policy'),
+    expectedRevision: view.revision,
+    payload: { sla: { executeMs: 2_000, escalationMs: 3_000 } },
+  })
+  const item = await createItem(engine, objectiveId)
+  const itemId = item.workItemId
+  const runId = item.data.autoAssignments[0].runId
+  assert.equal(await worker.tick(), 1)
+  clock.advance(2_000)
+  assert.equal(await timers.tick(), 1)
+  clock.advance(3_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  const exception = openExceptionOf(view, itemId)
+  assert.ok(exception)
+  assert.equal(exception.kind, 'sla_escalated')
+
+  sessions.finishTurn(executorSession.sessionId)
+  const report = await engine.agentWorkReport(executorSession.sessionId, reportDone(runId))
+  assert.equal(report.workItemState, 'review')
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.exceptions[exception.id].state, 'resolved')
+  assert.equal(view.snapshot.exceptions[exception.id].decision.value, 'auto_resolved')
+  assert.equal(openExceptionOf(view, itemId), null)
+  assert.equal(view.snapshot.workItems[itemId].state, 'review')
+  assert.equal(view.snapshot.runs[runId].state, 'settled')
+})
+
+test('a review verdict after an SLA escalation closes the owner exception automatically', async () => {
+  const context = await setup({ reviewer: true })
+  const { engine, sessions, clock, worker, timers, executorSession, reviewerSession, objectiveId } = context
+  let view = await engine.bootstrap()
+  await engine.submitCommand({
+    type: 'policy.update',
+    operationId: nextOperation('review_sla_auto_close_policy'),
+    expectedRevision: view.revision,
+    payload: { sla: { reviewMs: 2_000, escalationMs: 3_000 } },
+  })
+  const item = await createItem(engine, objectiveId)
+  const itemId = item.workItemId
+  const runId = item.data.autoAssignments[0].runId
+  assert.equal(await worker.tick(), 1)
+  sessions.finishTurn(executorSession.sessionId)
+  const report = await engine.agentWorkReport(executorSession.sessionId, reportDone(runId))
+  assert.equal(report.workItemState, 'review')
+  view = await engine.bootstrap()
+  const reviewRunId = view.snapshot.workItems[itemId].waitingOn.refId
+  assert.equal(await worker.tick(), 1)
+  clock.advance(2_000)
+  assert.equal(await timers.tick(), 1)
+  clock.advance(3_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  const exception = openExceptionOf(view, itemId)
+  assert.ok(exception)
+  assert.equal(exception.kind, 'sla_escalated')
+  assert.equal(exception.reason, 'review_sla_escalated')
+
+  const verdict = await engine.agentReview(reviewerSession.sessionId, {
+    runId: reviewRunId,
+    verdict: 'pass',
+    findings: ['reviewed after the SLA escalation'],
+    severity: 'low',
+  })
+  assert.equal(verdict.workItemState, 'done')
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.exceptions[exception.id].state, 'resolved')
+  assert.equal(view.snapshot.exceptions[exception.id].decision.value, 'auto_resolved')
+  assert.equal(openExceptionOf(view, itemId), null)
+  assert.equal(view.snapshot.workItems[itemId].state, 'done')
+  assert.equal(view.snapshot.runs[reviewRunId].state, 'settled')
+})
 
 test('review SLA escalates a missing verdict and owner retry_review starts a new review', async () => {
   const context = await setup({ reviewer: true })
