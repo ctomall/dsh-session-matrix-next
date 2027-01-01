@@ -74,7 +74,7 @@
 - [x] **目标 v4/v5** — 目标列表与详情、6 项统计、按依赖分层并带连线的流程、任务树、参与成员卡、成员工作抽屉（正在做 / 待开始 / 卡住 / 已完成）、流转记录与流程规则；节点打开工作项详情抽屉。
 - [x] **团队** — 新增一级页签，复用席位列表、会话选择、角色绑定与容量维护。
 - [x] **设置 v6** — 项目规约的新增/编辑约束改为右侧抽屉（手机底部 Sheet 样式），沿用既有约束字段与校验。
-- [x] **验证** — 真实 DSH 隔离 profile `next-proto` + Chromium 首批 11/11 通过，追加剩余项第一批后 17/17（1440×1000 与 390×844）；`pnpm test` 177 项通过、`pnpm run check` 通过；记录见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
+- [x] **验证** — 真实 DSH 隔离 profile `next-proto` + Chromium 首批 11/11 通过，追加工件 33–35 后 17/17，追加工件 38 后 21/21（1440×1000 与 390×844）；`pnpm test` 179 项通过、`pnpm run check` 通过；记录见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
 
 说明：这是对既有 milestone 页面实现的原型对齐修正，不改变原 32 项任务清单。剩余差异已转为面板任务 33–40：
 
@@ -83,11 +83,11 @@
 - [x] 任务 35：团队页选择会话抽屉、筛选与席位详情
 - [ ] 任务 36：会话策略与换新会话继续（自动新增席位/轮换）
 - [ ] 任务 37：约束作用域扩展与文档预览（路径/动作/任务类型）
-- [ ] 任务 38：工作台“全部项目”聚合读取与处理
+- [x] 任务 38：工作台“全部项目”聚合读取与处理（只读聚合接口、项目标签与处理后进入对应项目）
 - [ ] 任务 39：更新历史 M3-4/M3-5/M3-6 e2e 到四页签
 - [ ] 任务 40：原型剩余项真实 DSH 验证与文档同步
 
-当前真实 DSH 原型对齐脚本 17/17 通过；其余差异与证据见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
+当前真实 DSH 原型对齐脚本 21/21 通过；仍待继续的是任务 36、37、39、40，差异与证据见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
 
 ## 对应关系
 

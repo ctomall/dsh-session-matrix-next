@@ -10,7 +10,11 @@ import { LEGACY_STATE_SCHEMA_VERSION } from './infra/data-version.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
 import { buildDiagnostics } from './application/diagnostics.js'
-import { buildWorkbenchView } from './application/workbench-view.js'
+import {
+  buildExceptionContexts,
+  buildProjectWorkbenchScope,
+  buildWorkbenchView,
+} from './application/workbench-view.js'
 import { buildMetrics } from './application/metrics.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
@@ -215,6 +219,34 @@ export class CoreService {
       timers: aggregate.timers,
       budget: budgetStatus(aggregate.snapshot),
     }
+  }
+
+  /**
+   * Bounded project counts and open-exception metadata for the hub's
+   * all-projects workbench. This is a read-only view: writes still require a
+   * project-scoped command after the owner selects that project.
+   */
+  async workbenchScopeSummary() {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    return buildProjectWorkbenchScope(this.store.peek())
+  }
+
+  /**
+   * Work-item, dependency and run context for the bounded all-projects inbox
+   * rows selected by the hub. Only string exception ids are accepted.
+   */
+  async workbenchExceptionContext(exceptionIds) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    if (
+      !Array.isArray(exceptionIds)
+      || exceptionIds.length > 200
+      || exceptionIds.some(id => typeof id !== 'string' || id.trim().length === 0)
+    ) {
+      throw new CommandError('invalid_command', '全部项目收件箱上下文参数无效。')
+    }
+    return buildExceptionContexts(this.store.peek(), exceptionIds)
   }
 
   async listSessions() {

@@ -1,10 +1,15 @@
 {
-  "startedAt": "2027-01-01T10:12:38.692Z",
+  "startedAt": "2027-01-01T10:20:50.867Z",
   "checks": [
     {
       "name": "原型验证数据已写入：目标/工作项/席位",
       "passed": true,
-      "detail": "{\"objectiveId\":\"objective_2aa230ff346b49919387\",\"itemCount\":6,\"seatCount\":5,\"assignedSeatLabel\":\"后端 1\"}"
+      "detail": "{\"objectiveId\":\"objective_ded468430028427dbc35\",\"itemCount\":6,\"seatCount\":5,\"assignedSeatLabel\":\"后端 1\",\"defaultProjectId\":\"project_default\"}"
+    },
+    {
+      "name": "全部项目聚合接口返回项目计数与带项目标签的收件箱",
+      "passed": true,
+      "detail": "{\"secondProject\":{\"projectId\":\"project_8bd329bd4211496c8568\",\"name\":\"备份复核\",\"objectiveId\":\"objective_49d5a4b2c8fb48728962\",\"itemTitle\":\"备份恢复演练\"},\"projects\":[{\"id\":\"project_default\",\"name\":\"默认项目\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1,\"open\":5}},{\"id\":\"project_8bd329bd4211496c8568\",\"name\":\"备份复核\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1}}],\"inbox\":[{\"projectId\":\"project_default\",\"projectName\":\"默认项目\",\"id\":\"exception_b61dac856336479b8e6e\",\"kind\":\"not_retryable\",\"title\":\"数据模型迁移\"},{\"projectId\":\"project_8bd329bd4211496c8568\",\"projectName\":\"备份复核\",\"id\":\"exception_d75147ecc374473b81f5\",\"kind\":\"gate\",\"title\":\"备份恢复演练\"}],\"totals\":{\"projects\":2,\"workItems\":7,\"stateCounts\":{\"waiting_human\":2,\"open\":5},\"activeWorkItems\":2,\"pendingWorkItems\":5,\"doneWorkItems\":0,\"activeRuns\":0,\"seats\":6,\"openExceptions\":2,\"inboxReturned\":2,\"inboxTruncated\":false}}"
     },
     {
       "name": "一级页签为 工作台 / 目标 / 团队 / 设置",
@@ -30,6 +35,21 @@
       "name": "收件箱“稍后”本地隐藏，刷新后重新出现",
       "passed": true,
       "detail": ""
+    },
+    {
+      "name": "工作台可切换全部项目，显示聚合 KPI、项目状态与带项目标签的收件箱",
+      "passed": true,
+      "detail": "{\"aggregateRows\":2,\"aggregateTags\":[\"默认项目\",\"备份复核\"]}"
+    },
+    {
+      "name": "全部项目收件箱“稍后”本地隐藏，刷新后重新出现",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "全部项目处理进入对应项目的收件箱抽屉",
+      "passed": true,
+      "detail": "{\"projectId\":\"project_8bd329bd4211496c8568\"}"
     },
     {
       "name": "目标流程显示根目标与工作项节点，统计与成员卡可见",
@@ -88,14 +108,16 @@
     }
   ],
   "summary": {
-    "total": 17,
-    "passed": 17,
+    "total": 21,
+    "passed": 21,
     "failed": 0
   },
   "screenshots": [
     "proto-workbench-desktop.png",
     "proto-item-detail-desktop.png",
     "proto-inbox-drawer-desktop.png",
+    "proto-all-projects-desktop.png",
+    "proto-all-projects-processing.png",
     "proto-target-flow-desktop.png",
     "proto-target-tree-desktop.png",
     "proto-member-drawer-desktop.png",
@@ -114,15 +136,75 @@
     "dsh": "/data/dsh/bin/dsh",
     "profile": "next-proto",
     "source": "link:/data/会话矩阵插件/dsh-session-matrix-next",
-    "origin": "http://127.0.0.1:43513",
+    "origin": "http://127.0.0.1:33605",
     "isolation": "temporary DSH_HOME; no production profile changes"
   },
   "stages": {
     "seed": {
-      "objectiveId": "objective_2aa230ff346b49919387",
+      "objectiveId": "objective_ded468430028427dbc35",
       "itemCount": 6,
       "seatCount": 5,
-      "assignedSeatLabel": "后端 1"
+      "assignedSeatLabel": "后端 1",
+      "defaultProjectId": "project_default"
+    },
+    "allProjects": {
+      "secondProject": {
+        "projectId": "project_8bd329bd4211496c8568",
+        "name": "备份复核",
+        "objectiveId": "objective_49d5a4b2c8fb48728962",
+        "itemTitle": "备份恢复演练"
+      },
+      "projects": [
+        {
+          "id": "project_default",
+          "name": "默认项目",
+          "openExceptions": 1,
+          "stateCounts": {
+            "waiting_human": 1,
+            "open": 5
+          }
+        },
+        {
+          "id": "project_8bd329bd4211496c8568",
+          "name": "备份复核",
+          "openExceptions": 1,
+          "stateCounts": {
+            "waiting_human": 1
+          }
+        }
+      ],
+      "inbox": [
+        {
+          "projectId": "project_default",
+          "projectName": "默认项目",
+          "id": "exception_b61dac856336479b8e6e",
+          "kind": "not_retryable",
+          "title": "数据模型迁移"
+        },
+        {
+          "projectId": "project_8bd329bd4211496c8568",
+          "projectName": "备份复核",
+          "id": "exception_d75147ecc374473b81f5",
+          "kind": "gate",
+          "title": "备份恢复演练"
+        }
+      ],
+      "totals": {
+        "projects": 2,
+        "workItems": 7,
+        "stateCounts": {
+          "waiting_human": 2,
+          "open": 5
+        },
+        "activeWorkItems": 2,
+        "pendingWorkItems": 5,
+        "doneWorkItems": 0,
+        "activeRuns": 0,
+        "seats": 6,
+        "openExceptions": 2,
+        "inboxReturned": 2,
+        "inboxTruncated": false
+      }
     },
     "seededState": {
       "objectives": [
@@ -132,7 +214,7 @@
       "workItems": [
         {
           "title": "数据模型迁移",
-          "state": "assigned"
+          "state": "waiting_human"
         },
         {
           "title": "后端接口适配",
@@ -165,5 +247,5 @@
     }
   },
   "expectedConsoleNote": "none",
-  "finishedAt": "2027-01-01T10:13:26.324Z"
+  "finishedAt": "2027-01-01T10:21:39.509Z"
 }

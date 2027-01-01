@@ -104,6 +104,105 @@ async function createProjectFixture(hub, name, rootPath) {
   return { projectId, objectiveId, itemId, seatId, runId, sessionId: 'session_' + name }
 }
 
+async function createGatedProjectFixture(hub, name, rootPath) {
+  const created = await hub.createProject({ name, rootPath })
+  const projectId = created.project.id
+  await command(hub, projectId, 'policy.update', { assignment: { mode: 'auto' } })
+  await command(hub, projectId, 'seat.bind', {
+    sessionId: 'session_' + name,
+    label: '席位 ' + name,
+    roles: ['backend'],
+    capacity: { maxRuns: 2 },
+  })
+  const objective = await command(hub, projectId, 'objective.create', {
+    title: '目标 ' + name,
+    brief: '',
+    risk: 'low',
+  })
+  const objectiveId = objective.result.data.objectiveId
+  await command(hub, projectId, 'constraint.create', {
+    constraint: {
+      type: 'gate',
+      title: '执行前确认 ' + name,
+      description: '聚合测试需要一个人工门禁。',
+      scope: { roles: ['backend'] },
+      gateStage: 'execution',
+    },
+  })
+  const item = await command(hub, projectId, 'workItem.create', {
+    objectiveId,
+    title: '门禁工作项 ' + name,
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  })
+  const itemId = item.result.data.workItemId
+  const boot = await hub.bootstrap({ projectId })
+  const exception = Object.values(boot.snapshot.exceptions).find(entry => (
+    entry.state === 'open' && entry.workItemId === itemId
+  ))
+  assert.ok(exception, 'expected a gate exception for ' + name)
+  return { projectId, objectiveId, itemId, exceptionId: exception.id, sessionId: 'session_' + name }
+}
+
+test('ProjectHub all-projects workbench aggregates counts and a bounded inbox with project tags', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const a = await createGatedProjectFixture(hub, '聚合A', '/tmp/aggregate-a')
+  const b = await createGatedProjectFixture(hub, '聚合B', '/tmp/aggregate-b')
+
+  const all = await hub.workbenchAll({})
+  assert.equal(all.inboxLimit, 20)
+  assert.equal(all.projects.length, 3)
+  assert.equal(all.totals.projects, 3)
+  assert.equal(all.totals.openExceptions, 2)
+  assert.equal(all.totals.inboxReturned, 2)
+  assert.equal(all.totals.inboxTruncated, false)
+  assert.equal(all.totals.stateCounts.waiting_human, 2)
+  assert.equal(all.totals.workItems, 2)
+  assert.equal(all.inbox.length, 2)
+  assert.deepEqual(new Set(all.inbox.map(row => row.projectId)), new Set([a.projectId, b.projectId]))
+  assert.deepEqual(new Set(all.inbox.map(row => row.projectName)), new Set(['聚合A', '聚合B']))
+  for (const row of all.inbox) {
+    assert.equal(row.state, 'open')
+    assert.ok(row.workItem)
+    assert.ok(row.workItem.title.includes('门禁工作项'))
+    assert.equal(row.workItem.state, 'waiting_human')
+    assert.ok(row.workItem.requiredRole === 'backend')
+    assert.ok(Array.isArray(row.dependencies))
+  }
+  const projectA = all.projects.find(project => project.id === a.projectId)
+  assert.equal(projectA.stateCounts.waiting_human, 1)
+  assert.equal(projectA.openExceptions, 1)
+  assert.equal(projectA.seats, 1)
+  assert.equal(projectA.revision > 0, true)
+
+  const limited = await hub.workbenchAll({ inboxLimit: '1' })
+  assert.equal(limited.inboxLimit, 1)
+  assert.equal(limited.inbox.length, 1)
+  assert.equal(limited.totals.openExceptions, 2)
+  assert.equal(limited.totals.inboxTruncated, true)
+  await assert.rejects(
+    () => hub.workbenchAll({ inboxLimit: 0 }),
+    error => error?.code === 'invalid_command',
+  )
+})
+
+test('ProjectHub all-projects workbench rejects non-object options', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  await assert.rejects(
+    () => hub.workbenchAll(null),
+    error => error?.code === 'invalid_command',
+  )
+})
+
 test('ProjectHub creates projects with independent aggregates, revisions and workers state', async () => {
   const domain = new PersistentDomain()
   const { hub } = makeHub(domain)

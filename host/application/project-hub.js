@@ -9,6 +9,7 @@ import {
 } from '../core-service.js'
 import { openDshTableStorage } from '../adapters/storage.js'
 import { stableStringify } from '../infra/retention.js'
+import { parseAggregateInboxLimit } from './workbench-view.js'
 
 export const PROJECT_REGISTRY_FORMAT = 'smn-project-registry/1'
 export const SESSION_DIRECTORY_FORMAT = 'smn-session-directory/1'
@@ -511,6 +512,101 @@ export class ProjectHub {
     const { projectId, ...rest } = options
     const runtime = this.getRuntime(projectId)
     return runtime.core.bootstrap(rest)
+  }
+
+  /**
+   * Read-only all-projects workbench: per-project status counts plus a
+   * globally bounded inbox. Each returned row carries its project id/name and
+   * bounded item/run context. Writes are intentionally not accepted here;
+   * the UI enters the owning project before opening a decision drawer.
+   */
+  async workbenchAll(options = {}) {
+    assert(this.storage !== null, 'core_unavailable', '项目 Hub 尚未打开。')
+    assert(
+      options !== null && typeof options === 'object' && !Array.isArray(options),
+      'invalid_command',
+      '全部项目读取参数必须是对象。',
+    )
+    const inboxLimit = parseAggregateInboxLimit(options.inboxLimit)
+    const projects = []
+    const allExceptions = []
+    for (const entry of this.registry.projects) {
+      const runtime = this.getRuntime(entry.id)
+      const summary = await runtime.core.workbenchScopeSummary()
+      const meta = runtime.core.projectSummary()
+      projects.push({
+        id: entry.id,
+        name: entry.name,
+        rootPath: entry.rootPath,
+        revision: meta?.revision ?? null,
+        schedule: meta?.schedule ?? 'running',
+        workItemCount: summary.workItemCount,
+        stateCounts: summary.stateCounts,
+        activeWorkItems: summary.activeWorkItems,
+        pendingWorkItems: summary.pendingWorkItems,
+        doneWorkItems: summary.doneWorkItems,
+        activeRuns: summary.activeRuns,
+        seats: summary.seats,
+        openExceptions: summary.exceptions.length,
+      })
+      for (const exception of summary.exceptions) {
+        allExceptions.push({ ...exception, projectId: entry.id, projectName: entry.name })
+      }
+    }
+    allExceptions.sort((left, right) => (
+      String(right.createdAt ?? '').localeCompare(String(left.createdAt ?? ''))
+      || String(right.id ?? '').localeCompare(String(left.id ?? ''))
+    ))
+    const selected = allExceptions.slice(0, inboxLimit)
+    const idsByProject = new Map()
+    for (const exception of selected) {
+      const ids = idsByProject.get(exception.projectId)
+      if (ids === undefined) idsByProject.set(exception.projectId, new Set([exception.id]))
+      else ids.add(exception.id)
+    }
+    const contexts = new Map()
+    for (const [projectId, ids] of idsByProject) {
+      const runtime = this.getRuntime(projectId)
+      const data = await runtime.core.workbenchExceptionContext([...ids])
+      for (const [exceptionId, context] of Object.entries(data)) {
+        contexts.set(projectId + '\u0000' + exceptionId, context)
+      }
+    }
+    const inbox = selected.map(exception => ({
+      ...exception,
+      ...(contexts.get(exception.projectId + '\u0000' + exception.id) ?? {}),
+    }))
+    const totals = {
+      projects: projects.length,
+      workItems: 0,
+      stateCounts: {},
+      activeWorkItems: 0,
+      pendingWorkItems: 0,
+      doneWorkItems: 0,
+      activeRuns: 0,
+      seats: 0,
+      openExceptions: allExceptions.length,
+      inboxReturned: inbox.length,
+      inboxTruncated: allExceptions.length > inbox.length,
+    }
+    for (const project of projects) {
+      totals.workItems += project.workItemCount
+      totals.activeWorkItems += project.activeWorkItems
+      totals.pendingWorkItems += project.pendingWorkItems
+      totals.doneWorkItems += project.doneWorkItems
+      totals.activeRuns += project.activeRuns
+      totals.seats += project.seats
+      for (const [state, count] of Object.entries(project.stateCounts)) {
+        totals.stateCounts[state] = (totals.stateCounts[state] ?? 0) + count
+      }
+    }
+    return {
+      generatedAt: this.clock(),
+      inboxLimit,
+      projects,
+      inbox,
+      totals,
+    }
   }
 
   async listSessions() {

@@ -719,4 +719,25 @@
 1. 真实 DSH 1440×1000：收件箱“处理”打开含 3 个分区的抽屉，“稍后”隐藏后刷新恢复；工作台行与目标节点均打开独立工作项详情页；团队页打开选择会话抽屉和席位详情抽屉并可编辑角色/容量。
 2. 真实 DSH 390×844：工作台与目标流程无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
 3. 页面无 pageerror/console error；`pnpm test` 177 项通过，`pnpm run check` 通过；原型对齐脚本 17/17 通过。
-4. 新截图：`proto-inbox-drawer-desktop.png`、`proto-item-detail-desktop.png`、`proto-team-session-picker.png`、`proto-team-seat-detail.png`。剩余项（会话策略与换新会话继续、约束作用域、全部项目聚合、历史 e2e、最终文档）见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md) 与 Timeline `proto-remaining`。
+4. 新截图：`proto-inbox-drawer-desktop.png`、`proto-item-detail-desktop.png`、`proto-team-session-picker.png`、`proto-team-seat-detail.png`。剩余项（会话策略与换新会话继续、约束作用域、历史 e2e、最终文档）见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md) 与 Timeline `proto-remaining`。
+
+
+## 原型剩余项第二批：全部项目聚合（2027-01-01，面板任务 38）
+
+- **范围选择**：工作台页头的项目选择器新增“全部项目”；目标、团队、设置仍使用单项目，切离工作台时自动回到最近选择的项目。默认仍为最近项目。
+- **只读聚合**：新增 `GET /core/workbench-all`（`ProjectHub.workbenchAll`），只读聚合各项目的项目计数、状态计数和最近 20 条开放异常；返回带项目标签的摘要，以及关联工作项、直接依赖和运行错误的有界上下文。聚合视图不提供写命令。
+- **处理交接**：聚合收件箱只保留“稍后 / 处理”；“稍后”本地隐藏，刷新后恢复；“处理”切换到对应项目并打开该项目的收件箱处理抽屉，决策仍在项目工作台完成。
+- **工作台布局**：复用 v3 的 KPI 行、收件箱、项目状态列表与右侧分布/说明卡；移动端复用前 4 个 KPI 和隐藏右侧数据列的规则。没有新增页面、路由或一级导航。
+
+### 三行 token 契约（增量）
+
+- **Palette / Type / Spacing**：只新增项目标签、项目状态行与“聚合范围”说明的 CSS；沿用 `--dsw-alias-*` token，最小字号 12px，4px 网格，项目标签使用既有边框/圆角语言。
+- **Motion.** 聚合收件箱复用既有收件箱条目进入动效和 reduced-motion 关闭规则；没有新增关键帧、循环、弹跳或布局动画。
+- **No extra page.** “全部项目”是工作台的范围选择，不是新页签；处理通过切换项目进入既有收件箱抽屉。
+
+### 验收总结（剩余项第二批）
+
+1. 真实 DSH 1440×1000：工作台可切到“全部项目”，显示 6 个聚合 KPI、2 个项目状态和带 2 个项目标签的收件箱；“稍后”隐藏后刷新恢复；“处理”切换到所属项目并打开对应处理抽屉。
+2. 真实 DSH 390×844：工作台与目标流程仍无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
+3. 页面无 pageerror/console error；`pnpm test` 179 项通过，`pnpm run check` 通过；原型对齐脚本 21/21 通过。
+4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。仍待继续：任务 36、37、39、40。

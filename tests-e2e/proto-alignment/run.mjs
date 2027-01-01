@@ -220,11 +220,12 @@ class OwnerApi {
     return json.data
   }
 
-  async command(type, operationId, payload) {
-    const boot = await this.request('/core/bootstrap')
+  async command(type, operationId, payload, projectId) {
+    const boot = await this.request('/core/bootstrap', { projectId })
     return await this.request('/core/commands', {
       method: 'POST',
       body: { type, operationId, expectedRevision: boot.revision, payload },
+      projectId,
     })
   }
 }
@@ -349,7 +350,55 @@ async function seed(api) {
   const items = Object.values(boot.snapshot.workItems ?? {})
   const baseItem = boot.snapshot.workItems?.[baseId] ?? null
   const assignedSeat = baseItem?.assigneeSeatId ? boot.snapshot.seats?.[baseItem.assigneeSeatId] : null
-  return { objectiveId, itemCount: items.length, seatCount: seats.length, assignedSeatLabel: assignedSeat?.label ?? null }
+  return {
+    objectiveId,
+    itemCount: items.length,
+    seatCount: seats.length,
+    assignedSeatLabel: assignedSeat?.label ?? null,
+    defaultProjectId: boot.snapshot.project?.id ?? 'project_default',
+  }
+}
+
+async function seedSecondProject(api) {
+  const name = '备份复核'
+  const created = await api.request('/projects', {
+    method: 'POST',
+    body: { name, rootPath: join(workDir, 'backup-project') },
+  })
+  const projectId = created.project.id
+  await api.command('policy.update', 'proto2-policy', { assignment: { mode: 'auto' } }, projectId)
+  await api.command('seat.bind', 'proto2-seat', {
+    sessionId: 'proto-session-backup',
+    label: '备份席',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  }, projectId)
+  await api.command('constraint.create', 'proto2-gate', {
+    constraint: {
+      type: 'gate',
+      title: '备份执行确认',
+      description: '备份任务执行前需要 owner 批准。',
+      scope: { roles: ['backend'] },
+      gateStage: 'execution',
+    },
+  }, projectId)
+  const objective = await api.command('objective.create', 'proto2-objective', {
+    title: '备份与恢复复核',
+    brief: '第二个项目，用于所有项目聚合验证',
+    risk: 'low',
+  }, projectId)
+  await api.command('workItem.create', 'proto2-item', {
+    objectiveId: objective.data.objectiveId,
+    title: '备份恢复演练',
+    brief: '',
+    acceptanceCriteria: ['备份恢复演练通过'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  }, projectId)
+  return { projectId, name, objectiveId: objective.data.objectiveId, itemTitle: '备份恢复演练' }
 }
 
 async function main() {
@@ -381,6 +430,29 @@ async function main() {
   const seeded = await seed(api)
   evidence.stages.seed = seeded
   check('原型验证数据已写入：目标/工作项/席位', seeded.itemCount === 6 && seeded.seatCount === 5, seeded)
+  const secondProject = await seedSecondProject(api)
+  let allProjectsApi = null
+  try {
+    allProjectsApi = await waitFor('全部项目聚合接口包含两个项目的收件箱', async () => {
+      const data = await api.request('/core/workbench-all?inboxLimit=20')
+      const projectIds = new Set(data.inbox.map(row => row.projectId))
+      if (projectIds.size < 2) throw new Error('only ' + projectIds.size + ' project(s) have open exceptions')
+      return data
+    }, 30000)
+  } catch (error) {
+    allProjectsApi = await api.request('/core/workbench-all?inboxLimit=20')
+    console.log('[proto] aggregate readiness note: ' + (error?.message ?? error))
+  }
+  evidence.stages.allProjects = {
+    secondProject,
+    projects: allProjectsApi.projects.map(project => ({ id: project.id, name: project.name, openExceptions: project.openExceptions, stateCounts: project.stateCounts })),
+    inbox: allProjectsApi.inbox.map(row => ({ projectId: row.projectId, projectName: row.projectName, id: row.id, kind: row.kind, title: row.workItem?.title ?? null })),
+    totals: allProjectsApi.totals,
+  }
+  check('全部项目聚合接口返回项目计数与带项目标签的收件箱', allProjectsApi.projects.length >= 2
+    && allProjectsApi.inbox.length >= 2
+    && new Set(allProjectsApi.inbox.map(row => row.projectId)).size >= 2
+    && allProjectsApi.inbox.every(row => typeof row.projectName === 'string' && row.projectName.length > 0), evidence.stages.allProjects)
   const boot = await api.request('/core/bootstrap')
   evidence.stages.seededState = {
     objectives: Object.values(boot.snapshot.objectives ?? {}).map(objective => objective.title),
@@ -429,6 +501,39 @@ async function main() {
       await page.waitForSelector('.smn-wb-inbox-item', { timeout: 30000 })
       check('收件箱“稍后”本地隐藏，刷新后重新出现', hiddenAfterLater && await page.locator('.smn-wb-inbox-item').count() > 0)
     }
+
+    const projectSelect = page.locator('#smn-project-select')
+    await projectSelect.selectOption('__all__')
+    await page.waitForSelector('.smn-v3-all-project-list', { timeout: 30000 })
+    await page.waitForFunction(() => (
+      document.querySelectorAll('.smn-wb-inbox-item .smn-v3-all-project-tag').length >= 2
+    ), null, { timeout: 30000 })
+    const aggregateRows = await page.locator('.smn-v3-all-project-row').count()
+    const aggregateTags = await page.locator('.smn-wb-inbox-item .smn-v3-all-project-tag').allTextContents()
+    check('工作台可切换全部项目，显示聚合 KPI、项目状态与带项目标签的收件箱', await page.locator('.smn-v3-kpi').count() >= 6
+      && aggregateRows >= 2
+      && new Set(aggregateTags.map(text => text.trim())).size >= 2, { aggregateRows, aggregateTags })
+    await screenshot(page, 'proto-all-projects-desktop.png')
+
+    const allInboxBefore = await page.locator('.smn-wb-inbox-item').count()
+    await page.locator('.smn-wb-inbox-item button').filter({ hasText: '稍后' }).first().click()
+    const allInboxAfterLater = await page.locator('.smn-wb-inbox-item').count()
+    await page.locator('.smn-wb-inbox .smn-wb-inbox-actions button').filter({ hasText: '刷新' }).click()
+    await page.waitForFunction(count => document.querySelectorAll('.smn-wb-inbox-item').length >= count, allInboxBefore, { timeout: 30000 })
+    check('全部项目收件箱“稍后”本地隐藏，刷新后重新出现', allInboxAfterLater === allInboxBefore - 1
+      && await page.locator('.smn-wb-inbox-item').count() >= allInboxBefore)
+
+    const secondRow = page.locator('.smn-wb-inbox-item').filter({ hasText: secondProject.name }).first()
+    await secondRow.getByRole('button', { name: /处理/ }).click()
+    await page.waitForSelector('.smn-inbox-drawer', { timeout: 30000 })
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, secondProject.projectId, { timeout: 30000 })
+    check('全部项目处理进入对应项目的收件箱抽屉', await page.locator('.smn-inbox-drawer').isVisible()
+      && await page.locator('.smn-inbox-drawer').getByText(secondProject.itemTitle, { exact: false }).count() >= 1, { projectId: secondProject.projectId })
+    await screenshot(page, 'proto-all-projects-processing.png')
+    await page.locator('.smn-inbox-drawer .smn-v3-drawer-head button').click()
+    await projectSelect.selectOption(seeded.defaultProjectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, seeded.defaultProjectId, { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-work-tabs', { timeout: 30000 })
 
     await page.getByRole('tab', { name: '目标', exact: true }).click()
     await page.waitForSelector('.smn-v3-goal-list', { timeout: 30000 })

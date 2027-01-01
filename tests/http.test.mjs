@@ -231,6 +231,10 @@ test('project routes and projectId selection forward to the engine with owner ch
       calls.push({ method: 'bootstrap', options })
       return { project: { id: 'project_b', name: 'B' }, revision: 2, lastSeq: 2, snapshot: {}, outbox: [], timers: [] }
     },
+    async workbenchAll(options) {
+      calls.push({ method: 'workbenchAll', options })
+      return { projects: [], inbox: [], totals: { projects: 0 } }
+    },
     async sessionWork(sessionId, projectId) {
       calls.push({ method: 'sessionWork', sessionId, projectId })
       return { bound: false, project: { id: projectId ?? 'project_default', name: 'B' } }
@@ -287,6 +291,11 @@ test('project routes and projectId selection forward to the engine with owner ch
   await http.handle(postRequest('/core/commands?projectId=project_b', command), commandResponse, owner)
   assert.equal(commandResponse.status, 200)
   assert.deepEqual(calls[4], { method: 'submitCommand', command, projectId: 'project_b' })
+
+  const allProjects = new MockResponse()
+  await http.handle(getRequest('/core/workbench-all?inboxLimit=5&projectId=project_b'), allProjects, owner)
+  assert.equal(allProjects.status, 200)
+  assert.deepEqual(calls[5], { method: 'workbenchAll', options: { inboxLimit: '5' } })
 
   const anonymous = new MockResponse()
   await http.handle(getRequest('/projects'), anonymous, null)

@@ -4,6 +4,8 @@ import { budgetStatus } from '../domain/model.js'
 export const WORKBENCH_DEFAULT_ITEM_LIMIT = 50
 export const WORKBENCH_MAX_ITEM_LIMIT = 200
 export const WORKBENCH_RECENT_RUN_LIMIT = 20
+export const ALL_PROJECTS_DEFAULT_INBOX_LIMIT = 20
+export const ALL_PROJECTS_MAX_INBOX_LIMIT = 50
 
 const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
 
@@ -70,6 +72,107 @@ function minimalRun(run) {
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
   }
+}
+
+function stubInboxWorkItem(item) {
+  return {
+    id: item.id,
+    title: item.title,
+    state: item.state,
+    objectiveId: item.objectiveId,
+    requiredRole: item.requiredRole ?? null,
+    waitingOn: item.waitingOn ?? null,
+    dependencies: [...(item.dependencies ?? [])],
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+function stubExceptionRun(run) {
+  const error = run?.error !== null && typeof run?.error === 'object'
+    ? {
+        code: typeof run.error.code === 'string' ? run.error.code : null,
+        message: typeof run.error.message === 'string' ? run.error.message : null,
+      }
+    : null
+  return { ...minimalRun(run), error }
+}
+
+/**
+ * Parse the bounded inbox limit for the cross-project workbench read model.
+ * The all-projects view only needs enough inbox rows to answer "what needs
+ * me now"; it must never expand into every open exception across projects.
+ */
+export function parseAggregateInboxLimit(raw) {
+  if (raw === undefined || raw === null || raw === '') return ALL_PROJECTS_DEFAULT_INBOX_LIMIT
+  const value = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new CommandError('invalid_command', '全部项目收件箱参数 inboxLimit 必须是正整数。')
+  }
+  return Math.min(value, ALL_PROJECTS_MAX_INBOX_LIMIT)
+}
+
+/**
+ * Project-scoped counts and open-exception metadata used by the hub to build
+ * the read-only all-projects workbench. It deliberately omits work-item pages
+ * and raw event payloads; the caller selects the globally bounded inbox rows
+ * and then asks for bounded exception context per project.
+ */
+export function buildProjectWorkbenchScope(aggregate) {
+  const snapshot = aggregate?.snapshot ?? {}
+  const allItems = Object.values(snapshot.workItems ?? {})
+  const allRuns = Object.values(snapshot.runs ?? {})
+  const allSeats = Object.values(snapshot.seats ?? {})
+  const stateCounts = {}
+  for (const item of allItems) stateCounts[item.state] = (stateCounts[item.state] ?? 0) + 1
+  const activeStates = new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human'])
+  const pendingStates = new Set(['open', 'ready'])
+  let activeWorkItems = 0
+  let pendingWorkItems = 0
+  let doneWorkItems = 0
+  for (const item of allItems) {
+    if (activeStates.has(item.state)) activeWorkItems += 1
+    else if (pendingStates.has(item.state)) pendingWorkItems += 1
+    else if (item.state === 'done') doneWorkItems += 1
+  }
+  return {
+    stateCounts,
+    workItemCount: allItems.length,
+    activeWorkItems,
+    pendingWorkItems,
+    doneWorkItems,
+    activeRuns: allRuns.filter(run => ACTIVE_RUN_STATES.has(run.state)).length,
+    seats: allSeats.filter(seat => seat.state !== 'removed').length,
+    exceptions: Object.values(snapshot.exceptions ?? {})
+      .filter(exception => exception.state === 'open'),
+  }
+}
+
+/**
+ * Bounded context for the selected all-projects inbox rows: the linked work
+ * item, its direct dependencies (for dependency-cancelled summaries) and the
+ * linked run with only its error message/code. Nothing here is a write path.
+ */
+export function buildExceptionContexts(aggregate, exceptionIds) {
+  const wanted = new Set(Array.isArray(exceptionIds) ? exceptionIds : [])
+  const snapshot = aggregate?.snapshot ?? {}
+  const result = {}
+  for (const exception of Object.values(snapshot.exceptions ?? {})) {
+    if (!wanted.has(exception.id) || Object.hasOwn(result, exception.id)) continue
+    const item = exception.workItemId ? snapshot.workItems?.[exception.workItemId] ?? null : null
+    const run = exception.runId ? snapshot.runs?.[exception.runId] ?? null : null
+    result[exception.id] = {
+      workItem: item ? stubInboxWorkItem(item) : null,
+      dependencies: item
+        ? (item.dependencies ?? [])
+            .map(id => snapshot.workItems?.[id])
+            .filter(Boolean)
+            .map(stubInboxWorkItem)
+        : [],
+      run: run ? stubExceptionRun(run) : null,
+    }
+  }
+  return result
 }
 
 /**

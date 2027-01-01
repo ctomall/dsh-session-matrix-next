@@ -16,7 +16,7 @@
 - **团队**新增独立页签，复用席位列表与会话绑定/容量维护；
 - **设置**的“新增约束/编辑约束”改为 v6 的右侧抽屉（手机底部 Sheet 样式）。
 
-剩余项已登记为 `原型对齐补充` 后续任务（面板任务 33–40、Timeline 的 `proto-remaining`）：其中收件箱处理抽屉与“稍后”、独立工作项详情页、团队选择会话/筛选/席位详情已完成并通过真实 DSH 17/17 检查；仍待继续的是会话策略与换新会话继续、约束作用域与文档预览、工作台“全部项目”聚合、历史 e2e 更新与最终文档。差异与证据见 [原型对齐验证记录](docs/VERIFICATION-PROTO-ALIGNMENT.md)；验证脚本见 [tests-e2e/proto-alignment](tests-e2e/proto-alignment/README.md)。
+剩余项已登记为 `原型对齐补充` 后续任务（面板任务 33–40、Timeline 的 `proto-remaining`）：其中收件箱处理抽屉与“稍后”、独立工作项详情页、团队选择会话/筛选/席位详情、工作台“全部项目”聚合已完成并通过真实 DSH 21/21 检查；仍待继续的是会话策略与换新会话继续、约束作用域与文档预览、历史 e2e 更新与最终文档。差异与证据见 [原型对齐验证记录](docs/VERIFICATION-PROTO-ALIGNMENT.md)；验证脚本见 [tests-e2e/proto-alignment](tests-e2e/proto-alignment/README.md)。
 
 ![v3 工作台](docs/proto-workbench-desktop.png)
 
@@ -39,6 +39,12 @@
 ![团队选择会话抽屉](docs/proto-team-session-picker.png)
 
 ![席位详情抽屉](docs/proto-team-seat-detail.png)
+
+剩余项第二批（全部项目聚合）：
+
+![全部项目聚合工作台](docs/proto-all-projects-desktop.png)
+
+![全部项目处理进入对应项目](docs/proto-all-projects-processing.png)
 
 ## 功能
 

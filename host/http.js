@@ -239,6 +239,21 @@ export class MatrixNextHttp {
           sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
           return
         }
+        if (request.method === 'GET' && path === '/core/workbench-all') {
+          if (typeof this.engine.workbenchAll !== 'function') {
+            sendJson(response, 503, {
+              ok: false,
+              error: { code: 'core_unavailable', message: '当前核心引擎不支持全部项目聚合。' },
+            })
+            return
+          }
+          const rawLimit = url.searchParams.get('inboxLimit')
+          const data = await this.engine.workbenchAll(
+            rawLimit === null || rawLimit === '' ? {} : { inboxLimit: rawLimit },
+          )
+          sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
+          return
+        }
         if (request.method === 'GET' && path === '/core/sessions') {
           sendJson(response, 200, { ok: true, data: await this.engine.listSessions() })
           return

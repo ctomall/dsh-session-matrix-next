@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
 
     const RUN_KIND = { execute: '执行', review: '评审', plan: '计划' }
     const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
+    const ALL_PROJECTS_VALUE = '__all__'
     const MOBILE_ACTIVE_STATES = new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human'])
     const MOBILE_PENDING_STATES = new Set(['open', 'ready'])
     const MOBILE_FINISHED_STATES = new Set(['done', 'cancelled', 'superseded'])
@@ -1296,6 +1297,17 @@ window.__ModuleLoader__.load({
       .smn-v3-team-row-main { min-width: 0; flex: 1 1 auto; }
       .smn-v3-team-row-title { font-size: 13px; line-height: 1.45; font-weight: 500; overflow-wrap: anywhere; }
       .smn-v3-team-row-meta { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-v3-all-inbox-titlewrap { flex-wrap: wrap; }
+      .smn-v3-all-project-tag { flex: none; display: inline-flex; align-items: center; padding: 1px 7px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+      .smn-v3-all-project-list { margin: 12px 0 0; padding: 0; list-style: none; }
+      .smn-v3-all-project-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-v3-all-project-row:first-child { border-top: 0; }
+      .smn-v3-all-project-main { flex: 1 1 260px; min-width: 0; }
+      .smn-v3-all-project-name { font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-v3-all-project-meta { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-v3-all-project-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .smn-v3-all-project-schedule { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+      .smn-v3-all-projects-note { margin: 10px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; }
       .smn-v3-team-row-side { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; text-align: right; white-space: nowrap; }
       .smn-v3-team-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
       .smn-v3-team-toolbar .smn-input { flex: 1 1 220px; min-height: 32px; padding: 6px 10px; font-size: 12px; }
@@ -2507,7 +2519,19 @@ window.__ModuleLoader__.load({
         }, '创建目标'))
     }
 
-    function InboxPanel({ exceptions, workItemsById, runsById, busy, onResolve, onOpenItem, mobile = false, resetKey = 0 }) {
+    function InboxPanel({
+      exceptions,
+      workItemsById,
+      runsById,
+      busy,
+      onResolve,
+      onOpenItem,
+      mobile = false,
+      resetKey = 0,
+      focusExceptionId = null,
+      focusNonce = 0,
+      onFocusExceptionHandled,
+    }) {
       const [confirm, setConfirm] = useState(null)
       const [activeId, setActiveId] = useState(null)
       const [dismissed, setDismissed] = useState({})
@@ -2520,6 +2544,14 @@ window.__ModuleLoader__.load({
           setConfirm(null)
         }
       }, [exceptions, activeId])
+      useEffect(() => {
+        if (!focusExceptionId) return
+        const target = exceptions.find(exception => exception.id === focusExceptionId)
+        if (!target) return
+        setActiveId(focusExceptionId)
+        setConfirm(null)
+        if (typeof onFocusExceptionHandled === 'function') onFocusExceptionHandled()
+      }, [focusExceptionId, focusNonce, exceptions])
       const visible = exceptions.filter(exception => !dismissed[exception.id])
       const active = activeId ? exceptions.find(exception => exception.id === activeId) ?? null : null
       const count = visible.length
@@ -3985,6 +4017,182 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'smn-btn quiet', onClick: onBack }, '返回上一页')))
     }
 
+    function AllProjectsWorkbench({ data, loading = false, busy = false, error = '', notice = '', onRefresh, onEnterProject }) {
+      const [dismissed, setDismissed] = useState({})
+      useEffect(() => {
+        setDismissed({})
+      }, [data?.generatedAt])
+      const projects = Array.isArray(data?.projects) ? data.projects : []
+      const inbox = Array.isArray(data?.inbox) ? data.inbox : []
+      const totals = data?.totals ?? {}
+      const errorBlock = error
+        ? h('div', { className: 'smn-error smn-diagnostics-error', role: 'alert' },
+            h('span', null, error),
+            h('button', { className: 'smn-btn', type: 'button', disabled: loading, onClick: () => { if (typeof onRefresh === 'function') onRefresh() } }, loading ? '重试中…' : '重试'))
+        : null
+      const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
+      if (!data) {
+        return h('div', { className: 'smn-v3-workbench' },
+          errorBlock,
+          noticeBlock,
+          loading ? h('div', { className: 'smn-loading', role: 'status' }, '正在聚合全部项目…') : null,
+          !loading && !error ? h('div', { className: 'smn-v3-empty' }, '还没有可用的项目数据。') : null)
+      }
+
+      const visibleExceptions = inbox.filter(exception => !dismissed[(exception.projectId ?? '') + ':' + exception.id])
+      const stateCounts = totals.stateCounts ?? {}
+      const distribution = [
+        { label: '执行', count: (stateCounts.assigned ?? 0) + (stateCounts.running ?? 0), color: '#4d93f8' },
+        { label: '评审', count: stateCounts.review ?? 0, color: '#a78bfa' },
+        { label: '待安排', count: (stateCounts.open ?? 0) + (stateCounts.ready ?? 0), color: '#2dd4bf' },
+        { label: '阻塞', count: stateCounts.blocked ?? 0, color: '#f7ad31' },
+        { label: '等待人工', count: stateCounts.waiting_human ?? 0, color: '#f472b6' },
+      ]
+      const distributionTotal = distribution.reduce((sum, entry) => sum + entry.count, 0)
+      let donutOffset = 0
+      const donutCircles = distribution.map(entry => {
+        const pct = distributionTotal > 0 ? Math.round((entry.count / distributionTotal) * 100) : 0
+        const circle = { ...entry, pct, offset: donutOffset }
+        donutOffset += pct
+        return circle
+      })
+      const runningProjects = projects.filter(project => project.schedule !== 'paused').length
+      const pendingTotal = Number.isFinite(totals.openExceptions) ? totals.openExceptions : inbox.length
+      const truncatedNote = totals.inboxTruncated ? ' · 仅显示最近 ' + inbox.length + ' 项' : ''
+      const kpiCard = (label, tone, value, sub) => h('article', { className: 'smn-v3-kpi' },
+        h('div', { className: 'smn-v3-kpi-label' }, h('span', { className: 'smn-wb-dot tone-' + tone, 'aria-hidden': true }), label),
+        h('div', { className: 'smn-v3-kpi-value' }, value),
+        h('div', { className: 'smn-v3-kpi-sub' }, sub))
+      const kpiRow = h('section', { className: 'smn-v3-kpis', 'aria-label': '全部项目关键指标' },
+        kpiCard('需要你处理', 'error', String(pendingTotal), '全部项目 · 只读聚合'),
+        kpiCard('进行中', 'brand', String(totals.activeWorkItems ?? 0), '执行、评审、阻塞与等待人工'),
+        kpiCard('待安排', 'neutral', String(totals.pendingWorkItems ?? 0), '等待可用席位'),
+        kpiCard('在线席位', 'success', String(totals.seats ?? 0), projects.length + ' 个项目'),
+        kpiCard('项目', 'brand', String(totals.projects ?? projects.length), runningProjects + ' 个自动运行 · ' + (projects.length - runningProjects) + ' 个已暂停'),
+        kpiCard('活跃运行', 'warn', String(totals.activeRuns ?? 0), '全部项目合计'))
+
+      const inboxCard = h('section', { className: 'smn-wb-inbox' + (visibleExceptions.length === 0 ? ' empty' : ''), 'aria-label': '全部项目待处理' },
+        h('div', { className: 'smn-wb-inbox-head' },
+          h('div', {},
+            h('h3', { className: 'smn-wb-inbox-title' }, '需要你处理'),
+            h('p', { className: 'smn-muted' }, '全部项目聚合；处理时会进入对应项目的收件箱抽屉。')),
+          h('div', { className: 'smn-wb-inbox-actions' },
+            h('span', { className: 'smn-wb-inbox-count' }, visibleExceptions.length + ' 项待处理' + truncatedNote),
+            h('button', {
+              type: 'button',
+              className: 'smn-btn quiet',
+              disabled: loading,
+              onClick: () => { if (typeof onRefresh === 'function') onRefresh() },
+            }, loading ? '刷新中…' : '刷新'))),
+        visibleExceptions.length === 0
+          ? h('p', { className: 'smn-wb-inbox-empty' }, pendingTotal > 0 && inbox.length > 0
+              ? '已全部稍后；刷新后它们会再次出现。'
+              : '当前没有需要你处理的事。')
+          : h('ul', { className: 'smn-wb-inbox-list' },
+              visibleExceptions.map((exception, index) => {
+                const itemMap = new Map()
+                if (exception.workItem) itemMap.set(exception.workItem.id, exception.workItem)
+                for (const dependency of exception.dependencies ?? []) itemMap.set(dependency.id, dependency)
+                const runMap = new Map()
+                if (exception.run) runMap.set(exception.run.id, exception.run)
+                const title = exception.workItem?.title ?? (exception.kind === 'budget' ? '项目预算' : exception.workItemId ?? '未知工作项')
+                const kind = EXCEPTION_KIND[exception.kind] ?? { label: exception.kind, hint: exception.reason }
+                const summary = exceptionSummary(exception, itemMap, runMap)
+                const projectName = exception.projectName ?? ''
+                return h('li', {
+                  key: exception.projectId + ':' + exception.id,
+                  className: 'smn-wb-inbox-item',
+                  style: { '--smn-item-index': Math.min(index, 4) },
+                },
+                h('div', { className: 'smn-wb-inbox-main' },
+                  h('div', { className: 'smn-wb-inbox-titlewrap smn-v3-all-inbox-titlewrap' },
+                    h('span', { className: 'smn-wb-dot tone-warn', 'aria-hidden': true }),
+                    h('span', { className: 'smn-wb-inbox-label' }, kind.label + ' · ' + title),
+                    projectName ? h('span', { className: 'smn-v3-all-project-tag' }, projectName) : null),
+                  h('div', { className: 'smn-wb-inbox-meta', title: summary }, summary)),
+                h('div', { className: 'smn-wb-inbox-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'smn-btn quiet',
+                    disabled: busy || loading,
+                    onClick: () => setDismissed(current => ({ ...current, [exception.projectId + ':' + exception.id]: true })),
+                  }, '稍后'),
+                  h('button', {
+                    type: 'button',
+                    className: 'smn-btn',
+                    disabled: busy || loading,
+                    'aria-label': '处理：' + (projectName ? projectName + ' · ' : '') + title,
+                    onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(exception.projectId, { exceptionId: exception.id }) },
+                  }, '处理')))
+              })))
+
+      const projectsCard = h('section', { className: 'smn-v3-card', 'aria-label': '项目状态' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '项目状态'),
+          h('div', { className: 'smn-v3-card-hint' }, projects.length + ' 个项目')),
+        projects.length === 0
+          ? h('p', { className: 'smn-v3-empty' }, '还没有项目。')
+          : h('ul', { className: 'smn-v3-all-project-list' }, projects.map(project => h('li', { key: project.id, className: 'smn-v3-all-project-row' },
+              h('div', { className: 'smn-v3-all-project-main' },
+                h('div', { className: 'smn-v3-all-project-name' }, project.name),
+                h('div', { className: 'smn-v3-all-project-meta' },
+                  project.workItemCount + ' 个工作项 · 进行中 ' + project.activeWorkItems + ' · 待安排 ' + project.pendingWorkItems + ' · 待处理 ' + project.openExceptions)),
+              h('div', { className: 'smn-v3-all-project-side' },
+                h('span', { className: 'smn-v3-all-project-schedule' }, project.schedule === 'paused' ? '已暂停' : '自动运行中'),
+                h('button', {
+                  type: 'button',
+                  className: 'smn-btn quiet',
+                  disabled: busy || loading,
+                  'aria-label': '进入项目：' + project.name,
+                  onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(project.id) },
+                }, '进入项目'))))))
+
+      const distributionCard = h('section', { className: 'smn-v3-card', 'aria-label': '全部项目工作项分布' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '工作项分布'),
+          h('div', { className: 'smn-v3-card-hint' }, '共 ' + (totals.workItems ?? 0) + ' 项')),
+        distributionTotal === 0
+          ? h('p', { className: 'smn-v3-empty' }, '还没有工作项。')
+          : h('div', { className: 'smn-v3-dist-body' },
+              h('div', { className: 'smn-v3-donut-wrap' },
+                h('svg', { className: 'smn-v3-donut', viewBox: '0 0 42 42', 'aria-hidden': true },
+                  h('circle', { cx: '21', cy: '21', r: '15.915', pathLength: '100', fill: 'none', stroke: 'var(--dsw-alias-border-l1)', strokeWidth: '4' }),
+                  donutCircles.filter(entry => entry.pct > 0).map(entry => h('circle', {
+                    key: entry.label,
+                    cx: '21', cy: '21', r: '15.915', pathLength: '100', fill: 'none',
+                    stroke: entry.color, strokeWidth: '4',
+                    strokeDasharray: entry.pct + ' ' + (100 - entry.pct),
+                    strokeDashoffset: String(-entry.offset),
+                  }))),
+                h('div', { className: 'smn-v3-donut-center' },
+                  h('div', { className: 'smn-v3-donut-num' }, String(distributionTotal)),
+                  h('div', { className: 'smn-v3-donut-label' }, '未完成'))),
+              h('ul', { className: 'smn-v3-dist-list' }, donutCircles.map(entry => h('li', { key: entry.label, className: 'smn-v3-dist-row' },
+                h('span', { className: 'smn-v3-swatch', style: { background: entry.color, width: '8px', height: '8px', borderRadius: '50%' } }),
+                h('span', null, entry.label),
+                h('span', { className: 'smn-v3-dist-count' }, String(entry.count)),
+                h('span', { className: 'smn-v3-dist-pct' }, entry.pct + '%'))))))
+
+      const scopeCard = h('section', { className: 'smn-v3-card', 'aria-label': '聚合范围' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '聚合范围'),
+          h('div', { className: 'smn-v3-card-hint' }, '只读')),
+        h('p', { className: 'smn-v3-all-projects-note' }, '全部项目视图只读聚合各项目的收件箱与状态计数，不在这里写入或修改任何项目。点击“处理”会切换到对应项目并打开收件箱抽屉。'))
+
+      return h('div', { className: 'smn-v3-workbench' },
+        errorBlock,
+        noticeBlock,
+        h('div', { className: 'smn-wb-body' },
+          kpiRow,
+          h('div', { className: 'smn-v3-grid' },
+            h('div', { className: 'smn-v3-main' },
+              inboxCard,
+              projectsCard),
+            h('aside', { className: 'smn-v3-rail', 'aria-label': '全部项目分布与说明' },
+              distributionCard,
+              scopeCard))))
+    }
+
     function Workbench({
       core,
       budget,
@@ -4009,6 +4217,8 @@ window.__ModuleLoader__.load({
       onLoadMore,
       onOpenItem,
       loadingMore = false,
+      focusException = null,
+      onFocusExceptionHandled,
     }) {
       const mobile = useMediaQuery('(max-width: 640px)')
       const [workFilter, setWorkFilter] = useState('active')
@@ -4220,6 +4430,9 @@ window.__ModuleLoader__.load({
         onOpenItem,
         mobile,
         resetKey: refreshNonce,
+        focusExceptionId: focusException?.id ?? null,
+        focusNonce: focusException?.nonce ?? 0,
+        onFocusExceptionHandled,
       })
       const kpiCard = (label, tone, value, sub) => h('article', { className: 'smn-v3-kpi' },
         h('div', { className: 'smn-v3-kpi-label' }, h('span', { className: 'smn-wb-dot tone-' + tone, 'aria-hidden': true }), label),
@@ -4535,6 +4748,11 @@ window.__ModuleLoader__.load({
       const [sessionsError, setSessionsError] = useState('')
       const [projects, setProjects] = useState([])
       const [projectId, setProjectId] = useState('')
+      const [scopeAll, setScopeAll] = useState(false)
+      const [allCore, setAllCore] = useState(null)
+      const [allLoading, setAllLoading] = useState(false)
+      const [allError, setAllError] = useState('')
+      const [pendingException, setPendingException] = useState(null)
       const [projectsLoading, setProjectsLoading] = useState(true)
       const [projectsError, setProjectsError] = useState('')
       const [showCreateProject, setShowCreateProject] = useState(false)
@@ -4601,6 +4819,7 @@ window.__ModuleLoader__.load({
         activeProjectId = nextId
         setProjectId(nextId)
         rememberProject(nextId)
+        setPendingException(null)
         setCore(null)
         setGoalsCore(null)
         setActivity(null)
@@ -4617,9 +4836,26 @@ window.__ModuleLoader__.load({
         await Promise.all([loadCore(), loadSessions()])
       }
 
+      async function enterProjectFromAggregate(nextProjectId, options = {}) {
+        if (!nextProjectId) return
+        const needsProjectLoad = nextProjectId !== activeProjectId || !core
+        setScopeAll(false)
+        setPendingException(null)
+        setDetailItemId(null)
+        setDetailError('')
+        if (needsProjectLoad) await activateProject(nextProjectId)
+        if (options.exceptionId) {
+          setPendingException(current => ({
+            id: options.exceptionId,
+            nonce: (current?.nonce ?? 0) + 1,
+          }))
+        }
+      }
+
       async function createProject(event) {
         event.preventDefault()
         if (projectCreateBusy || !newProjectName.trim()) return
+        setScopeAll(false)
         setProjectCreateBusy(true)
         setProjectCreateError('')
         setProjectsError('')
@@ -4662,6 +4898,22 @@ window.__ModuleLoader__.load({
           return false
         } finally {
           if (!quiet) setCoreLoading(false)
+        }
+      }
+
+      async function loadAllCore({ quiet = false } = {}) {
+        if (!quiet) setAllLoading(true)
+        try {
+          const data = await request('/core/workbench-all?inboxLimit=20', {}, { skipProject: true })
+          setAllCore(data)
+          if (data?.version) setVersion(data.version)
+          setAllError('')
+          return true
+        } catch (failed) {
+          setAllError(friendlyFailure(failed, '无法读取全部项目聚合，请检查 DSH 连接后重试。'))
+          return false
+        } finally {
+          if (!quiet) setAllLoading(false)
         }
       }
 
@@ -4765,6 +5017,10 @@ window.__ModuleLoader__.load({
           activeProjectId = chosen
           setProjectId(chosen)
           rememberProject(chosen)
+        }
+        if (tab === 'workbench' && scopeAll) {
+          await Promise.all([loadAllCore(), loadSessions()])
+          return
         }
         const tasks = [loadCore(), loadSessions()]
         if (tab === 'goals') tasks.push(loadGoalsCore({ quiet: true }))
@@ -4990,6 +5246,11 @@ window.__ModuleLoader__.load({
       }, [tab, projectId])
 
       useEffect(() => {
+        if (tab !== 'workbench' || !scopeAll) return
+        void loadAllCore()
+      }, [tab, scopeAll])
+
+      useEffect(() => {
         if (!core) return
         void loadActivity()
       }, [core?.revision, projectId])
@@ -4997,6 +5258,8 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const listener = request => {
           setTab('workbench')
+          setScopeAll(false)
+          setPendingException(null)
           const targetProjectId = typeof request?.projectId === 'string' && request.projectId.length > 0
             ? request.projectId
             : null
@@ -5156,9 +5419,12 @@ window.__ModuleLoader__.load({
       const goals = state?.goals ?? []
       const tasks = state?.tasks ?? []
       const scheduleState = (core?.project ?? core?.snapshot?.project)?.schedule === 'paused' ? 'paused' : 'running'
+      const aggregateWorkbench = tab === 'workbench' && scopeAll
       const tabTitle = tab === 'workbench' ? '工作台' : tab === 'goals' ? '目标' : tab === 'team' ? '团队' : '设置'
       const tabSubtitle = tab === 'workbench'
-        ? '今天需要处理什么、正在发生什么；收件箱、工作项和自动引擎集中在这里。'
+        ? (aggregateWorkbench
+            ? '聚合各项目的收件箱与状态计数；处理时会进入对应项目的收件箱抽屉。'
+            : '今天需要处理什么、正在发生什么；收件箱、工作项和自动引擎集中在这里。')
         : tab === 'goals'
           ? '按原型 v4/v5 的目标流程与任务树查看拆解、依赖和成员工作。'
           : tab === 'team'
@@ -5235,12 +5501,29 @@ window.__ModuleLoader__.load({
                 ? h('select', {
                     id: 'smn-project-select',
                     className: 'smn-select smn-project-select',
-                    value: projectId,
+                    value: aggregateWorkbench ? ALL_PROJECTS_VALUE : projectId,
                     disabled: coreBusy || projectCreateBusy || projectsLoading,
                     'aria-label': '切换项目',
                     title: '切换项目',
-                    onChange: event => void activateProject(event.target.value),
-                  }, projects.map(project => h('option', { key: project.id, value: project.id }, project.name)))
+                    onChange: event => {
+                      const next = event.target.value
+                      if (next === ALL_PROJECTS_VALUE) {
+                        if (detailItemId) closeItemDetail()
+                        setPendingException(null)
+                        setAllCore(null)
+                        setAllLoading(true)
+                        setAllError('')
+                        setScopeAll(true)
+                        return
+                      }
+                      setScopeAll(false)
+                      void activateProject(next)
+                    },
+                  },
+                  tab === 'workbench'
+                    ? h('option', { key: ALL_PROJECTS_VALUE, value: ALL_PROJECTS_VALUE }, '全部项目')
+                    : null,
+                  projects.map(project => h('option', { key: project.id, value: project.id }, project.name)))
                 : null,
               h('button', {
                 className: 'smn-btn quiet',
@@ -5286,12 +5569,12 @@ window.__ModuleLoader__.load({
                   projectCreateError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectCreateError) : null)
               : null),
           h('div', { className: 'smn-v3-head-actions' },
-            (tab === 'workbench' || tab === 'goals') && core
+            (tab === 'workbench' || tab === 'goals') && !aggregateWorkbench && core
               ? h('span', { className: 'smn-v3-status' },
                   h('span', { className: 'smn-wb-dot tone-' + (scheduleState === 'paused' ? 'warn' : 'success'), 'aria-hidden': true }),
                   scheduleState === 'paused' ? '自动推进已暂停' : '自动运行中')
               : null,
-            (tab === 'workbench' || tab === 'goals') && core
+            (tab === 'workbench' || tab === 'goals') && !aggregateWorkbench && core
               ? h('button', {
                   className: 'smn-btn quiet',
                   type: 'button',
@@ -5303,8 +5586,10 @@ window.__ModuleLoader__.load({
               ? h('button', {
                   className: 'smn-btn primary',
                   type: 'button',
-                  disabled: coreBusy,
+                  disabled: coreBusy || aggregateWorkbench,
+                  title: aggregateWorkbench ? '请先在项目选择器中选择一个项目' : undefined,
                   onClick: () => {
+                    if (aggregateWorkbench) return
                     setGoalCreateOpen(true)
                     setTab('goals')
                   },
@@ -5313,36 +5598,54 @@ window.__ModuleLoader__.load({
         h(Tabs, { active: tab, onChange: next => {
           setTab(next)
           if (next !== 'goals') setGoalCreateOpen(false)
+          if (next !== 'workbench') {
+            setScopeAll(false)
+            setPendingException(null)
+          }
           if (detailItemId) closeItemDetail()
         } }),
         renderUpdate(),
         tab === 'workbench'
           ? h('div', { id: 'smn-panel-workbench', role: 'tabpanel', 'aria-labelledby': 'smn-tab-workbench' },
-              detailItemId ? detailPanel : h(Workbench, {
-                core,
-                budget: core?.budget ?? null,
-                activity,
-                sessions,
-                sessionsLoading,
-                sessionsError,
-                loading: coreLoading,
-                busy: coreBusy,
-                error: coreError,
-                notice: coreNotice,
-                onRefresh: refreshCore,
-                onCreateObjective: createObjective,
-                onAddWorkItem: addWorkItem,
-                onBindSeat: bindSeat,
-                onAssign: assignWorkItem,
-                onSetAssignmentMode: setAssignmentMode,
-                onUpdateSeat: updateSeat,
-                onResolveException: resolveException,
-                focusItemId: focusLoading ? null : focusWorkItemId,
-                onFocusHandled: () => setFocusWorkItemId(null),
-                onLoadMore: loadMoreCore,
-                loadingMore: coreLoadingMore,
-                onOpenItem: openItemDetail,
-              }))
+              detailItemId
+                ? detailPanel
+                : aggregateWorkbench
+                  ? h(AllProjectsWorkbench, {
+                      data: allCore,
+                      loading: allLoading,
+                      busy: coreBusy,
+                      error: allError,
+                      notice: '',
+                      onRefresh: refreshCore,
+                      onEnterProject: enterProjectFromAggregate,
+                    })
+                  : h(Workbench, {
+                      core,
+                      budget: core?.budget ?? null,
+                      activity,
+                      sessions,
+                      sessionsLoading,
+                      sessionsError,
+                      loading: coreLoading,
+                      busy: coreBusy,
+                      error: coreError,
+                      notice: coreNotice,
+                      onRefresh: refreshCore,
+                      onCreateObjective: createObjective,
+                      onAddWorkItem: addWorkItem,
+                      onBindSeat: bindSeat,
+                      onAssign: assignWorkItem,
+                      onSetAssignmentMode: setAssignmentMode,
+                      onUpdateSeat: updateSeat,
+                      onResolveException: resolveException,
+                      focusItemId: focusLoading ? null : focusWorkItemId,
+                      onFocusHandled: () => setFocusWorkItemId(null),
+                      onLoadMore: loadMoreCore,
+                      loadingMore: coreLoadingMore,
+                      onOpenItem: openItemDetail,
+                      focusException: pendingException,
+                      onFocusExceptionHandled: () => setPendingException(null),
+                    }))
           : tab === 'goals'
             ? h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
               detailItemId ? detailPanel : h(React.Fragment, null, h(GoalsPage, {
