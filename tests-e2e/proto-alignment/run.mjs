@@ -405,6 +405,31 @@ async function main() {
       && await page.locator('.smn-wb-inbox').count() === 1, { kpiCount })
     await screenshot(page, 'proto-workbench-desktop.png')
 
+    await page.locator('.smn-wb-item-title.smn-link').first().click()
+    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-item-page .smn-v3-meta-grid', { timeout: 30000 })
+    check('工作台工作项进入独立详情页并显示信息/运行/事件', await page.locator('.smn-v3-item-page .smn-v3-meta-row').count() >= 2
+      && await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).count() === 1)
+    await screenshot(page, 'proto-item-detail-desktop.png')
+    await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
+    await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
+
+    const inboxItems = page.locator('.smn-wb-inbox-item')
+    if (await inboxItems.count() > 0) {
+      await page.locator('.smn-wb-inbox-item button').filter({ hasText: '处理' }).first().click()
+      await page.waitForSelector('.smn-inbox-drawer', { timeout: 30000 })
+      check('收件箱“处理”打开处理抽屉并显示决策与关联对象', await page.locator('.smn-inbox-drawer').isVisible()
+        && await page.locator('.smn-inbox-drawer .smn-v3-drawer-section').count() >= 3
+        && await page.locator('.smn-inbox-drawer .smn-v3-drawer-section button').count() >= 1)
+      await screenshot(page, 'proto-inbox-drawer-desktop.png')
+      await page.locator('.smn-inbox-drawer .smn-v3-drawer-head button').click()
+      await page.locator('.smn-wb-inbox-item button').filter({ hasText: '稍后' }).first().click()
+      const hiddenAfterLater = await page.locator('.smn-wb-inbox-item').count() === 0
+      await page.locator('.smn-v3-work-toolbar button').filter({ hasText: '刷新' }).click()
+      await page.waitForSelector('.smn-wb-inbox-item', { timeout: 30000 })
+      check('收件箱“稍后”本地隐藏，刷新后重新出现', hiddenAfterLater && await page.locator('.smn-wb-inbox-item').count() > 0)
+    }
+
     await page.getByRole('tab', { name: '目标', exact: true }).click()
     await page.waitForSelector('.smn-v3-goal-list', { timeout: 30000 })
     await page.locator('.smn-v3-goal-row-title').filter({ hasText: 'ERP-12 发布验收' }).first().click()
@@ -415,6 +440,11 @@ async function main() {
       && await page.locator('.smn-v3-stat').count() === 6
       && await page.locator('.smn-v3-member-card').count() >= 3, { flowNodes })
     await screenshot(page, 'proto-target-flow-desktop.png')
+    await page.locator('.smn-v3-flow-node[aria-label^="查看工作项"]').first().click()
+    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+    check('目标流程节点打开独立工作项详情页', await page.locator('.smn-v3-item-page .smn-v3-meta-grid').count() === 1)
+    await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
+    await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
     await page.getByRole('button', { name: '任务树', exact: true }).click()
     await page.waitForSelector('.smn-v3-tree', { timeout: 30000 })
     check('目标页可切换到任务树视图', await page.locator('.smn-v3-tree-row').count() >= 2)
@@ -435,9 +465,23 @@ async function main() {
     }
     await page.getByRole('tab', { name: '团队', exact: true }).click()
     await page.waitForSelector('.smn-v3-team-page', { timeout: 30000 })
-    check('团队页显示席位列表与绑定表单', await page.locator('.smn-wb-list-row').count() === 5
+    check('团队页显示席位列表、选择会话与绑定表单', await page.locator('.smn-v3-team-row').count() === 5
+      && await page.getByRole('button', { name: '选择会话', exact: true }).count() === 1
       && await page.getByRole('button', { name: '绑定席位', exact: true }).count() === 1)
     await screenshot(page, 'proto-team-desktop.png')
+    await page.getByRole('button', { name: '选择会话', exact: true }).click()
+    await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    check('选择会话打开会话抽屉（无可选会话时显示空态）', await page.locator('.smn-team-drawer').isVisible()
+      && await page.locator('.smn-team-drawer input[type="search"]').count() === 1)
+    await screenshot(page, 'proto-team-session-picker.png')
+    await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
+    await page.locator('.smn-v3-team-row').first().click()
+    await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    check('席位行打开席位详情抽屉并可编辑角色/容量', await page.locator('.smn-team-drawer').getByText('完整会话 ID').count() === 1
+      && await page.locator('.smn-team-drawer').getByLabel('编辑席位角色').count() === 1
+      && await page.locator('.smn-team-drawer').getByRole('button', { name: '保存席位', exact: true }).count() === 1)
+    await screenshot(page, 'proto-team-seat-detail.png')
+    await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
     await page.getByRole('tab', { name: '设置', exact: true }).click()
     await page.locator('.smn-settings-nav-item').filter({ hasText: '项目规约' }).click()
     await page.getByRole('button', { name: '新增约束', exact: true }).click()

@@ -698,3 +698,25 @@
 2. 真实 DSH 390×844：工作台无横向溢出，只显示前 4 个 KPI 并隐藏右侧数据列；目标流程纵向堆叠，无横向溢出。
 3. 页面无 pageerror/console error；`pnpm test` 177 项通过，`pnpm run check` 通过；原型对齐脚本 11/11 通过。
 4. 截图：`proto-workbench-desktop.png`、`proto-target-flow-desktop.png`、`proto-target-tree-desktop.png`、`proto-member-drawer-desktop.png`、`proto-team-desktop.png`、`proto-rule-drawer-desktop.png`、`proto-workbench-mobile.png`、`proto-target-mobile.png`、`proto-target-mobile-flow.png`。完整记录与剩余差异见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
+
+
+## 原型剩余项第一批（2027-01-01，面板任务 33–35）
+
+本轮继续遵守“使用原型页面、不另造版式”，完成三项此前列出的剩余差异：
+
+- **收件箱（v3）**：异常卡片只保留“稍后 / 处理”；“处理”打开侧边抽屉，抽屉内展示摘要、关联对象与决策按钮；批准/重试等直接执行，拒绝/取消进入二次确认；关闭后回到原页面；“稍后”仅本地隐藏，点击工作台刷新后重新出现。移动端复用既有抽屉底部化规则。
+- **工作项详情页**：新增可返回的页内详情子视图，包含状态与信息、验收标准、依赖、执行与评审历史、最近事件；工作项行、目标流程节点和收件箱“查看工作项”均可进入。详情页不写入 URL，决策仍在工作台收件箱完成。
+- **团队页**：新增“选择会话”抽屉（普通会话、搜索、本项目绑定标记与禁用重复绑定）、席位搜索和角色筛选、席位详情抽屉（完整会话 ID、会话标题、当前运行、角色与容量保存）。
+
+### 三行 token 契约（增量）
+
+- **Palette / Type / Spacing**：不新增页面级颜色或字号；抽屉、列表与元信息行沿用既有的 `--dsw-alias-*` 表面/边框/文本/状态 token，最小字号 12px、4px 网格。
+- **Motion.** 不新增关键帧、循环、弹跳或布局属性动画；抽屉复用既有 backdrop/drawer 的静态显示，没有新增过渡；危险操作确认沿用既有按钮与内联确认区。
+- **No extra page.** 详情页是页内子视图；收件箱处理和团队选择会话/席位详情都是抽屉，不是新路由或新页签。
+
+### 验收总结（剩余项第一批）
+
+1. 真实 DSH 1440×1000：收件箱“处理”打开含 3 个分区的抽屉，“稍后”隐藏后刷新恢复；工作台行与目标节点均打开独立工作项详情页；团队页打开选择会话抽屉和席位详情抽屉并可编辑角色/容量。
+2. 真实 DSH 390×844：工作台与目标流程无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
+3. 页面无 pageerror/console error；`pnpm test` 177 项通过，`pnpm run check` 通过；原型对齐脚本 17/17 通过。
+4. 新截图：`proto-inbox-drawer-desktop.png`、`proto-item-detail-desktop.png`、`proto-team-session-picker.png`、`proto-team-seat-detail.png`。剩余项（会话策略与换新会话继续、约束作用域、全部项目聚合、历史 e2e、最终文档）见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md) 与 Timeline `proto-remaining`。

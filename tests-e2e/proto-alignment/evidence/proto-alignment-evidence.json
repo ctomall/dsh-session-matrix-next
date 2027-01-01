@@ -1,10 +1,10 @@
 {
-  "startedAt": "2027-01-01T09:51:00.722Z",
+  "startedAt": "2027-01-01T10:12:38.692Z",
   "checks": [
     {
       "name": "原型验证数据已写入：目标/工作项/席位",
       "passed": true,
-      "detail": "{\"objectiveId\":\"objective_05a61ac7c3c146a5be6d\",\"itemCount\":6,\"seatCount\":5,\"assignedSeatLabel\":\"后端 1\"}"
+      "detail": "{\"objectiveId\":\"objective_2aa230ff346b49919387\",\"itemCount\":6,\"seatCount\":5,\"assignedSeatLabel\":\"后端 1\"}"
     },
     {
       "name": "一级页签为 工作台 / 目标 / 团队 / 设置",
@@ -17,9 +17,29 @@
       "detail": "{\"kpiCount\":6}"
     },
     {
+      "name": "工作台工作项进入独立详情页并显示信息/运行/事件",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "收件箱“处理”打开处理抽屉并显示决策与关联对象",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "收件箱“稍后”本地隐藏，刷新后重新出现",
+      "passed": true,
+      "detail": ""
+    },
+    {
       "name": "目标流程显示根目标与工作项节点，统计与成员卡可见",
       "passed": true,
       "detail": "{\"flowNodes\":7}"
+    },
+    {
+      "name": "目标流程节点打开独立工作项详情页",
+      "passed": true,
+      "detail": ""
     },
     {
       "name": "目标页可切换到任务树视图",
@@ -32,7 +52,17 @@
       "detail": ""
     },
     {
-      "name": "团队页显示席位列表与绑定表单",
+      "name": "团队页显示席位列表、选择会话与绑定表单",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "选择会话打开会话抽屉（无可选会话时显示空态）",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "席位行打开席位详情抽屉并可编辑角色/容量",
       "passed": true,
       "detail": ""
     },
@@ -58,16 +88,20 @@
     }
   ],
   "summary": {
-    "total": 11,
-    "passed": 11,
+    "total": 17,
+    "passed": 17,
     "failed": 0
   },
   "screenshots": [
     "proto-workbench-desktop.png",
+    "proto-item-detail-desktop.png",
+    "proto-inbox-drawer-desktop.png",
     "proto-target-flow-desktop.png",
     "proto-target-tree-desktop.png",
     "proto-member-drawer-desktop.png",
     "proto-team-desktop.png",
+    "proto-team-session-picker.png",
+    "proto-team-seat-detail.png",
     "proto-rule-drawer-desktop.png",
     "proto-workbench-mobile.png",
     "proto-target-mobile.png",
@@ -80,12 +114,12 @@
     "dsh": "/data/dsh/bin/dsh",
     "profile": "next-proto",
     "source": "link:/data/会话矩阵插件/dsh-session-matrix-next",
-    "origin": "http://127.0.0.1:33591",
+    "origin": "http://127.0.0.1:43513",
     "isolation": "temporary DSH_HOME; no production profile changes"
   },
   "stages": {
     "seed": {
-      "objectiveId": "objective_05a61ac7c3c146a5be6d",
+      "objectiveId": "objective_2aa230ff346b49919387",
       "itemCount": 6,
       "seatCount": 5,
       "assignedSeatLabel": "后端 1"
@@ -131,5 +165,5 @@
     }
   },
   "expectedConsoleNote": "none",
-  "finishedAt": "2027-01-01T09:51:47.004Z"
+  "finishedAt": "2027-01-01T10:13:26.324Z"
 }
