@@ -740,7 +740,7 @@
 1. 真实 DSH 1440×1000：工作台可切到“全部项目”，显示 6 个聚合 KPI、2 个项目状态和带 2 个项目标签的收件箱；“稍后”隐藏后刷新恢复；“处理”切换到所属项目并打开对应处理抽屉。
 2. 真实 DSH 390×844：工作台与目标流程仍无横向溢出，前 4 个 KPI 与隐藏右侧数据列规则保持。
 3. 页面无 pageerror/console error；`pnpm test` 179 项通过，`pnpm run check` 通过；原型对齐脚本 21/21 通过。
-4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并重跑通过；仍待继续：任务 36、40。
+4. 新截图：`proto-all-projects-desktop.png`、`proto-all-projects-processing.png`。历史 M3-4/M3-5/M3-6 e2e 已更新到四页签并重跑通过；仍待继续：任务 36 的自动轮换部分、40。
 
 
 ## 原型剩余项第三批：约束作用域与文档预览（2027-01-01，面板任务 37）
@@ -761,4 +761,25 @@
 1. 真实 DSH 1440×1000：切换到 `deny` 时显示动作/路径输入；预览含“动作 write, apply_*”“路径 secrets/*”“任务类型 deploy”和工具守卫说明；切回 `guideline` 后填写 `AGENTS.md` / `sha256-demo-agent`，预览显示文档 path 与 hash；保存后 API 约束与列表均含 `taskTypes: ['deploy']` 和 `docRef`。
 2. 真实 DSH 390×844：工作台与目标流程无横向溢出；前 4 个 KPI 与隐藏右侧数据列保持。
 3. 页面无 pageerror/console error；`pnpm test` 182 项通过，`pnpm run check` 通过；原型对齐脚本 23/23 通过。
-4. 截图：`proto-rule-drawer-desktop.png`（含作用域、生效预览、文档 path/hash）。仍待继续：任务 36、40。
+4. 截图：`proto-rule-drawer-desktop.png`（含作用域、生效预览、文档 path/hash）。仍待继续：任务 36 的自动轮换部分、40。
+
+
+## 原型剩余项第四批（进行中）：会话策略与手动换新会话（2027-01-01，面板任务 36 部分）
+
+- **策略页**：新增“会话与成员”分组，显示“允许自动新增成员席位”“允许为已有席位创建替代会话”、会话轮换选择和“上下文高水位”输入；非手动轮换选项因自动轮换执行器尚未接入而禁用，并显示说明。
+- **自动新增席位**：ProjectHub 在 `autoCreateSeats` 开启、角色缺人且工作项已就绪时，创建普通顶层会话并绑定为席位；已有可处理席位的容量不足不视为角色缺人。该路径由 ProjectHub 单测（FakeSessionAdapter）覆盖；真实 DSH 演练未开启自动分派到新会话，以避免触发模型调用。
+- **手动换新会话继续**：席位详情新增“换新会话继续”及二次确认。请求仅在席位没有活动 Run 时生效；通过 DSH `sessionController.create` 创建真实新会话，保留席位 ID/角色/容量，递增 `bindingEpoch`，把旧会话、替换时间、原因和交接摘要（约束版本、待处理工作项数量/ID）写入 `sessionHistory`，并从会话目录移除旧绑定。新会话不继承旧对话，下一次工作单仍由结构化上下文构成。
+- **未完成**：按工作项/阶段自动轮换、上下文高水位触发的自动换新、新会话标题/角色提示、换新失败时删除未绑定会话。`allowReplacement` 已存储，但当前只对未来的自动轮换有意义。
+
+### 三行 token 契约（增量）
+
+- **Palette / Type / Spacing**：复用 `--dsw-alias-*` 与既有 `smn-policy-check`、`smn-policy-field`、`smn-v3-drawer-section`；不新增颜色或字号，最小 12px。
+- **Motion.** 不新增关键帧、循环、弹跳或布局属性动画；换新确认复用既有内联确认区，抽屉不新增过渡。
+- **No extra page.** 会话策略在既有设置-策略页内；换新会话在既有席位详情抽屉内，不是新路由。
+
+### 验收总结（当前部分）
+
+1. 真实 DSH 1440×1000：切换设置-策略能看到会话与成员字段；团队页对空闲席位二次确认“换新会话继续”后，席位绑定到真实新会话，`bindingEpoch=2`，旧会话进入“历史会话”，设置页仍正常。
+2. 真实 DSH 390×844：工作台与目标流程无横向溢出；前 4 个 KPI 与隐藏右侧数据列规则保持。
+3. 页面无 pageerror/console error；`pnpm test` 184 项通过，`pnpm run check` 通过；原型对齐脚本 25/25 通过。
+4. 新截图：`proto-team-rotate-session.png`。仍待继续：任务 36 自动轮换部分、任务 40。

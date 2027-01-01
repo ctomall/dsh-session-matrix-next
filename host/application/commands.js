@@ -129,6 +129,25 @@ const COMMANDS = {
     roles: payload.roles ?? null,
     capacity: payload.capacity ?? null,
   })),
+  'seat.rotate': {
+    eventType: 'seat.rotated',
+    prepare(payload) {
+      const input = requireObject(payload, 'seat.rotate 参数')
+      return {
+        payload: {
+          seatId: input.seatId ?? null,
+          sessionId: input.sessionId ?? null,
+          fromSessionId: input.fromSessionId ?? null,
+          reason: input.reason ?? null,
+        },
+        result: {
+          seatId: input.seatId ?? null,
+          sessionId: input.sessionId ?? null,
+          previousSessionId: input.fromSessionId ?? null,
+        },
+      }
+    },
+  },
   'workItem.create': {
     eventType: 'workItem.created',
     prepare(payload) {

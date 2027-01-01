@@ -34,6 +34,7 @@ export const OWNER_COMMAND_TYPES = new Set([
   'plan.submit',
   'seat.bind',
   'seat.roles',
+  'seat.rotate',
   'workItem.create',
   'workItem.ready',
   'workItem.assign',
@@ -72,7 +73,7 @@ export const MAINTENANCE_COMMAND_TYPES = new Set([
   'data.rollback',
 ])
 
-const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles'])
+const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles', 'seat.rotate'])
 const AGENT_VISIBLE_RUN_STATES = new Set([
   'delivered',
   'active',

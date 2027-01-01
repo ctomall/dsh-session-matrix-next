@@ -1,15 +1,15 @@
 {
-  "startedAt": "2027-01-01T10:32:05.808Z",
+  "startedAt": "2027-01-01T10:39:56.763Z",
   "checks": [
     {
       "name": "原型验证数据已写入：目标/工作项/席位",
       "passed": true,
-      "detail": "{\"objectiveId\":\"objective_f50e2f2b38ce4053a179\",\"itemCount\":6,\"seatCount\":5,\"assignedSeatLabel\":\"后端 1\",\"defaultProjectId\":\"project_default\"}"
+      "detail": "{\"objectiveId\":\"objective_95c7f427e80c42b68696\",\"itemCount\":6,\"seatCount\":5,\"assignedSeatLabel\":\"后端 1\",\"defaultProjectId\":\"project_default\"}"
     },
     {
       "name": "全部项目聚合接口返回项目计数与带项目标签的收件箱",
       "passed": true,
-      "detail": "{\"secondProject\":{\"projectId\":\"project_d8853a7ce1f54dc8812e\",\"name\":\"备份复核\",\"objectiveId\":\"objective_cd9f05aa051d4f079c6e\",\"itemTitle\":\"备份恢复演练\"},\"projects\":[{\"id\":\"project_default\",\"name\":\"默认项目\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1,\"open\":5}},{\"id\":\"project_d8853a7ce1f54dc8812e\",\"name\":\"备份复核\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1}}],\"inbox\":[{\"projectId\":\"project_default\",\"projectName\":\"默认项目\",\"id\":\"exception_867a516fff0e4d9bae78\",\"kind\":\"not_retryable\",\"title\":\"数据模型迁移\"},{\"projectId\":\"project_d8853a7ce1f54dc8812e\",\"projectName\":\"备份复核\",\"id\":\"exception_dec747bd0d254dcebd55\",\"kind\":\"gate\",\"title\":\"备份恢复演练\"}],\"totals\":{\"projects\":2,\"workItems\":7,\"stateCounts\":{\"waiting_human\":2,\"open\":5},\"activeWorkItems\":2,\"pendingWorkItems\":5,\"doneWorkItems\":0,\"activeRuns\":0,\"seats\":6,\"openExceptions\":2,\"inboxReturned\":2,\"inboxTruncated\":false}}"
+      "detail": "{\"secondProject\":{\"projectId\":\"project_ac358337098744618063\",\"name\":\"备份复核\",\"objectiveId\":\"objective_d0c8f9c2da314d8f990a\",\"itemTitle\":\"备份恢复演练\"},\"projects\":[{\"id\":\"project_default\",\"name\":\"默认项目\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1,\"open\":5}},{\"id\":\"project_ac358337098744618063\",\"name\":\"备份复核\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1}}],\"inbox\":[{\"projectId\":\"project_default\",\"projectName\":\"默认项目\",\"id\":\"exception_bf6ad64170af480593c5\",\"kind\":\"not_retryable\",\"title\":\"数据模型迁移\"},{\"projectId\":\"project_ac358337098744618063\",\"projectName\":\"备份复核\",\"id\":\"exception_3f7cf6465a9a49c29a6d\",\"kind\":\"gate\",\"title\":\"备份恢复演练\"}],\"totals\":{\"projects\":2,\"workItems\":7,\"stateCounts\":{\"waiting_human\":2,\"open\":5},\"activeWorkItems\":2,\"pendingWorkItems\":5,\"doneWorkItems\":0,\"activeRuns\":0,\"seats\":6,\"openExceptions\":2,\"inboxReturned\":2,\"inboxTruncated\":false}}"
     },
     {
       "name": "一级页签为 工作台 / 目标 / 团队 / 设置",
@@ -49,7 +49,7 @@
     {
       "name": "全部项目处理进入对应项目的收件箱抽屉",
       "passed": true,
-      "detail": "{\"projectId\":\"project_d8853a7ce1f54dc8812e\"}"
+      "detail": "{\"projectId\":\"project_ac358337098744618063\"}"
     },
     {
       "name": "目标流程显示根目标与工作项节点，统计与成员卡可见",
@@ -87,6 +87,16 @@
       "detail": ""
     },
     {
+      "name": "空闲席位可换新会话继续，旧会话进入审计历史",
+      "passed": true,
+      "detail": "{\"seatId\":\"seat_8158bcaa99fe48e88544\",\"oldSessionId\":\"proto-session-backend-1\",\"newSessionId\":\"session-83fb2670-436e-453e-91f1-06cb6a920731\"}"
+    },
+    {
+      "name": "策略页显示会话与成员策略字段",
+      "passed": true,
+      "detail": "{\"autoCreate\":true,\"allowReplacement\":true,\"rotation\":\"manual\",\"highWater\":\"75\"}"
+    },
+    {
       "name": "v6 项目规约新增约束使用抽屉",
       "passed": true,
       "detail": ""
@@ -99,7 +109,7 @@
     {
       "name": "约束任务类型与文档引用保存后在项目规约中可见",
       "passed": true,
-      "detail": "{\"savedConstraint\":{\"id\":\"constraint_10dce26b8d0a4d128eeb\",\"type\":\"guideline\",\"title\":\"部署规范（验证）\",\"description\":\"\",\"enabled\":true,\"reviewRequired\":false,\"scope\":{\"roles\":[\"backend\"],\"paths\":[],\"actions\":[],\"taskTypes\":[\"deploy\"]},\"docRef\":{\"path\":\"AGENTS.md\",\"hash\":\"sha256-demo-agent\"}}}"
+      "detail": "{\"savedConstraint\":{\"id\":\"constraint_9cc1c615ee384883b6ba\",\"type\":\"guideline\",\"title\":\"部署规范（验证）\",\"description\":\"\",\"enabled\":true,\"reviewRequired\":false,\"scope\":{\"roles\":[\"backend\"],\"paths\":[],\"actions\":[],\"taskTypes\":[\"deploy\"]},\"docRef\":{\"path\":\"AGENTS.md\",\"hash\":\"sha256-demo-agent\"}}}"
     },
     {
       "name": "390px 工作台无横向溢出、页签保留、仅显示前 4 个 KPI、隐藏右侧数据列",
@@ -118,8 +128,8 @@
     }
   ],
   "summary": {
-    "total": 23,
-    "passed": 23,
+    "total": 25,
+    "passed": 25,
     "failed": 0
   },
   "screenshots": [
@@ -134,6 +144,7 @@
     "proto-team-desktop.png",
     "proto-team-session-picker.png",
     "proto-team-seat-detail.png",
+    "proto-team-rotate-session.png",
     "proto-rule-drawer-desktop.png",
     "proto-workbench-mobile.png",
     "proto-target-mobile.png",
@@ -146,12 +157,12 @@
     "dsh": "/data/dsh/bin/dsh",
     "profile": "next-proto",
     "source": "link:/data/会话矩阵插件/dsh-session-matrix-next",
-    "origin": "http://127.0.0.1:42019",
+    "origin": "http://127.0.0.1:40303",
     "isolation": "temporary DSH_HOME; no production profile changes"
   },
   "stages": {
     "seed": {
-      "objectiveId": "objective_f50e2f2b38ce4053a179",
+      "objectiveId": "objective_95c7f427e80c42b68696",
       "itemCount": 6,
       "seatCount": 5,
       "assignedSeatLabel": "后端 1",
@@ -159,9 +170,9 @@
     },
     "allProjects": {
       "secondProject": {
-        "projectId": "project_d8853a7ce1f54dc8812e",
+        "projectId": "project_ac358337098744618063",
         "name": "备份复核",
-        "objectiveId": "objective_cd9f05aa051d4f079c6e",
+        "objectiveId": "objective_d0c8f9c2da314d8f990a",
         "itemTitle": "备份恢复演练"
       },
       "projects": [
@@ -175,7 +186,7 @@
           }
         },
         {
-          "id": "project_d8853a7ce1f54dc8812e",
+          "id": "project_ac358337098744618063",
           "name": "备份复核",
           "openExceptions": 1,
           "stateCounts": {
@@ -187,14 +198,14 @@
         {
           "projectId": "project_default",
           "projectName": "默认项目",
-          "id": "exception_867a516fff0e4d9bae78",
+          "id": "exception_bf6ad64170af480593c5",
           "kind": "not_retryable",
           "title": "数据模型迁移"
         },
         {
-          "projectId": "project_d8853a7ce1f54dc8812e",
+          "projectId": "project_ac358337098744618063",
           "projectName": "备份复核",
-          "id": "exception_dec747bd0d254dcebd55",
+          "id": "exception_3f7cf6465a9a49c29a6d",
           "kind": "gate",
           "title": "备份恢复演练"
         }
@@ -257,5 +268,5 @@
     }
   },
   "expectedConsoleNote": "none",
-  "finishedAt": "2027-01-01T10:32:54.474Z"
+  "finishedAt": "2027-01-01T10:40:46.069Z"
 }

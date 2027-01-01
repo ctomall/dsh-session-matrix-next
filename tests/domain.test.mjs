@@ -1443,6 +1443,12 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
   assert.equal(h.state.policy.retry.quarantineAfterFailures, 3)
   assert.equal(h.state.policy.sla.executeMs, 600_000)
   assert.equal(h.state.policy.sla.reviewMs, 1_200_000)
+  assert.deepEqual(h.state.policy.sessions, {
+    autoCreateSeats: false,
+    rotationMode: 'manual',
+    contextHighWaterPercent: 75,
+    allowReplacement: true,
+  })
 
   h.apply('policy.updated', {
     review: { maxCycles: 1 },
@@ -1455,6 +1461,12 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
     },
     sla: { executeMs: 2_000, reviewMs: 4_000 },
     gates: { executionRisks: [], completionRisks: ['medium', 'high'] },
+    sessions: {
+      autoCreateSeats: true,
+      rotationMode: 'perWorkItem',
+      contextHighWaterPercent: 80,
+      allowReplacement: true,
+    },
   })
   assert.equal(h.state.policy.review.maxCycles, 1)
   assert.equal(h.state.policy.retry.maxAttempts, 1)
@@ -1462,6 +1474,12 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
   assert.equal(h.state.policy.retry.quarantineAfterFailures, 2)
   assert.deepEqual(h.state.policy.sla, { executeMs: 2_000, reviewMs: 4_000 })
   assert.deepEqual(h.state.policy.gates, { executionRisks: [], completionRisks: ['medium', 'high'] })
+  assert.deepEqual(h.state.policy.sessions, {
+    autoCreateSeats: true,
+    rotationMode: 'perWorkItem',
+    contextHighWaterPercent: 80,
+    allowReplacement: true,
+  })
 
   for (const payload of [
     { review: { maxCycles: 0 } },
@@ -1473,6 +1491,12 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
     { gates: { executionRisks: ['critical'] } },
     { gates: { completionRisks: ['high', 'high'] } },
     { review: {} },
+    { sessions: { rotationMode: 'perWorkItem', allowReplacement: false } },
+    { sessions: { autoCreateSeats: 'yes' } },
+    { sessions: { contextHighWaterPercent: 0 } },
+    { sessions: { rotationMode: 'weekly' } },
+    { sessions: {} },
+    { sessions: { unknown: true } },
     { unknown: {} },
   ]) {
     throwsCode(() => h.apply('policy.updated', payload), 'invalid_payload')

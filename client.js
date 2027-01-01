@@ -166,6 +166,7 @@ window.__ModuleLoader__.load({
       const sla = policy?.sla ?? {}
       const gates = policy?.gates ?? {}
       const retention = policy?.retention ?? {}
+      const sessions = policy?.sessions ?? {}
       return {
         maxCycles: String(review.maxCycles ?? 2),
         maxAttempts: String(retry.maxAttempts ?? 2),
@@ -179,6 +180,10 @@ window.__ModuleLoader__.load({
         completionRisks: Array.isArray(gates.completionRisks) ? [...gates.completionRisks] : ['high'],
         eventMaxAgeDays: String(retention.eventMaxAgeDays ?? 30),
         eventMaxEvents: String(retention.eventMaxEvents ?? 20000),
+        autoCreateSeats: sessions.autoCreateSeats === true,
+        rotationMode: ['manual', 'perWorkItem', 'perPhase'].includes(sessions.rotationMode) ? sessions.rotationMode : 'manual',
+        sessionContextHighWater: String(sessions.contextHighWaterPercent ?? 75),
+        allowReplacement: sessions.allowReplacement === true,
       }
     }
 
@@ -198,6 +203,8 @@ window.__ModuleLoader__.load({
         && integerIn(form.reviewSec, 1, 86400)
         && integerIn(form.eventMaxAgeDays, 0, 3650)
         && integerIn(form.eventMaxEvents, 0, 1000000)
+        && integerIn(form.sessionContextHighWater, 1, 100)
+        && (form.rotationMode === 'manual' || form.allowReplacement === true)
     }
 
     function budgetFormFrom(policy) {
@@ -2255,6 +2262,7 @@ window.__ModuleLoader__.load({
       sessionsError,
       onBindSeat,
       onUpdateSeat,
+      onRotateSeat,
       onRefresh,
     }) {
       const [search, setSearch] = useState('')
@@ -2267,6 +2275,7 @@ window.__ModuleLoader__.load({
       const [selectedSeatId, setSelectedSeatId] = useState(null)
       const [editRolesText, setEditRolesText] = useState('')
       const [editCapacity, setEditCapacity] = useState('1')
+      const [rotateConfirm, setRotateConfirm] = useState(false)
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       if (!core) {
         return h('div', { className: 'smn-v3-team-page' },
@@ -2328,6 +2337,7 @@ window.__ModuleLoader__.load({
         setSelectedSeatId(seat.id)
         setEditRolesText((seat.roles ?? []).join(', '))
         setEditCapacity(String(seat.capacity?.maxRuns ?? 1))
+        setRotateConfirm(false)
       }
 
       async function saveSeat(event) {
@@ -2344,7 +2354,14 @@ window.__ModuleLoader__.load({
         if (busy) return
         setPickerOpen(false)
         setPickerSearch('')
+        setRotateConfirm(false)
         setSelectedSeatId(null)
+      }
+
+      async function rotateSelectedSeat() {
+        if (!selectedSeat || busy || selectedSeatRuns.length > 0) return
+        const ok = await onRotateSeat({ seatId: selectedSeat.id })
+        if (ok) setRotateConfirm(false)
       }
 
       return h('div', { className: 'smn-v3-team-page' },
@@ -2489,7 +2506,40 @@ window.__ModuleLoader__.load({
                         return h('li', { key: run.id }, (RUN_KIND[run.kind] ?? run.kind) + ' · ' + (item?.title ?? run.workItemId) + ' · ' + (RUN_STATE[run.state]?.label ?? run.state))
                       })))
                   : h('p', { className: 'smn-v3-empty' }, '这个席位当前没有活动运行。'),
-                h('p', { className: 'smn-v3-empty' }, '解绑与“换新会话继续”需要后续的会话轮换能力；本轮先提供选择会话、角色与容量维护。')),
+                h('div', { className: 'smn-v3-drawer-section' },
+                  h('div', { className: 'smn-v3-drawer-section-head' },
+                    h('span', null, '会话与交接'),
+                    h('span', null, '绑定纪元 ' + (selectedSeat.bindingEpoch ?? 1))),
+                  h('p', { className: 'smn-v3-empty' }, '换新会话只更换该席位的上下文容器，不新增成员；当前有活动 Run 时不可换新；旧会话保留用于审计，新会话不继承旧对话，后续工作单会携带工作项、验收标准、约束版本、依赖成果与历史摘要。'),
+                  rotateConfirm
+                    ? h('div', { className: 'smn-wb-inbox-confirm', role: 'group', 'aria-label': '确认换新会话' },
+                        h('span', { className: 'smn-wb-hint' }, '确认换新会话继续？旧会话保留用于审计，新会话不会继承旧对话。'),
+                        h('button', { type: 'button', className: 'smn-btn', disabled: busy, onClick: () => { void rotateSelectedSeat() } }, '确认换新会话'),
+                        h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, onClick: () => setRotateConfirm(false) }, '取消'))
+                    : h('div', { className: 'smn-v3-card-actions' },
+                        h('button', {
+                          type: 'button',
+                          className: 'smn-btn',
+                          disabled: busy || selectedSeatRuns.length > 0,
+                          title: selectedSeatRuns.length > 0 ? '请等待当前运行结束后再换新会话' : undefined,
+                          onClick: () => setRotateConfirm(true),
+                        }, '换新会话继续'),
+                        selectedSeatRuns.length > 0
+                          ? h('span', { className: 'smn-muted' }, '当前有活动 Run，需等待结束后才能换新。')
+                          : null)),
+                (selectedSeat.sessionHistory ?? []).length > 0
+                  ? h('div', { className: 'smn-v3-drawer-section' },
+                      h('div', { className: 'smn-v3-drawer-section-head' },
+                        h('span', null, '历史会话'),
+                        h('span', null, (selectedSeat.sessionHistory ?? []).length + ' 条')),
+                      h('ul', { className: 'smn-v3-seat-run-list' },
+                        [...(selectedSeat.sessionHistory ?? [])].reverse().map((entry, index) => h('li', { key: entry.sessionId + ':' + index },
+                          h('span', { title: entry.sessionId }, shortSessionId(entry.sessionId)),
+                          ' → ' + shortSessionId(entry.replacedBy)
+                          + ' · ' + (entry.replacedAt ? formatDateTime(entry.replacedAt) : '—')
+                          + ' · ' + (entry.reason ?? 'manual')
+                          + (entry.handoff ? ' · 交接 ' + (entry.handoff.pendingWorkItemCount ?? entry.handoff.pendingWorkItemIds?.length ?? 0) + ' 项待处理' : '')))))
+                  : null),
               h('div', { className: 'smn-v3-drawer-foot' },
                 h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, onClick: closeOverlay }, '关闭'))))
           : null)
@@ -2778,6 +2828,7 @@ window.__ModuleLoader__.load({
         sla: policy?.sla,
         gates: policy?.gates,
         retention: policy?.retention,
+        sessions: policy?.sessions,
       })
       useEffect(() => {
         setForm(policyFormFrom(policy))
@@ -2824,6 +2875,12 @@ window.__ModuleLoader__.load({
           retention: {
             eventMaxAgeDays: Number(form.eventMaxAgeDays),
             eventMaxEvents: Number(form.eventMaxEvents),
+          },
+          sessions: {
+            autoCreateSeats: form.autoCreateSeats === true,
+            rotationMode: form.rotationMode,
+            contextHighWaterPercent: Number(form.sessionContextHighWater),
+            allowReplacement: form.allowReplacement === true,
           },
         })
       }
@@ -2918,7 +2975,44 @@ window.__ModuleLoader__.load({
               h('p', { className: 'smn-policy-hint' }, '事件超过保留期或数量上限时压缩为基线快照与摘要；0 表示关闭对应条件。'),
               h('div', { className: 'smn-policy-fields' },
                 numberField('eventMaxAgeDays', '事件最长保留', 0, 3650, '天'),
-                numberField('eventMaxEvents', '事件数量上限', 0, 1000000, '条')))),
+                numberField('eventMaxEvents', '事件数量上限', 0, 1000000, '条'))),
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '会话与成员'),
+              h('p', { className: 'smn-policy-hint' }, '会话是上下文容器，席位是稳定身份；换会话不换成员。自动新增只在角色缺人时创建普通顶层会话。'),
+              h('div', { className: 'smn-policy-checks' },
+                h('label', { className: 'smn-policy-check' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: form.autoCreateSeats,
+                    disabled: busy,
+                    'aria-label': '允许自动新增成员席位',
+                    onChange: event => setField('autoCreateSeats', event.target.checked),
+                  }),
+                  '允许自动新增成员席位'),
+                h('label', { className: 'smn-policy-check' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: form.allowReplacement,
+                    disabled: busy,
+                    'aria-label': '允许为已有席位创建替代会话',
+                    onChange: event => setField('allowReplacement', event.target.checked),
+                  }),
+                  '允许为已有席位创建替代会话')),
+              h('div', { className: 'smn-policy-fields' },
+                h('label', { className: 'smn-policy-field' },
+                  h('span', { className: 'smn-policy-label' }, '会话轮换'),
+                  h('select', {
+                    className: 'smn-select',
+                    value: form.rotationMode,
+                    disabled: busy,
+                    'aria-label': '会话轮换策略',
+                    onChange: event => setField('rotationMode', event.target.value),
+                  },
+                  h('option', { value: 'manual' }, '手动（换新会话继续）'),
+                  h('option', { value: 'perWorkItem', disabled: true }, '按工作项（自动轮换尚未启用）'),
+                  h('option', { value: 'perPhase', disabled: true }, '按阶段（自动轮换尚未启用）'))),
+                numberField('sessionContextHighWater', '上下文高水位', 1, 100, '%')),
+              h('p', { className: 'smn-policy-hint' }, '自动新增席位已按策略生效；自动轮换执行器尚未接入，手动“换新会话继续”不受“允许替代会话”开关限制，且只在该席位没有活动 Run 时可用。'))),
           h('div', { className: 'smn-policy-actions' },
             h('p', { className: 'smn-policy-save-hint' },
               paused
@@ -5259,6 +5353,10 @@ window.__ModuleLoader__.load({
         return submitCore('seat.roles', payload, data.roles ? '席位已保存。' : '席位容量已保存。')
       }
 
+      async function rotateSeat(data) {
+        return submitCore('seat.rotate', { seatId: data.seatId }, '已换新会话；旧会话保留用于审计。')
+      }
+
       async function createConstraint(constraint) {
         return submitCore('constraint.create', { constraint }, '约束已添加。')
       }
@@ -5769,6 +5867,7 @@ window.__ModuleLoader__.load({
                     sessionsError,
                     onBindSeat: bindSeat,
                     onUpdateSeat: updateSeat,
+                    onRotateSeat: rotateSeat,
                     onRefresh: refreshCore,
                   }))
               : h('div', { id: 'smn-panel-settings', role: 'tabpanel', 'aria-labelledby': 'smn-tab-settings' },

@@ -587,7 +587,47 @@ async function main() {
       && await page.locator('.smn-team-drawer').getByRole('button', { name: '保存席位', exact: true }).count() === 1)
     await screenshot(page, 'proto-team-seat-detail.png')
     await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
+    const bootBeforeRotate = await api.request('/core/bootstrap')
+    const activeRunSeatIds = new Set(
+      Object.values(bootBeforeRotate.snapshot.runs ?? {})
+        .filter(run => ['queued', 'dispatching', 'delivered', 'active', 'reported'].includes(run.state))
+        .map(run => run.seatId),
+    )
+    const idleSeat = Object.values(bootBeforeRotate.snapshot.seats ?? {}).find(seat => !activeRunSeatIds.has(seat.id))
+    await page.locator('.smn-v3-team-row').filter({ hasText: idleSeat.label }).first().click()
+    await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    await page.locator('.smn-team-drawer').getByRole('button', { name: '换新会话继续', exact: true }).click()
+    await page.locator('.smn-team-drawer').getByRole('button', { name: '确认换新会话', exact: true }).click()
+    const rotatedSeat = await waitFor('idle seat session rotation', async () => {
+      const boot = await api.request('/core/bootstrap')
+      const seat = Object.values(boot.snapshot.seats ?? {}).find(entry => entry.id === idleSeat.id)
+      if (!seat || seat.sessionId === idleSeat.sessionId) return null
+      return seat
+    }, 30000, 300)
+    await page.waitForFunction(() => document.querySelector('.smn-team-drawer')?.textContent?.includes('历史会话'), null, { timeout: 30000 })
+    const rotatedDrawerText = await page.locator('.smn-team-drawer').innerText()
+    check('空闲席位可换新会话继续，旧会话进入审计历史', rotatedSeat.sessionId !== idleSeat.sessionId
+      && rotatedSeat.bindingEpoch === 2
+      && rotatedSeat.sessionHistory?.length === 1
+      && rotatedSeat.sessionHistory[0].sessionId === idleSeat.sessionId
+      && rotatedSeat.sessionHistory[0].handoff?.constraintsVersion !== undefined
+      && rotatedDrawerText.includes('绑定纪元 2')
+      && rotatedDrawerText.includes('历史会话'), { seatId: idleSeat.id, oldSessionId: idleSeat.sessionId, newSessionId: rotatedSeat.sessionId })
+    await screenshot(page, 'proto-team-rotate-session.png')
+    await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
     await page.getByRole('tab', { name: '设置', exact: true }).click()
+    await page.locator('.smn-settings-nav-item').filter({ hasText: '策略与自动化' }).click()
+    await page.waitForSelector('.smn-policy', { timeout: 30000 })
+    const sessionPolicyUi = await page.evaluate(() => ({
+      autoCreate: Boolean(document.querySelector('input[aria-label="允许自动新增成员席位"]')),
+      allowReplacement: Boolean(document.querySelector('input[aria-label="允许为已有席位创建替代会话"]')),
+      rotation: document.querySelector('select[aria-label="会话轮换策略"]')?.value ?? '',
+      highWater: document.querySelector('input[aria-label="上下文高水位"]')?.value ?? '',
+    }))
+    check('策略页显示会话与成员策略字段', sessionPolicyUi.autoCreate
+      && sessionPolicyUi.allowReplacement
+      && sessionPolicyUi.rotation === 'manual'
+      && sessionPolicyUi.highWater === '75', sessionPolicyUi)
     await page.locator('.smn-settings-nav-item').filter({ hasText: '项目规约' }).click()
     await page.getByRole('button', { name: '新增约束', exact: true }).click()
     await page.waitForSelector('.smn-constraint-drawer-form:not([hidden])', { timeout: 30000 })

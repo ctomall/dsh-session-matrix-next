@@ -43,6 +43,7 @@ export const TERMINAL_RUN_STATES = ['settled', 'failed', 'cancelled']
 export const RUN_KINDS = ['execute', 'review', 'plan']
 export const RISK_LEVELS = ['low', 'medium', 'high']
 export const ASSIGNMENT_MODES = ['auto', 'manual']
+export const SESSION_ROTATION_MODES = ['manual', 'perWorkItem', 'perPhase']
 
 export const RETRY_BACKOFF_BASE_MS = 30_000
 export const RETRY_BACKOFF_MAX_MS = 300_000
@@ -65,6 +66,7 @@ export const POLICY_LIMITS = Object.freeze({
   budgetsSeatDailyTokens: Object.freeze({ min: 0, max: 1_000_000_000 }),
   budgetsSeatDailyWakeups: Object.freeze({ min: 0, max: 1_000_000 }),
   budgetsContextHighWaterPercent: Object.freeze({ min: 0, max: 100 }),
+  sessionContextHighWaterPercent: Object.freeze({ min: 1, max: 100 }),
   retentionEventMaxAgeDays: Object.freeze({ min: 0, max: 3650 }),
   retentionEventMaxEvents: Object.freeze({ min: 0, max: 1_000_000 }),
 })
@@ -97,6 +99,29 @@ export function createDefaultPolicy() {
       eventMaxAgeDays: 30,
       eventMaxEvents: 20_000,
     },
+    sessions: {
+      autoCreateSeats: false,
+      rotationMode: 'manual',
+      contextHighWaterPercent: 75,
+      allowReplacement: true,
+    },
+  }
+}
+
+/**
+ * Read session policy with safe fallbacks for aggregates written before the
+ * sessions section existed. Automatic replacement remains off unless the
+ * stored policy explicitly enables it.
+ */
+export function sessionPolicyOf(policy) {
+  const raw = policy?.sessions ?? {}
+  return {
+    autoCreateSeats: raw.autoCreateSeats === true,
+    rotationMode: SESSION_ROTATION_MODES.includes(raw.rotationMode) ? raw.rotationMode : 'manual',
+    contextHighWaterPercent: Number.isSafeInteger(raw.contextHighWaterPercent)
+      ? raw.contextHighWaterPercent
+      : 75,
+    allowReplacement: raw.allowReplacement === true,
   }
 }
 
@@ -274,7 +299,7 @@ const CONSTRAINT_TYPE_FIELDS = {
 }
 const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
 const EXCEPTION_KIND_SET = new Set(EXCEPTION_KINDS)
-const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'budgets', 'gates', 'retention'])
+const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'budgets', 'gates', 'retention', 'sessions'])
 
 const WAITING_KINDS_BY_WORK_ITEM_STATE = {
   open: ['dependency'],
@@ -633,6 +658,36 @@ function parsePolicyPatch(value) {
     }
     patch.retention = retention
   }
+  if (Object.hasOwn(value, 'sessions')) {
+    assert(isPlainObject(value.sessions), 'invalid_payload', 'sessions 策略必须是对象。')
+    assert(Object.keys(value.sessions).length > 0, 'invalid_payload', 'sessions 策略至少需要一个字段。')
+    const sessions = {}
+    for (const field of Object.keys(value.sessions)) {
+      if (field === 'autoCreateSeats') {
+        assert(typeof value.sessions.autoCreateSeats === 'boolean', 'invalid_payload', 'sessions.autoCreateSeats 必须是布尔值。')
+        sessions.autoCreateSeats = value.sessions.autoCreateSeats
+      } else if (field === 'allowReplacement') {
+        assert(typeof value.sessions.allowReplacement === 'boolean', 'invalid_payload', 'sessions.allowReplacement 必须是布尔值。')
+        sessions.allowReplacement = value.sessions.allowReplacement
+      } else if (field === 'rotationMode') {
+        assert(
+          SESSION_ROTATION_MODES.includes(value.sessions.rotationMode),
+          'invalid_payload',
+          'sessions.rotationMode 必须是 manual / perWorkItem / perPhase。',
+        )
+        sessions.rotationMode = value.sessions.rotationMode
+      } else if (field === 'contextHighWaterPercent') {
+        sessions.contextHighWaterPercent = policyInteger(
+          value.sessions.contextHighWaterPercent,
+          'sessions.contextHighWaterPercent',
+          POLICY_LIMITS.sessionContextHighWaterPercent,
+        )
+      } else {
+        assert(false, 'invalid_payload', 'sessions 策略包含不支持的字段：' + field)
+      }
+    }
+    patch.sessions = sessions
+  }
   return patch
 }
 
@@ -654,6 +709,15 @@ function mergePolicyPatch(current, patch) {
   }
   if (patch.gates !== undefined) next.gates = { ...next.gates, ...patch.gates }
   if (patch.retention !== undefined) next.retention = { ...next.retention, ...patch.retention }
+  if (patch.sessions !== undefined) next.sessions = { ...(next.sessions ?? {}), ...patch.sessions }
+  if (
+    next.sessions !== undefined
+    && next.sessions.rotationMode !== undefined
+    && next.sessions.rotationMode !== 'manual'
+    && next.sessions.allowReplacement !== true
+  ) {
+    assert(false, 'invalid_payload', '非手动会话轮换需要允许为已有席位创建替代会话。')
+  }
   assert(
     next.retry.backoffMaxMs >= next.retry.backoffBaseMs,
     'invalid_payload',
@@ -761,6 +825,44 @@ export function planAutoAssignments(state) {
     activeTotal += 1
   }
   return assignments
+}
+
+/**
+ * Bounded auto-seat planning for the opt-in session policy. A plan is only
+ * produced when the item is ready for auto-assignment, no bound seat can
+ * already handle it by role/capabilities, and a single catalog role covers
+ * the requirement. Capacity exhaustion is deliberately not treated as a
+ * missing role, and quarantined seats still count as existing members.
+ */
+export function planAutoSeatCreation(state) {
+  const sessions = sessionPolicyOf(state.policy)
+  if (!sessions.autoCreateSeats) return []
+  if (state.policy?.assignment?.mode !== 'auto') return []
+  if (state.project?.schedule === 'paused') return []
+  const catalog = roleCatalogOf(state)
+  const seats = Object.values(state.seats ?? {})
+  const readyItems = Object.values(state.workItems ?? {})
+    .filter(item => (
+      item.state === 'ready'
+      && item.waitingOn?.kind === 'assignment'
+      && !executionGatePending(state, item)
+    ))
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
+  const plans = []
+  for (const item of readyItems) {
+    if (seats.some(seat => seatSupportsWorkItem(catalog, seat, item))) continue
+    const requiredCapabilities = ['execute', ...(item.requiredCapabilities ?? [])]
+    const role = catalog.find(candidate => (
+      (item.requiredRole === null || item.requiredRole === undefined || candidate.id === item.requiredRole)
+      && requiredCapabilities.every(capability => candidate.capabilities.includes(capability))
+    ))
+    if (role === undefined) continue
+    plans.push({ workItemId: item.id, roleId: role.id })
+  }
+  return plans
 }
 
 /**
@@ -2637,7 +2739,7 @@ function applyPreparedEvent(draft, event) {
       break
     }
 
-    case 'seat.rolesUpdated': {
+  case 'seat.rolesUpdated': {
       const seat = requireSeat(draft, payload.seatId)
       assert(seat.state === 'bound', 'invalid_transition', '只有已绑定席位可以更新角色或容量。')
       for (const field of Object.keys(payload)) {
@@ -2681,6 +2783,64 @@ function applyPreparedEvent(draft, event) {
       }
       seat.roles = nextRoles
       seat.capacity = { maxRuns: nextMaxRuns }
+      seat.updatedAt = event.at
+      break
+    }
+
+    case 'seat.rotated': {
+      for (const field of Object.keys(payload)) {
+        assert(
+          field === 'seatId' || field === 'sessionId' || field === 'fromSessionId' || field === 'reason',
+          'invalid_payload',
+          'seat.rotated 包含不支持的字段：' + field,
+        )
+      }
+      const seat = requireSeat(draft, payload.seatId)
+      assert(seat.state === 'bound', 'invalid_transition', '只有已绑定席位可以换新会话。')
+      assertNonEmptyString(payload.sessionId, '新会话 ID')
+      assertNonEmptyString(payload.fromSessionId, '原会话 ID')
+      assert(payload.reason === null || payload.reason === undefined || typeof payload.reason === 'string', 'invalid_payload', '换新会话原因必须是字符串。')
+      assert(
+        payload.fromSessionId === seat.sessionId,
+        'session_conflict',
+        '席位当前会话已变化，请刷新后重试。',
+      )
+      assert(payload.sessionId !== seat.sessionId, 'invalid_transition', '新会话不能与当前会话相同。')
+      for (const other of Object.values(draft.seats)) {
+        if (other.id === seat.id) continue
+        assert(
+          other.sessionId !== payload.sessionId,
+          'seat_conflict',
+          '新会话已被其它席位绑定：' + payload.sessionId,
+        )
+      }
+      assert(
+        activeSeatRunCount(draft, seat.id) === 0,
+        'active_run_exists',
+        '席位仍有活动 Run，不能换新会话。',
+      )
+      const history = Array.isArray(seat.sessionHistory) ? [...seat.sessionHistory] : []
+      const pendingItems = Object.values(draft.workItems)
+        .filter(item => !TERMINAL_WORK_ITEM_STATE_SET.has(item.state))
+        .sort((left, right) => (
+          compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+          || compareStrings(left.id, right.id)
+        ))
+      history.push({
+        sessionId: seat.sessionId,
+        replacedAt: event.at,
+        replacedBy: payload.sessionId,
+        reason: typeof payload.reason === 'string' && payload.reason.trim().length > 0 ? payload.reason.trim() : 'manual',
+        handoff: {
+          constraintsVersion: draft.project.constraintsVersion ?? 0,
+          pendingWorkItemIds: pendingItems.slice(0, 20).map(item => item.id),
+          pendingWorkItemCount: pendingItems.length,
+        },
+      })
+      seat.sessionId = payload.sessionId
+      seat.bindingEpoch = (Number.isSafeInteger(seat.bindingEpoch) ? seat.bindingEpoch : 1) + 1
+      seat.sessionHistory = history
+      seat.rotatedAt = event.at
       seat.updatedAt = event.at
       break
     }

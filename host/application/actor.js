@@ -348,6 +348,7 @@ function eventLogFields(projectId, event, aggregate, operationId, commandType) {
       break
     case 'seat.bound':
     case 'seat.rolesUpdated':
+    case 'seat.rotated':
       if (typeof payload.seatId === 'string') fields.seatId = payload.seatId
       break
     case 'workItem.created':
