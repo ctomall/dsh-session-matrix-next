@@ -146,6 +146,7 @@ window.__ModuleLoader__.load({
       const review = policy?.review ?? {}
       const sla = policy?.sla ?? {}
       const gates = policy?.gates ?? {}
+      const retention = policy?.retention ?? {}
       return {
         maxCycles: String(review.maxCycles ?? 2),
         maxAttempts: String(retry.maxAttempts ?? 2),
@@ -157,6 +158,8 @@ window.__ModuleLoader__.load({
         reviewSec: policySeconds(sla.reviewMs, 1200),
         executionRisks: Array.isArray(gates.executionRisks) ? [...gates.executionRisks] : ['high'],
         completionRisks: Array.isArray(gates.completionRisks) ? [...gates.completionRisks] : ['high'],
+        eventMaxAgeDays: String(retention.eventMaxAgeDays ?? 30),
+        eventMaxEvents: String(retention.eventMaxEvents ?? 20000),
       }
     }
 
@@ -174,6 +177,8 @@ window.__ModuleLoader__.load({
         && integerIn(form.quarantineSec, 1, 3600)
         && integerIn(form.executeSec, 1, 86400)
         && integerIn(form.reviewSec, 1, 86400)
+        && integerIn(form.eventMaxAgeDays, 0, 3650)
+        && integerIn(form.eventMaxEvents, 0, 1000000)
     }
 
     function budgetFormFrom(policy) {
@@ -526,8 +531,8 @@ window.__ModuleLoader__.load({
       .smn-btn.quiet { border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
       .smn-btn.quiet:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent); color: var(--dsw-alias-label-primary); }
       .smn-btn:focus-visible, .smn-input:focus-visible, .smn-select:focus-visible, .smn-status:focus-visible, .smn-tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-      .smn-tabs { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 360px); margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
-      .smn-tab-indicator { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); transition: transform var(--smn-duration-tab) var(--smn-ease); will-change: transform; }
+      .smn-tabs { position: relative; display: grid; grid-template-columns: repeat(var(--smn-tab-count, 3), minmax(0, 1fr)); width: min(100%, 380px); margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-tab-indicator { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--smn-tab-count, 3)); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); transition: transform var(--smn-duration-tab) var(--smn-ease); will-change: transform; }
       .smn-tab { position: relative; z-index: 1; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; cursor: pointer; transition: color var(--smn-duration-fast) var(--smn-ease); }
       .smn-tab:hover:not([aria-selected="true"]) { color: var(--dsw-alias-label-primary); }
       .smn-tab[aria-selected="true"] { color: var(--dsw-alias-label-primary); }
@@ -651,18 +656,30 @@ window.__ModuleLoader__.load({
       .smn-wb-inbox-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
       .smn-wb-inbox-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-wb-inbox-empty { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
-      .smn-wb-settings { margin-top: 16px; }
-      .smn-wb-settings-details { margin: 0; }
-      .smn-wb-settings-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 56px; padding: 12px 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); list-style: none; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease); }
-      .smn-wb-settings-summary::-webkit-details-marker { display: none; }
-      .smn-wb-settings-summary:hover { background: var(--dsw-alias-bg-layer-2); }
-      .smn-wb-settings-summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-      .smn-wb-settings-main { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
-      .smn-wb-settings-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
-      .smn-wb-settings-meta { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-      .smn-wb-settings-summary::after { content: '展开'; flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 400; }
-      .smn-wb-settings-details[open] > .smn-wb-settings-summary::after { content: '收起'; }
-      .smn-wb-settings-body { margin-top: 0; }
+      .smn-glyph { flex: none; width: 16px; height: 16px; color: var(--dsw-alias-label-secondary); }
+      .smn-settings-wrap { margin-top: 16px; }
+      .smn-settings-segments { display: none; }
+      .smn-settings { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 24px; align-items: start; }
+      .smn-settings-nav { position: sticky; top: 16px; min-width: 0; }
+      .smn-settings-nav-title { margin: 0; padding: 0 8px; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .smn-settings-nav-sub { margin: 2px 8px 12px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-settings-nav-list { display: flex; flex-direction: column; gap: 2px; }
+      .smn-settings-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.4; text-align: left; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease); }
+      .smn-settings-nav-item:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+      .smn-settings-nav-item[aria-current="page"] { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 7%, transparent); color: var(--dsw-alias-label-primary); box-shadow: inset 2px 0 0 var(--dsw-alias-brand-primary); }
+      .smn-settings-nav-item[aria-current="page"] .smn-glyph { color: var(--dsw-alias-brand-primary); }
+      .smn-settings-nav-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-settings-nav-label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .smn-settings-nav-meta { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+      .smn-settings-nav-note { margin: 16px 8px 0; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-settings-main { min-width: 0; }
+      .smn-settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+      .smn-settings-heading { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; }
+      .smn-settings-desc { max-width: 760px; margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.55; }
+      .smn-settings-badge { flex: none; display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+      .smn-settings-view { min-width: 0; }
+      .smn-settings-view[hidden] { display: none; }
+      .smn-settings-view > .smn-wb-panel:first-child { margin-top: 0; }
       .smn-policy { margin-top: 16px; }
       .smn-policy-copy { min-width: 0; }
       .smn-policy-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -709,7 +726,7 @@ window.__ModuleLoader__.load({
       .smn-constraint-meta { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-constraint-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .smn-constraint-checks { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
-      .smn-mobile-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-mobile-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
       .smn-mobile-nav-btn { min-height: 44px; padding: 8px 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), border-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease); }
       .smn-mobile-nav-btn:hover:not([aria-pressed="true"]) { color: var(--dsw-alias-label-primary); }
       .smn-mobile-nav-btn[aria-pressed="true"] { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
@@ -797,34 +814,53 @@ window.__ModuleLoader__.load({
       .smn-session-join-note { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; flex: 1 1 180px; }
       .smn-session-loading { padding: 20px 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.5; }
       .smn-session-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-      .smn-diagnostics { margin-top: 12px; }
-      .smn-diagnostics-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; list-style: none; cursor: pointer; }
-      .smn-diagnostics-summary::-webkit-details-marker { display: none; }
-      .smn-diagnostics-summary-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
-      .smn-diagnostics-summary-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
-      .smn-diagnostics-summary::after { content: '展开'; flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 400; }
-      .smn-diagnostics[open] > .smn-diagnostics-summary::after { content: '收起'; }
-      .smn-diagnostics-summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 8px; }
-      .smn-diagnostics-body { margin-top: 8px; }
-      .smn-diagnostics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 12px; }
-      .smn-diagnostic-cell { min-width: 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); }
-      .smn-diagnostic-label { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
-      .smn-diagnostic-value { margin: 4px 0 0; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-diagnostics-page { margin-top: 0; }
+      .smn-diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+      .smn-diag-tile { min-width: 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-diag-label { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+      .smn-diag-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
+      .smn-diag-dot.is-blue { background: var(--dsw-alias-state-business-primary); }
+      .smn-diag-dot.is-green { background: var(--dsw-alias-state-success-primary); }
+      .smn-diag-dot.is-violet { background: var(--dsw-alias-state-done-primary); }
+      .smn-diag-dot.is-amber { background: var(--dsw-alias-state-warn-primary); }
+      .smn-diag-dot.is-red { background: var(--dsw-alias-state-error-primary); }
+      .smn-diag-value { margin: 4px 0 0; font-size: 20px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      .smn-diag-help { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+      .smn-diag-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
+      .smn-diag-card { min-width: 0; padding: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
+      .smn-diag-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .smn-diag-card-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .smn-diag-card-hint { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+      .smn-diag-card-empty { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-diag-actions { margin-top: 4px; }
+      .smn-diag-action { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-diag-action:first-child { padding-top: 8px; border-top: 0; }
+      .smn-diag-action-copy { min-width: 0; flex: 1 1 auto; }
+      .smn-diag-action-title { font-size: 13px; line-height: 1.45; font-weight: 500; }
+      .smn-diag-action-desc { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-diag-action .smn-btn { flex: none; }
+      .smn-diag-confirm { margin-top: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); }
+      .smn-diag-confirm-copy { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }
+      .smn-diag-confirm-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+      .smn-diag-policy { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-diag-timeline { margin-top: 12px; }
+      .smn-diag-timeline .smn-diag-card-head > .smn-diagnostics-filter { flex: 1 1 300px; justify-content: flex-end; margin-top: 0; }
       .smn-diagnostic-sub { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-      .smn-diagnostics-filter { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+      .smn-diagnostics-filter { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
       .smn-diagnostics-filter .smn-session-field { flex: 1 1 220px; }
+      .smn-diag-timeline .smn-diagnostics-filter .smn-session-field { flex: 1 1 200px; max-width: 360px; }
       .smn-diagnostics-filter .smn-select { max-width: 380px; }
       .smn-diagnostics-filter .smn-btn { flex: none; }
       .smn-diagnostics-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-      .smn-diagnostics-errors { margin-top: 16px; }
-      .smn-diagnostics-subtitle { margin: 0; font-size: 12px; font-weight: 600; line-height: 1.4; }
-      .smn-diagnostics-error-list { margin: 8px 0 0; padding: 0; list-style: none; }
+      .smn-diagnostics-error-list { margin: 4px 0 0; padding: 0; list-style: none; }
       .smn-diagnostics-error-item { padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-diagnostics-error-item:first-child { border-top: 0; padding-top: 4px; }
       .smn-diagnostics-error-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.45; }
       .smn-diagnostics-error-source { color: var(--dsw-alias-label-secondary); font-size: 12px; }
       .smn-diagnostics-error-message { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .smn-diagnostics-empty { margin-top: 12px; padding: 12px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-diagnostics-notice { margin-top: 12px; }
+      .smn-diagnostics-compacted { margin-top: 12px; }
       .smn-timeline { margin: 12px 0 0; padding: 0; list-style: none; }
       .smn-timeline-item { padding: 10px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-timeline-item:first-child { border-top: 0; padding-top: 4px; }
@@ -846,6 +882,13 @@ window.__ModuleLoader__.load({
         .smn-wb-flow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
         .smn-wb-objective-form, .smn-wb-item-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
         .smn-wb-objective-form .smn-btn, .smn-wb-item-form .smn-btn { grid-column: 1 / -1; justify-self: start; }
+        .smn-settings { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+        .smn-settings-nav { display: none; }
+        .smn-settings-segments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-bottom: 12px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+        .smn-settings-segment { min-height: 40px; padding: 8px 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 1.3; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease); }
+        .smn-settings-segment:hover { color: var(--dsw-alias-label-primary); }
+        .smn-settings-segment[aria-selected="true"] { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+        .smn-settings-segment:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       }
       @media (max-width: 640px) {
         .smn-root { padding: 16px 16px 32px; }
@@ -861,8 +904,11 @@ window.__ModuleLoader__.load({
         .smn-session-item-actions .smn-btn { flex: 1 1 auto; }
         .smn-session-join-form { grid-template-columns: minmax(0, 1fr); }
         .smn-session-readonly { min-height: 44px; }
-        .smn-diagnostics-summary { min-height: 44px; }
-        .smn-diagnostics-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-settings-segment { min-height: 44px; font-size: 12px; }
+        .smn-settings-head { flex-direction: column; gap: 8px; }
+        .smn-diag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .smn-diag-grid .smn-diag-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+        .smn-diag-grid-2 { grid-template-columns: minmax(0, 1fr); }
         .smn-diagnostics-filter .smn-session-field { flex-basis: 100%; }
         .smn-diagnostics-filter .smn-select { max-width: none; }
         .smn-diagnostics-filter .smn-btn { flex: 1 1 auto; }
@@ -899,7 +945,7 @@ window.__ModuleLoader__.load({
         .smn-mobile-nav-btn { transition: none; }
         .smn-btn:active:not(:disabled) { transform: none; }
         .smn-wb-body { animation: none; }
-        .smn-wb-settings-summary { transition: none; }
+        .smn-settings-nav-item, .smn-settings-segment { transition: none; }
         .smn-policy-state-enter { animation: none; }
         .smn-wb-inbox-item { animation: none; }
         .smn-sheet, .smn-sheet-backdrop { animation: none; }
@@ -955,30 +1001,36 @@ window.__ModuleLoader__.load({
     }
 
     function Tabs({ active, onChange }) {
-      return h('div', { className: 'smn-tabs', role: 'tablist', 'aria-label': '插件页面' },
+      const tabs = [
+        { id: 'workbench', label: '工作台' },
+        { id: 'goals', label: '目标与任务' },
+        { id: 'settings', label: '设置' },
+      ]
+      const index = Math.max(0, tabs.findIndex(tab => tab.id === active))
+      return h('div', {
+        className: 'smn-tabs',
+        role: 'tablist',
+        'aria-label': '插件页面',
+        style: { '--smn-tab-count': tabs.length },
+      },
         h('span', {
           className: 'smn-tab-indicator',
           'aria-hidden': true,
-          style: { transform: 'translateX(' + (active === 'workbench' ? 0 : 100) + '%)' },
+          style: {
+            width: 'calc((100% - 8px) / ' + tabs.length + ')',
+            transform: 'translateX(' + (index * 100) + '%)',
+          },
         }),
-        h('button', {
+        tabs.map(tab => h('button', {
+          key: tab.id,
           type: 'button',
           role: 'tab',
-          id: 'smn-tab-workbench',
+          id: 'smn-tab-' + tab.id,
           className: 'smn-tab',
-          'aria-selected': active === 'workbench',
-          'aria-controls': 'smn-panel-workbench',
-          onClick: () => onChange('workbench'),
-        }, '工作台'),
-        h('button', {
-          type: 'button',
-          role: 'tab',
-          id: 'smn-tab-goals',
-          className: 'smn-tab',
-          'aria-selected': active === 'goals',
-          'aria-controls': 'smn-panel-goals',
-          onClick: () => onChange('goals'),
-        }, '目标与任务'))
+          'aria-selected': active === tab.id,
+          'aria-controls': 'smn-panel-' + tab.id,
+          onClick: () => onChange(tab.id),
+        }, tab.label)))
     }
 
     function StateRail({ workItems }) {
@@ -1459,6 +1511,7 @@ window.__ModuleLoader__.load({
         retry: policy?.retry,
         sla: policy?.sla,
         gates: policy?.gates,
+        retention: policy?.retention,
       })
       useEffect(() => {
         setForm(policyFormFrom(policy))
@@ -1501,6 +1554,10 @@ window.__ModuleLoader__.load({
           gates: {
             executionRisks: [...form.executionRisks],
             completionRisks: [...form.completionRisks],
+          },
+          retention: {
+            eventMaxAgeDays: Number(form.eventMaxAgeDays),
+            eventMaxEvents: Number(form.eventMaxEvents),
           },
         })
       }
@@ -1589,13 +1646,19 @@ window.__ModuleLoader__.load({
               h('p', { className: 'smn-policy-hint' }, '会话空闲且无汇报或结论时按超时处理；运行中的会话只催办一次。'),
               h('div', { className: 'smn-policy-fields' },
                 numberField('executeSec', '执行超时', 1, 86400, '秒'),
-                numberField('reviewSec', '评审超时', 1, 86400, '秒')))),
+                numberField('reviewSec', '评审超时', 1, 86400, '秒'))),
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '事件保留'),
+              h('p', { className: 'smn-policy-hint' }, '事件超过保留期或数量上限时压缩为基线快照与摘要；0 表示关闭对应条件。'),
+              h('div', { className: 'smn-policy-fields' },
+                numberField('eventMaxAgeDays', '事件最长保留', 0, 3650, '天'),
+                numberField('eventMaxEvents', '事件数量上限', 0, 1000000, '条')))),
           h('div', { className: 'smn-policy-actions' },
             h('p', { className: 'smn-policy-save-hint' },
               paused
                 ? '暂停期间不会自动分派或自动创建评审；已创建的运行、重试与超时处理继续，重启后保持暂停。'
                 : (valid
-                    ? '策略变更只影响之后发生的状态迁移；重启或升级不会重置。'
+                    ? '策略变更只影响之后的调度与保留处理；重启或升级不会重置。'
                     : '请检查数值范围：退避上限不能小于首次退避，时间单位为秒。')),
             h('button', {
               className: 'smn-btn',
@@ -1748,7 +1811,7 @@ window.__ModuleLoader__.load({
             }, '保存预算'))))
     }
 
-    function ConstraintPanel({ project, constraints, busy, onCreateConstraint, onUpdateConstraint, onDeleteConstraint }) {
+    function ConstraintPanel({ project, constraints, busy, onCreateConstraint, onUpdateConstraint, onDeleteConstraint, embedded = false }) {
       const [form, setForm] = useState(() => constraintFormFrom(null))
       const [editingId, setEditingId] = useState(null)
       const roles = (project?.roleCatalog ?? []).map(role => role.id)
@@ -1805,7 +1868,7 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'smn-wb-panel smn-constraint', 'aria-label': '项目规约' },
         h('div', { className: 'smn-wb-panel-head' },
           h('div', { className: 'smn-policy-copy' },
-            h('h3', { className: 'smn-wb-panel-title' }, '项目规约'),
+            h('h3', { className: 'smn-wb-panel-title' }, embedded ? '当前约束' : '项目规约'),
             h('p', { className: 'smn-muted' }, '与调度策略分离的项目级约束；按可执行程度落在工具守卫、报告校验、人工门禁与评审。')),
           h('span', { className: 'smn-wb-panel-meta' }, '规约 v' + (project?.constraintsVersion ?? 0) + ' · ' + constraints.length + ' 条')),
         constraints.length
@@ -1992,12 +2055,101 @@ window.__ModuleLoader__.load({
               }, editingId === null ? '添加约束' : '保存修改')))))
     }
 
-    function DiagnosticsPanel({ core }) {
+    function SettingsGlyph({ name }) {
+      const base = {
+        className: 'smn-glyph',
+        viewBox: '0 0 16 16',
+        width: 16,
+        height: 16,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      }
+      if (name === 'sliders') {
+        return h('svg', base,
+          h('path', { d: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11' }),
+          h('circle', { cx: 6, cy: 4.5, r: 1.2, fill: 'currentColor', stroke: 'none' }),
+          h('circle', { cx: 10, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }),
+          h('circle', { cx: 5, cy: 11.5, r: 1.2, fill: 'currentColor', stroke: 'none' }))
+      }
+      if (name === 'shield') {
+        return h('svg', base,
+          h('path', { d: 'M8 2.5 13 4v4c0 3-2.1 4.8-5 5.5C5.1 12.8 3 11 3 8V4z' }),
+          h('path', { d: 'm5.5 8.2 1.7 1.7 3.3-3.4' }))
+      }
+      if (name === 'pulse') {
+        return h('svg', base, h('path', { d: 'M1.5 8h2.8l1.4-4 3 8 1.4-4h3.4' }))
+      }
+      if (name === 'shieldAlert') {
+        return h('svg', base,
+          h('path', { d: 'M8 2.2 13 4.2v3.6c0 3-2 4.9-5 5.8-3-.9-5-2.8-5-5.8V4.2z' }),
+          h('path', { d: 'M8 6v2.5M8 11.1v.1' }))
+      }
+      if (name === 'refresh') {
+        return h('svg', base,
+          h('path', { d: 'M2.5 8a5.5 5.5 0 0 1 9.4-3.9L13.5 6' }),
+          h('path', { d: 'M13.5 2.5V6H10' }),
+          h('path', { d: 'M13.5 8a5.5 5.5 0 0 1-9.4 3.9L2.5 10' }),
+          h('path', { d: 'M2.5 13.5V10H6' }))
+      }
+      return null
+    }
+
+    const DIAGNOSTIC_ACTIONS = [
+      {
+        type: 'diagnostics.reconcile',
+        label: '对账在途投递',
+        desc: '结算终态投递并重新排队过期租约；不直接提示会话。',
+        confirm: '确认对账在途投递？将结算终态投递并重新排队过期租约；不会重复投递。',
+      },
+      {
+        type: 'diagnostics.rebuild',
+        label: '重建读模型',
+        desc: '从基线快照与保留事件重建投影，校验摘要；不改流程状态。',
+        confirm: '确认重建读模型？将从基线快照与保留事件重放并校验当前投影。',
+      },
+      {
+        type: 'retention.refresh',
+        label: '刷新保留策略',
+        desc: '按当前策略压缩或清理旧事件；保留审计摘要。',
+        confirm: '确认刷新保留策略？将按当前策略压缩超限事件并写入基线快照与摘要。',
+      },
+    ]
+
+    function describeMaintenance(type, result) {
+      if (type === 'diagnostics.reconcile') {
+        const parts = ['检查 ' + (result?.checked ?? 0) + ' 项']
+        if (result?.requeued) parts.push('重新排队 ' + result.requeued)
+        if (result?.done) parts.push('标记完成 ' + result.done)
+        if (result?.failed) parts.push('标记失败 ' + result.failed)
+        return '投递对账完成：' + parts.join(' · ') + '。'
+      }
+      if (type === 'diagnostics.rebuild') {
+        return '读模型已重建：重放 ' + (result?.eventsReplayed ?? 0) + ' 条事件'
+          + (result?.changed ? '，已纠正投影。' : '，投影一致。')
+      }
+      if (type === 'retention.refresh') {
+        if (result?.compacted) {
+          return '保留策略已刷新：压缩 ' + (result?.droppedEvents ?? 0) + ' 条事件，保留 ' + (result?.retainedEvents ?? 0) + ' 条。'
+        }
+        return '保留策略已刷新：' + (result?.retainedEvents ?? 0) + ' 条事件均保留。'
+      }
+      return '维护操作完成。'
+    }
+
+    function DiagnosticsPanel({ core, onMaintenance, busy = false }) {
       const [data, setData] = useState(null)
       const [loading, setLoading] = useState(true)
       const [error, setError] = useState('')
       const [itemId, setItemId] = useState('')
       const [refreshKey, setRefreshKey] = useState(0)
+      const [actionBusy, setActionBusy] = useState(false)
+      const [actionNotice, setActionNotice] = useState('')
+      const [actionError, setActionError] = useState('')
+      const [confirmAction, setConfirmAction] = useState('')
       const revision = core?.revision ?? 0
       const workItems = sortByCreatedAt(Object.values(core?.snapshot?.workItems ?? {}))
       const workItemsById = new Map(workItems.map(item => [item.id, item]))
@@ -2029,17 +2181,39 @@ window.__ModuleLoader__.load({
         }
       }, [revision, itemId, refreshKey])
 
-      const meta = 'revision ' + revision + ' · 事件 ' + (data?.events?.total ?? '—') + (itemId ? ' · 已筛选' : '')
       const retry = () => setRefreshKey(value => value + 1)
+      async function runAction(type) {
+        if (actionBusy || busy) return
+        if (typeof onMaintenance !== 'function') {
+          setActionError('维护操作暂不可用。')
+          return
+        }
+        setActionBusy(true)
+        setActionNotice('')
+        setActionError('')
+        try {
+          const result = await onMaintenance(type, {})
+          if (!result) return
+          setActionNotice(describeMaintenance(type, result))
+          setRefreshKey(value => value + 1)
+        } catch (failed) {
+          setActionError(friendlyFailure(failed, '维护操作未完成，请检查 DSH 连接后重试。'))
+        } finally {
+          setActionBusy(false)
+          setConfirmAction('')
+        }
+      }
       const errorBlock = error
         ? h('div', { className: 'smn-error smn-diagnostics-error', role: 'alert' },
             h('span', null, error),
             h('button', { className: 'smn-btn', type: 'button', disabled: loading, onClick: retry }, loading ? '重试中…' : '重试'))
         : null
-      const cell = (label, value, sub) => h('div', { className: 'smn-diagnostic-cell' },
-        h('p', { className: 'smn-diagnostic-label' }, label),
-        h('p', { className: 'smn-diagnostic-value' }, value),
-        sub ? h('p', { className: 'smn-diagnostic-sub' }, sub) : null)
+      const tile = (label, value, help, dot) => h('div', { className: 'smn-diag-tile' },
+        h('div', { className: 'smn-diag-label' },
+          h('span', { className: 'smn-diag-dot ' + dot, 'aria-hidden': true }),
+          label),
+        h('p', { className: 'smn-diag-value' }, value),
+        help ? h('p', { className: 'smn-diag-help' }, help) : null)
 
       let body = null
       if (data) {
@@ -2047,37 +2221,42 @@ window.__ModuleLoader__.load({
         const outbox = data.outbox ?? {}
         const timers = data.timers ?? {}
         const events = data.events ?? {}
+        const retention = data.retention ?? {}
+        const readModel = data.readModel ?? {}
+        const compactedEvents = events.compacted ?? 0
         const scheduleValue = schedule.state === 'paused' ? '已暂停' : '运行中'
-        const scheduleSub = [
-          schedule.assignmentMode === 'manual' ? '手动分派' : '自动分派',
-          schedule.state === 'paused' && schedule.pauseReason ? schedule.pauseReason : '',
-          schedule.quarantinedSeats > 0 ? '隔离席位 ' + schedule.quarantinedSeats : '',
-        ].filter(Boolean).join(' · ')
-        const outboxValue = '待执行 ' + (outbox.pending ?? 0) + ' · 失败 ' + (outbox.failed ?? 0)
-        const outboxSub = [
-          '投递中 ' + (outbox.inflight ?? 0),
-          '已完成 ' + (outbox.done ?? 0),
-          '共 ' + (outbox.total ?? 0),
-          outbox.oldestPendingAt ? '最老待执行 ' + formatDateTime(outbox.oldestPendingAt) : '',
-        ].filter(Boolean).join(' · ')
-        const timerSub = timers.nextDueAt
-          ? '最近到期 ' + formatDateTime(timers.nextDueAt) + ' · ' + timerKindLabel(timers.nextDueKind) + (timers.overdue > 0 ? ' · 逾期 ' + timers.overdue : '')
-          : '没有活动定时器' + (timers.fired > 0 ? ' · 已触发 ' + timers.fired : '')
-        const eventSub = [
-          '保留 ' + (events.retained ?? 0) + ' 条（' + (events.retentionMode === 'full' ? '全量' : (events.retentionMode ?? '未知')) + '）',
-          events.matching !== events.total ? '筛选后 ' + (events.matching ?? 0) + ' 条' : '',
-          events.newestSeq ? '最新 #' + events.newestSeq : '',
-        ].filter(Boolean).join(' · ')
+        const scheduleHelp = schedule.state === 'paused'
+          ? (schedule.pauseReason || '自动推进已暂停')
+          : (schedule.assignmentMode === 'manual' ? '手动分派' : '自动分派')
+        const outboxValue = (outbox.pending ?? 0) + ' / ' + (outbox.failed ?? 0)
+        const outboxHelp = '待执行 / 失败 · 投递中 ' + (outbox.inflight ?? 0) + ' · 已完成 ' + (outbox.done ?? 0)
+        const timerHelp = '等待中的截止时间' + (timers.nextDueAt ? ' · 最近 ' + formatDateTime(timers.nextDueAt) : '')
+        const retentionPolicy = retention.policy ?? {}
+        const eventHelp = [
+          (retentionPolicy.eventMaxAgeDays ?? 30) > 0 ? '保留 ' + retentionPolicy.eventMaxAgeDays + ' 天' : '保留年龄不限',
+          (retentionPolicy.eventMaxEvents ?? 20000) > 0 ? '上限 ' + retentionPolicy.eventMaxEvents + ' 条' : '数量不限',
+        ].join(' · ')
 
-        const grid = h('div', { className: 'smn-diagnostics-grid' },
-          cell('项目 revision', String(data.revision), (data.project?.name ?? '') + (data.asOf ? ' · 读取于 ' + formatDateTime(data.asOf) : '')),
-          cell('调度', scheduleValue, scheduleSub),
-          cell('Outbox', outboxValue, outboxSub),
-          cell('定时器', (timers.active ?? 0) + ' 个活动', timerSub),
-          cell('事件', (events.total ?? 0) + ' 条', eventSub))
+        const tiles = h('div', { className: 'smn-diag-grid' },
+          tile('项目 revision', String(data.revision), '事件追加序号', 'is-blue'),
+          tile('调度状态', scheduleValue, scheduleHelp, schedule.state === 'paused' ? 'is-amber' : 'is-green'),
+          tile(
+            'Outbox',
+            outboxValue,
+            outboxHelp,
+            (outbox.failed ?? 0) > 0
+              ? 'is-red'
+              : ((outbox.pending ?? 0) + (outbox.inflight ?? 0) > 0 ? 'is-amber' : 'is-blue'),
+          ),
+          tile('定时器', String(timers.active ?? 0), timerHelp, 'is-violet'),
+          tile('事件保留', String(events.retained ?? 0), eventHelp, 'is-amber'))
 
-        const errors = h('div', { className: 'smn-diagnostics-errors' },
-          h('h4', { className: 'smn-diagnostics-subtitle' }, '最近错误'),
+        const errorsCard = h('section', { className: 'smn-diag-card', 'aria-label': '最近错误' },
+          h('div', { className: 'smn-diag-card-head' },
+            h('h3', { className: 'smn-diag-card-title' },
+              h(SettingsGlyph, { name: 'shieldAlert' }),
+              '最近错误'),
+            h('span', { className: 'smn-diag-card-hint' }, '最近 ' + (data.recentErrors?.length ?? 0) + ' 条')),
           data.recentErrors?.length
             ? h('ul', { className: 'smn-diagnostics-error-list' },
                 data.recentErrors.map((entry, index) => h('li', { key: entry.source + '\u0000' + index, className: 'smn-diagnostics-error-item' },
@@ -2086,7 +2265,54 @@ window.__ModuleLoader__.load({
                       (entry.source === 'outbox' ? 'Outbox' : '运行') + ' · ' + formatDateTime(entry.at)),
                     h('span', null, entry.title)),
                   h('p', { className: 'smn-diagnostics-error-message' }, entry.message))))
-            : h('p', { className: 'smn-diagnostic-sub' }, '没有记录到错误。'))
+            : h('p', { className: 'smn-diag-card-empty' }, '没有记录到错误；不显示会话正文。'))
+
+        const pendingAction = DIAGNOSTIC_ACTIONS.find(action => action.type === confirmAction) ?? null
+        const maintenanceCard = h('section', { className: 'smn-diag-card', 'aria-label': '维护操作' },
+          h('div', { className: 'smn-diag-card-head' },
+            h('h3', { className: 'smn-diag-card-title' },
+              h(SettingsGlyph, { name: 'refresh' }),
+              '维护操作'),
+            h('span', { className: 'smn-diag-card-hint' }, '需 owner')),
+          h('div', { className: 'smn-diag-actions' },
+            DIAGNOSTIC_ACTIONS.map(action => h('div', { key: action.type, className: 'smn-diag-action' },
+              h('div', { className: 'smn-diag-action-copy' },
+                h('div', { className: 'smn-diag-action-title' }, action.label),
+                h('p', { className: 'smn-diag-action-desc' }, action.desc)),
+              h('button', {
+                className: 'smn-btn',
+                type: 'button',
+                disabled: actionBusy || busy,
+                'aria-label': '执行：' + action.label,
+                onClick: () => {
+                  setConfirmAction(action.type)
+                  setActionNotice('')
+                  setActionError('')
+                },
+              }, '执行')))),
+          pendingAction
+            ? h('div', { className: 'smn-diag-confirm', role: 'group', 'aria-label': '确认维护操作' },
+                h('p', { className: 'smn-diag-confirm-copy' }, pendingAction.confirm),
+                h('div', { className: 'smn-diag-confirm-actions' },
+                  h('button', {
+                    className: 'smn-btn',
+                    type: 'button',
+                    disabled: actionBusy || busy,
+                    onClick: () => { void runAction(pendingAction.type) },
+                  }, actionBusy ? '处理中…' : '确认执行'),
+                  h('button', {
+                    className: 'smn-btn quiet',
+                    type: 'button',
+                    disabled: actionBusy || busy,
+                    onClick: () => setConfirmAction(''),
+                  }, '取消')))
+            : null,
+          actionNotice ? h('p', { className: 'smn-notice smn-diagnostics-notice', role: 'status' }, actionNotice) : null,
+          actionError ? h('div', { className: 'smn-error smn-diagnostics-notice', role: 'alert' }, actionError) : null,
+          h('p', { className: 'smn-diag-policy' },
+            '保留策略：事件 ' + (retention.policy?.eventMaxAgeDays ?? 30) + ' 天 / ' + (retention.policy?.eventMaxEvents ?? 20000) + ' 条'
+            + (retention.compactions ? ' · 已压缩 ' + (retention.compactedEvents ?? 0) + ' 条（' + retention.compactions + ' 次）' : '')
+            + (readModel.lastRebuiltAt ? ' · 读模型重建于 ' + formatDateTime(readModel.lastRebuiltAt) : '')))
 
         const filter = h('div', { className: 'smn-diagnostics-filter' },
           h('label', { className: 'smn-session-field' },
@@ -2127,33 +2353,41 @@ window.__ModuleLoader__.load({
                   entry.type ? h('span', null, entry.type) : null))
               }))
           : h('div', { className: 'smn-diagnostics-empty' },
-              itemId ? '当前工作项还没有事件。' : '还没有事件记录。')
+              compactedEvents > 0
+                ? '更早事件已压缩，保留时间线中没有可显示的事件。'
+                : (itemId ? '当前工作项还没有事件。' : '还没有事件记录。'))
+        const compactedNote = compactedEvents > 0
+          ? h('p', { className: 'smn-diagnostic-sub smn-diagnostics-compacted' },
+              '更早的 ' + compactedEvents + ' 条事件已压缩到基线快照 #' + (events.baseSeq ?? retention.baseSeq ?? 0) + '；时间线只显示保留事件。')
+          : null
+
+        const timelineCard = h('section', { className: 'smn-diag-card smn-diag-timeline', 'aria-label': '事件时间线' },
+          h('div', { className: 'smn-diag-card-head' },
+            h('div', {},
+              h('h3', { className: 'smn-diag-card-title' }, '事件时间线'),
+              h('p', { className: 'smn-diagnostic-sub' }, '保留事件按最新优先；不显示原始 payload 与会话正文。')),
+            filter),
+          compactedNote,
+          timeline)
 
         body = h(React.Fragment, null,
           errorBlock,
-          grid,
-          filter,
-          errors,
-          timeline)
+          tiles,
+          h('div', { className: 'smn-diag-grid-2' }, errorsCard, maintenanceCard),
+          timelineCard)
       } else if (loading) {
         body = h('div', { className: 'smn-session-loading', role: 'status' }, '正在读取诊断…')
       } else {
         body = errorBlock
       }
 
-      return h('details', { className: 'smn-wb-panel smn-diagnostics', 'aria-label': '诊断与时间线' },
-        h('summary', { className: 'smn-diagnostics-summary' },
-          h('span', { className: 'smn-diagnostics-summary-main' },
-            h('span', { className: 'smn-diagnostics-summary-title' }, '诊断'),
-            h('span', { className: 'smn-wb-panel-meta' }, meta))),
-        h('div', { className: 'smn-diagnostics-body' }, body))
+      return h('div', { className: 'smn-diagnostics-page' }, body)
     }
 
     function MobileWorkbenchNav({ active, onChange }) {
       const views = [
         { id: 'workbench', label: '工作台' },
         { id: 'goals', label: '目标与团队' },
-        { id: 'policy', label: '策略与规约' },
       ]
       return h('nav', { className: 'smn-mobile-nav', 'aria-label': '移动工作台视图' },
         views.map(view => h('button', {
@@ -2313,13 +2547,7 @@ window.__ModuleLoader__.load({
       onBindSeat,
       onAssign,
       onSetAssignmentMode,
-      onUpdatePolicy,
-      onSetSchedule,
-      onSaveBudget,
       onUpdateSeat,
-      onCreateConstraint,
-      onUpdateConstraint,
-      onDeleteConstraint,
       onResolveException,
       focusItemId,
       onFocusHandled,
@@ -2400,13 +2628,6 @@ window.__ModuleLoader__.load({
       const budgetFlag = budget?.violations?.length > 0
         ? ' · 预算/上下文已达上限'
         : (budget?.warnings?.length > 0 ? ' · 预算接近上限' : '')
-      const budgetState = budget?.violations?.length > 0
-        ? '预算已达上限'
-        : (budget?.warnings?.length > 0 ? '预算接近上限' : '预算正常')
-      const settingsMeta = (schedule === 'paused' ? '自动推进已暂停' : '自动推进中')
-        + ' · ' + (assignmentMode === 'manual' ? '手动分派' : '自动分派')
-        + ' · ' + budgetState
-        + ' · 规约 v' + (project?.constraintsVersion ?? 0)
       const projectMeta = objectives.length + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptions.length ? ' · ' + openExceptions.length + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '') + budgetFlag
 
       const detailItem = detailItemId ? workItemsById.get(detailItemId) ?? null : null
@@ -2427,40 +2648,6 @@ window.__ModuleLoader__.load({
         onResolve: onResolveException,
         mobile,
       })
-      const policyPanel = h(PolicyPanel, {
-        policy: snapshot.policy ?? {},
-        schedule,
-        busy: controlsBusy,
-        onUpdatePolicy,
-        onSetSchedule,
-      })
-      const budgetPanel = h(BudgetPanel, {
-        policy: snapshot.policy ?? {},
-        budget: core.budget ?? null,
-        seats,
-        busy: controlsBusy,
-        onSaveBudget,
-      })
-      const constraintPanel = h(ConstraintPanel, {
-        project,
-        constraints: snapshot.project?.constraints ?? [],
-        busy: controlsBusy,
-        onCreateConstraint,
-        onUpdateConstraint,
-        onDeleteConstraint,
-      })
-      const diagnosticsPanel = h(DiagnosticsPanel, { core })
-      const settingsPanel = h('section', { className: 'smn-wb-settings', 'aria-label': '策略与规约' },
-        h('details', { className: 'smn-wb-settings-details' },
-          h('summary', { className: 'smn-wb-settings-summary' },
-            h('span', { className: 'smn-wb-settings-main' },
-              h('span', { className: 'smn-wb-settings-title' }, '策略与规约'),
-              h('span', { className: 'smn-wb-settings-meta' }, settingsMeta))),
-          h('div', { className: 'smn-wb-settings-body' },
-            policyPanel,
-            budgetPanel,
-            constraintPanel,
-            diagnosticsPanel)))
       const seatPanel = h(SeatPanel, {
         seats,
         sessions,
@@ -2555,15 +2742,8 @@ window.__ModuleLoader__.load({
         objectives.length ? objectiveCards : objectiveEmpty,
         seatPanel)
 
-      const mobilePolicyView = h('div', { className: 'smn-mobile-view', 'data-mobile-view': 'policy' },
-        policyPanel,
-        budgetPanel,
-        constraintPanel,
-        diagnosticsPanel)
-
       const desktopContent = h(React.Fragment, null,
         inboxPanel,
-        settingsPanel,
         h('div', { className: 'smn-wb-grid' },
           h('div', { className: 'smn-wb-main' },
             createObjectivePanel,
@@ -2607,9 +2787,7 @@ window.__ModuleLoader__.load({
           mobile ? (
             mobileView === 'goals'
               ? mobileGoalsView
-              : mobileView === 'policy'
-                ? mobilePolicyView
-                : mobileWorkbenchView
+              : mobileWorkbenchView
           ) : desktopContent),
         mobile && detailItem
           ? h(MobileDetailSheet, {
@@ -2624,6 +2802,153 @@ window.__ModuleLoader__.load({
               onClose: closeDetail,
             })
           : null)
+    }
+
+    const SETTINGS_VIEWS = [
+      {
+        id: 'strategy',
+        label: '策略与自动化',
+        heading: '策略与自动化',
+        icon: 'sliders',
+        desc: '决定流程如何自动推进。保存后影响之后的分派与运行；在途运行沿用创建时的策略。',
+      },
+      {
+        id: 'rules',
+        label: '项目规约',
+        heading: '项目规约',
+        icon: 'shield',
+        desc: '管理什么行为与结果可接受，独立于调度策略。硬约束可被工具守卫、报告校验或人工门禁验证；规范类只做提示。',
+      },
+      {
+        id: 'diagnostics',
+        label: '诊断',
+        heading: '诊断',
+        icon: 'pulse',
+        desc: '只读摘要与 owner 维护操作；低频排障区。维护操作会写审计，不改变已经提交的流程事实。',
+      },
+    ]
+
+    function SettingsPage({
+      core,
+      loading,
+      busy,
+      error,
+      notice,
+      onRefresh,
+      onUpdatePolicy,
+      onSetSchedule,
+      onSaveBudget,
+      onCreateConstraint,
+      onUpdateConstraint,
+      onDeleteConstraint,
+      onMaintenance,
+    }) {
+      const [view, setView] = useState('strategy')
+      const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
+      const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
+
+      if (!core) {
+        return h('div', { className: 'smn-settings-wrap' },
+          errorBlock,
+          loading ? h('div', { className: 'smn-loading', role: 'status' }, '正在读取设置…') : null,
+          !loading && !error ? h('div', { className: 'smn-wb-empty' }, '还没有可用的项目数据。') : null,
+          error ? h('div', { className: 'smn-wb-actions' },
+            h('button', { className: 'smn-btn', type: 'button', disabled: busy || loading, onClick: onRefresh }, '重试')) : null,
+          noticeBlock)
+      }
+
+      const snapshot = core.snapshot ?? {}
+      const project = core.project ?? snapshot.project ?? null
+      const schedule = project?.schedule === 'paused' ? 'paused' : 'running'
+      const constraints = snapshot.project?.constraints ?? []
+      const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const controlsBusy = busy || loading
+      const policyPanel = h(PolicyPanel, {
+        policy: snapshot.policy ?? {},
+        schedule,
+        busy: controlsBusy,
+        onUpdatePolicy,
+        onSetSchedule,
+      })
+      const budgetPanel = h(BudgetPanel, {
+        policy: snapshot.policy ?? {},
+        budget: core.budget ?? null,
+        seats,
+        busy: controlsBusy,
+        onSaveBudget,
+      })
+      const constraintPanel = h(ConstraintPanel, {
+        project,
+        constraints,
+        busy: controlsBusy,
+        embedded: true,
+        onCreateConstraint,
+        onUpdateConstraint,
+        onDeleteConstraint,
+      })
+      const diagnosticsPanel = h(DiagnosticsPanel, { core, onMaintenance, busy: controlsBusy })
+      const current = SETTINGS_VIEWS.find(entry => entry.id === view) ?? SETTINGS_VIEWS[0]
+      const metaFor = id => {
+        if (id === 'strategy') return schedule === 'paused' ? '已暂停' : '推进中'
+        if (id === 'rules') return constraints.length + ' 条'
+        return '只读'
+      }
+
+      return h('div', { className: 'smn-settings-wrap' },
+        errorBlock,
+        noticeBlock,
+        h('div', { className: 'smn-settings-segments', role: 'tablist', 'aria-label': '设置分类' },
+          SETTINGS_VIEWS.map(entry => h('button', {
+            key: entry.id,
+            type: 'button',
+            role: 'tab',
+            className: 'smn-settings-segment',
+            'aria-selected': view === entry.id,
+            'aria-controls': 'smn-settings-panel-' + entry.id,
+            onClick: () => setView(entry.id),
+          }, entry.label))),
+        h('div', { className: 'smn-settings' },
+          h('aside', { className: 'smn-settings-nav', 'aria-label': '设置导航' },
+            h('h2', { className: 'smn-settings-nav-title' }, '设置'),
+            h('p', { className: 'smn-settings-nav-sub' }, (project?.name ?? '当前项目') + ' · 仅 owner 可修改'),
+            h('nav', { className: 'smn-settings-nav-list', 'aria-label': '设置分类' },
+              SETTINGS_VIEWS.map(entry => h('button', {
+                key: entry.id,
+                type: 'button',
+                className: 'smn-settings-nav-item',
+                'aria-current': view === entry.id ? 'page' : undefined,
+                onClick: () => setView(entry.id),
+              },
+              h('span', { className: 'smn-settings-nav-label' },
+                h(SettingsGlyph, { name: entry.icon }),
+                entry.label),
+              h('span', { className: 'smn-settings-nav-meta' }, metaFor(entry.id))))),
+            h('p', { className: 'smn-settings-nav-note' },
+              '只有 owner 可修改；Agent 只能读取自己适用的策略与规约。暂停/恢复与调度策略保存在“策略与自动化”；成员绑定与席位容量在工作台；门禁/异常处理在工作台收件箱。')),
+          h('section', { className: 'smn-settings-main' },
+            h('div', { className: 'smn-settings-head' },
+              h('div', {},
+                h('h2', { className: 'smn-settings-heading' }, current.heading),
+                h('p', { className: 'smn-settings-desc' }, current.desc)),
+              view === 'diagnostics' ? h('span', { className: 'smn-settings-badge' }, '只读') : null),
+            h('section', {
+              id: 'smn-settings-panel-strategy',
+              className: 'smn-settings-view',
+              hidden: view !== 'strategy',
+              'aria-label': '策略与自动化',
+            }, policyPanel, budgetPanel),
+            h('section', {
+              id: 'smn-settings-panel-rules',
+              className: 'smn-settings-view',
+              hidden: view !== 'rules',
+              'aria-label': '项目规约',
+            }, constraintPanel),
+            h('section', {
+              id: 'smn-settings-panel-diagnostics',
+              className: 'smn-settings-view',
+              hidden: view !== 'diagnostics',
+              'aria-label': '诊断',
+            }, diagnosticsPanel))))
     }
 
     function MatrixNextPage() {
@@ -2751,6 +3076,46 @@ window.__ModuleLoader__.load({
 
       async function createObjective(title, brief) {
         return submitCore('objective.create', { title, brief, risk: 'medium' }, '工作目标已创建。')
+      }
+
+      async function runMaintenance(type, payload = {}) {
+        if (!core) throw new Error('工作台尚未加载，请先刷新。')
+        if (coreBusy) return null
+        setCoreBusy(true)
+        setCoreNotice('')
+        setCoreError('')
+        const operationId = newOperationId(type)
+        try {
+          let revision = core.revision
+          let staleRetries = 0
+          let result = null
+          while (true) {
+            try {
+              result = await request('/core/commands', {
+                method: 'POST',
+                body: JSON.stringify({
+                  type,
+                  operationId,
+                  expectedRevision: revision,
+                  payload,
+                }),
+              })
+              break
+            } catch (failed) {
+              if (failed?.code !== 'stale_revision' || staleRetries >= 2) throw failed
+              staleRetries += 1
+              const fresh = await request('/core/bootstrap')
+              setCore(fresh)
+              if (fresh?.version) setVersion(fresh.version)
+              revision = fresh.revision
+            }
+          }
+          const [coreOk] = await Promise.all([loadCore(), loadSessions()])
+          if (!coreOk) throw new Error('操作已提交，但工作台刷新失败。请稍后点击刷新。')
+          return result
+        } finally {
+          setCoreBusy(false)
+        }
       }
 
       async function addWorkItem(objectiveId, data) {
@@ -2992,10 +3357,12 @@ window.__ModuleLoader__.load({
             h('div', { className: 'smn-eyebrow' },
               '会话矩阵 Next',
               version ? h('span', { className: 'smn-eyebrow-version' }, 'v' + version) : null),
-            h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : '目标与任务'),
+            h('h1', { className: 'smn-title' }, tab === 'workbench' ? '工作台' : tab === 'goals' ? '目标与任务' : '设置'),
             h('p', { className: 'smn-sub' }, tab === 'workbench'
               ? '把目标拆成工作项，绑定会话席位后分派；运行、投递与待处理事项集中在这里。'
-              : '记录目标并拆成任务；点击任务状态切换 待开始 / 进行中 / 已完成。'))),
+              : tab === 'goals'
+                ? '记录目标并拆成任务；点击任务状态切换 待开始 / 进行中 / 已完成。'
+                : '配置自动推进、项目规约与诊断；仅 owner 可修改。'))),
         h(Tabs, { active: tab, onChange: setTab }),
         renderUpdate(),
         tab === 'workbench'
@@ -3016,18 +3383,13 @@ window.__ModuleLoader__.load({
                 onBindSeat: bindSeat,
                 onAssign: assignWorkItem,
                 onSetAssignmentMode: setAssignmentMode,
-                onUpdatePolicy: updatePolicy,
-                onSetSchedule: setSchedule,
-                onSaveBudget: saveBudget,
                 onUpdateSeat: updateSeat,
-                onCreateConstraint: createConstraint,
-                onUpdateConstraint: updateConstraint,
-                onDeleteConstraint: deleteConstraint,
                 onResolveException: resolveException,
                 focusItemId: focusWorkItemId,
                 onFocusHandled: () => setFocusWorkItemId(null),
               }))
-          : h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
+          : tab === 'goals'
+            ? h('div', { id: 'smn-panel-goals', role: 'tabpanel', 'aria-labelledby': 'smn-tab-goals' },
               error
                 ? h('div', { className: 'smn-error smn-session-error', role: 'alert' },
                     h('span', null, error),
@@ -3089,7 +3451,23 @@ window.__ModuleLoader__.load({
                 busy,
                 onAddTask: addTask,
                 onCycleTask: cycleTask,
-              }))))
+              })))
+            : h('div', { id: 'smn-panel-settings', role: 'tabpanel', 'aria-labelledby': 'smn-tab-settings' },
+                h(SettingsPage, {
+                  core,
+                  loading: coreLoading,
+                  busy: coreBusy,
+                  error: coreError,
+                  notice: coreNotice,
+                  onRefresh: refreshCore,
+                  onUpdatePolicy: updatePolicy,
+                  onSetSchedule: setSchedule,
+                  onSaveBudget: saveBudget,
+                  onCreateConstraint: createConstraint,
+                  onUpdateConstraint: updateConstraint,
+                  onDeleteConstraint: deleteConstraint,
+                  onMaintenance: runMaintenance,
+                })))
     }
 
     function SessionWorkView({ sessionId, onOpenWorkbench }) {

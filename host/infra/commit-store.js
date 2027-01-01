@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { applyEvent, createEmptyState, replayProject } from '../domain/model.js'
+import { applyEvent, assertProjectInvariants, createEmptyState } from '../domain/model.js'
+import {
+  compactAggregate,
+  createEmptyRetentionSummary,
+  replayFrom,
+  snapshotDigest,
+  stableStringify,
+} from './retention.js'
 
-export const AGGREGATE_SCHEMA_VERSION = 1
+export const AGGREGATE_SCHEMA_VERSION = 2
+const LEGACY_AGGREGATE_SCHEMA_VERSION = 1
 
 const EFFECT_STATES = ['pending', 'inflight', 'done', 'failed']
 const EFFECT_STATE_SET = new Set(EFFECT_STATES)
@@ -81,6 +89,12 @@ export function createEmptyAggregate(projectId) {
     lastSeq: 0,
     events: [],
     snapshot: createEmptyState(),
+    baseSeq: 0,
+    baseSnapshot: null,
+    baseSnapshotHash: null,
+    compaction: null,
+    retentionSummary: createEmptyRetentionSummary(),
+    readModel: null,
     outbox: [],
     timers: [],
     operations: [],
@@ -138,7 +152,7 @@ function validateStoredTimer(timer, projectId) {
   return structuredClone(timer)
 }
 
-function validateStoredOperation(operation, raw, eventIds) {
+function validateStoredOperation(operation, raw, eventIds, baseSeq) {
   assertPlainObject(operation, 'Operation 记录', 'invalid_aggregate')
   assert(operation.projectId === raw.projectId, 'invalid_aggregate', 'Operation 记录不属于当前项目。')
   assertNonEmptyString(operation.operationId, 'operationId', 'invalid_aggregate')
@@ -152,7 +166,14 @@ function validateStoredOperation(operation, raw, eventIds) {
   for (const eventId of operation.eventIds) {
     assertNonEmptyString(eventId, 'Operation eventId', 'invalid_aggregate')
     assert(!seen.has(eventId), 'invalid_aggregate', 'Operation 引用的事件重复：' + eventId)
-    assert(eventIds.has(eventId), 'invalid_aggregate', 'Operation 引用的事件不存在：' + eventId)
+    // Operation receipts are kept for idempotency after their events are
+    // compacted into the base snapshot. A receipt may only lose its event
+    // references when the whole batch sits in the compacted prefix.
+    assert(
+      eventIds.has(eventId) || operation.lastSeq <= baseSeq,
+      'invalid_aggregate',
+      'Operation 引用的事件不存在：' + eventId,
+    )
     seen.add(eventId)
   }
   return structuredClone(operation)
@@ -164,7 +185,12 @@ function validateStoredOperation(operation, raw, eventIds) {
  */
 export function recoverProjectAggregate(raw) {
   assertPlainObject(raw, '项目聚合', 'invalid_aggregate')
-  assert(raw.schemaVersion === AGGREGATE_SCHEMA_VERSION, 'invalid_aggregate', '项目聚合版本不匹配。')
+  assert(
+    raw.schemaVersion === AGGREGATE_SCHEMA_VERSION || raw.schemaVersion === LEGACY_AGGREGATE_SCHEMA_VERSION,
+    'invalid_aggregate',
+    '项目聚合版本不匹配。',
+  )
+  const legacy = raw.schemaVersion === LEGACY_AGGREGATE_SCHEMA_VERSION
   assertNonEmptyString(raw.projectId, '项目 ID', 'invalid_aggregate')
   assert(Number.isSafeInteger(raw.commitSeq) && raw.commitSeq >= 0, 'invalid_aggregate', 'commitSeq 无效。')
   assert(Number.isSafeInteger(raw.lastSeq) && raw.lastSeq >= 0, 'invalid_aggregate', 'lastSeq 无效。')
@@ -176,13 +202,59 @@ export function recoverProjectAggregate(raw) {
     assertTimestamp(raw.committedAt, 'committedAt')
   }
 
+  const baseSeq = legacy ? 0 : (raw.baseSeq ?? 0)
+  assert(Number.isSafeInteger(baseSeq) && baseSeq >= 0 && baseSeq <= raw.lastSeq, 'invalid_aggregate', 'baseSeq 无效。')
+  let baseSnapshot = null
+  let baseSnapshotHash = null
+  if (baseSeq > 0) {
+    assertPlainObject(raw.baseSnapshot, '基线快照', 'invalid_aggregate')
+    assert(
+      Number.isSafeInteger(raw.baseSnapshot.lastSeq) && raw.baseSnapshot.lastSeq === baseSeq,
+      'invalid_aggregate',
+      '基线快照序号与 baseSeq 不一致。',
+    )
+    try {
+      assertProjectInvariants(raw.baseSnapshot)
+    } catch (error) {
+      fail('invalid_aggregate', '基线快照无效：' + (error?.message ?? String(error)))
+    }
+    assertNonEmptyString(raw.baseSnapshotHash, '基线快照摘要', 'invalid_aggregate')
+    assert(raw.baseSnapshotHash === snapshotDigest(raw.baseSnapshot), 'invalid_aggregate', '基线快照摘要不匹配。')
+    baseSnapshot = structuredClone(raw.baseSnapshot)
+    baseSnapshotHash = raw.baseSnapshotHash
+  } else {
+    assert(raw.baseSnapshot === null || raw.baseSnapshot === undefined, 'invalid_aggregate', '没有 baseSeq 时不应存在基线快照。')
+    assert(raw.baseSnapshotHash === null || raw.baseSnapshotHash === undefined, 'invalid_aggregate', '没有 baseSeq 时不应存在基线快照摘要。')
+  }
+
+  const compaction = legacy ? null : (raw.compaction ?? null)
+  if (baseSeq > 0) {
+    assert(compaction !== null && typeof compaction === 'object' && !Array.isArray(compaction), 'invalid_aggregate', '压缩基线缺少压缩记录。')
+    assert(Number.isSafeInteger(compaction.baseSeq) && compaction.baseSeq === baseSeq, 'invalid_aggregate', '压缩记录的 baseSeq 不一致。')
+  }
+  if (compaction !== null) {
+    assertPlainObject(compaction, '压缩记录', 'invalid_aggregate')
+    assertTimestamp(compaction.at, '压缩时间')
+  }
+  const retentionSummary = raw.retentionSummary === undefined || raw.retentionSummary === null
+    ? createEmptyRetentionSummary()
+    : structuredClone(raw.retentionSummary)
+  assertPlainObject(retentionSummary, '保留摘要', 'invalid_aggregate')
+  const readModel = raw.readModel === undefined || raw.readModel === null ? null : structuredClone(raw.readModel)
+  if (readModel !== null) assertPlainObject(readModel, '读模型记录', 'invalid_aggregate')
+
   let snapshot
   if (raw.events.length === 0) {
-    assert(raw.lastSeq === 0, 'invalid_aggregate', '空事件日志不应有 lastSeq。')
-    snapshot = createEmptyState()
+    if (baseSeq > 0) {
+      assert(raw.lastSeq === baseSeq, 'invalid_aggregate', '没有保留事件时 lastSeq 必须等于 baseSeq。')
+      snapshot = structuredClone(baseSnapshot)
+    } else {
+      assert(raw.lastSeq === 0, 'invalid_aggregate', '空事件日志不应有 lastSeq。')
+      snapshot = createEmptyState()
+    }
   } else {
-    validateEventsForCommit(raw.events, 1, raw.projectId)
-    snapshot = replayProject(raw.events)
+    validateEventsForCommit(raw.events, baseSeq + 1, raw.projectId)
+    snapshot = replayFrom(baseSeq > 0 ? baseSnapshot : createEmptyState(), raw.events)
     assert(snapshot.lastSeq === raw.lastSeq, 'invalid_aggregate', '事件序号与 lastSeq 不一致。')
   }
 
@@ -212,7 +284,7 @@ export function recoverProjectAggregate(raw) {
   }
 
   const eventIds = new Set(raw.events.map(event => event.id).filter(Boolean))
-  const operations = (raw.operations ?? []).map(operation => validateStoredOperation(operation, raw, eventIds))
+  const operations = (raw.operations ?? []).map(operation => validateStoredOperation(operation, raw, eventIds, baseSeq))
   const operationIds = new Set()
   for (const operation of operations) {
     assert(!operationIds.has(operation.operationId), 'invalid_aggregate', 'Operation ID 重复：' + operation.operationId)
@@ -226,6 +298,12 @@ export function recoverProjectAggregate(raw) {
     lastSeq: snapshot.lastSeq,
     events: structuredClone(raw.events),
     snapshot,
+    baseSeq,
+    baseSnapshot,
+    baseSnapshotHash,
+    compaction,
+    retentionSummary,
+    readModel,
     outbox,
     timers,
     operations,
@@ -532,6 +610,19 @@ export class CommitStore {
     next.commitSeq = nextCommitSeq
     next.committedAt = committedAt
 
+    // Retention is applied in the same atomic write as the new events so a
+    // crash can never leave an event log that exceeds its configured bound.
+    const retention = compactAggregate(next, { now: committedAt, trigger: 'auto' })
+    if (retention.compacted) {
+      next.events = retention.aggregate.events
+      next.baseSeq = retention.aggregate.baseSeq
+      next.baseSnapshot = retention.aggregate.baseSnapshot
+      next.baseSnapshotHash = retention.aggregate.baseSnapshotHash
+      next.compaction = retention.aggregate.compaction
+      next.retentionSummary = retention.aggregate.retentionSummary
+      next.snapshot = retention.aggregate.snapshot
+    }
+
     try {
       await this.storage.write(this.key, structuredClone(next))
     } catch (error) {
@@ -573,6 +664,109 @@ export class CommitStore {
     return {
       aggregate: structuredClone(next),
       effectUpdates: structuredClone(updatedEffects),
+    }
+  }
+
+  /**
+   * Apply the retention policy immediately without appending an event. Used by
+   * the owner's "refresh retention" maintenance action and by tests that need
+   * a deterministic clock jump without another commit.
+   */
+  compact({ now, trigger = 'owner' } = {}) {
+    const run = this.queue.then(() => this.compactInternal({ now, trigger }))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  async compactInternal({ now, trigger }) {
+    if (!this.loaded) await this.open()
+    const at = now ?? this.now()
+    assertTimestamp(at, '压缩时间')
+    const result = compactAggregate(this.aggregate, {
+      now: at,
+      trigger,
+      policyRetention: this.aggregate.snapshot?.policy?.retention,
+    })
+    const summary = {
+      compacted: result.compacted,
+      trigger,
+      policy: result.policy,
+      baseSeq: result.baseSeq,
+      droppedEvents: result.droppedEvents,
+      retainedEvents: result.retainedEvents,
+      droppedFromSeq: result.droppedFromSeq ?? null,
+      droppedToSeq: result.droppedToSeq ?? null,
+      droppedByType: result.droppedByType ?? {},
+      triggers: result.triggers ?? [],
+    }
+    if (!result.compacted) return summary
+    const next = result.aggregate
+    try {
+      await this.storage.write(this.key, structuredClone(next))
+    } catch (error) {
+      this.loaded = false
+      throw error
+    }
+    this.aggregate = next
+    return {
+      ...summary,
+      compactions: next.retentionSummary?.compactions ?? 0,
+      compactedEvents: next.retentionSummary?.compactedEvents ?? 0,
+      lastCompactedAt: next.retentionSummary?.lastCompactedAt ?? null,
+    }
+  }
+
+  /**
+   * Recompute the projection from the base snapshot plus retained events and
+   * persist it. The stored projection is always a cache; this operation also
+   * verifies invariants and records the digest of the rebuilt read model.
+   */
+  rebuildReadModel({ now } = {}) {
+    const run = this.queue.then(() => this.rebuildReadModelInternal({ now }))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  async rebuildReadModelInternal({ now }) {
+    if (!this.loaded) await this.open()
+    const at = now ?? this.now()
+    assertTimestamp(at, '重建时间')
+    let rebuilt
+    try {
+      rebuilt = replayFrom(
+        (this.aggregate.baseSeq ?? 0) > 0 ? this.aggregate.baseSnapshot : createEmptyState(),
+        this.aggregate.events ?? [],
+      )
+      assertProjectInvariants(rebuilt)
+    } catch (error) {
+      throw new CommitError('invalid_aggregate', '无法从事件重建读模型：' + (error?.message ?? String(error)))
+    }
+    const digest = snapshotDigest(rebuilt)
+    const changed = stableStringify(rebuilt) !== stableStringify(this.aggregate.snapshot)
+    const next = structuredClone(this.aggregate)
+    next.snapshot = rebuilt
+    next.readModel = {
+      rebuiltAt: at,
+      baseSeq: next.baseSeq ?? 0,
+      eventsReplayed: next.events.length,
+      digest,
+      changed,
+    }
+    try {
+      await this.storage.write(this.key, structuredClone(next))
+    } catch (error) {
+      this.loaded = false
+      throw error
+    }
+    this.aggregate = next
+    return {
+      rebuilt: true,
+      changed,
+      baseSeq: next.baseSeq ?? 0,
+      eventsReplayed: next.events.length,
+      digest,
+      at,
+      readModel: structuredClone(next.readModel),
     }
   }
 }

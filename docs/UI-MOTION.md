@@ -1,6 +1,6 @@
 # 工作台界面动效与 unslop 记录
 
-按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨。
+按里程碑追加：M0-5 建立方向与 token 契约，M1-7 / M2-1 / M2-2 / M2-3 复用体系，M2-4 移动端、M2-5 会话视图与诊断、M2-6 状态覆盖、M2-7 用 `ui-motion` 与 `unslop` 完成最终界面打磨，M3-1 按 `原型图-v6` 对齐设置页与诊断页。
 
 实现时间：2027-01-01（Asia/Shanghai，UTC+8）  
 环境：DSH `0.4.0-alpha.1`、隔离 `DSH_HOME`、自定义 web profile `next-m05`。  
@@ -534,3 +534,39 @@
 4. `prefers-reduced-motion` 下进入、收件箱、策略状态、抽屉与按钮/标签过渡全部关闭；移动详情 Escape 关闭并恢复滚动锁。
 5. 375 / 390 / 768 / 1280 / 1440 下工作台与目标页无横向溢出；390px 触控目标全部 ≥ 44px；深色主题只显示宿主 token；无 pageerror，无意外 console error（仅 1 次注入的网络中止）。
 6. 截图：`workbench-m2-7-before.png`、`workbench-m2-7-top.png`、`workbench-m2-7-settings.png`、`workbench-m2-7-work-items.png`、`goals-m2-7.png`、`workbench-m2-7-update-available.png`、`workbench-m2-7-empty-inbox.png`、`workbench-m2-7-dark.png`、`workbench-m2-7-mobile.png`、`workbench-m2-7-mobile-goals.png`、`workbench-m2-7-mobile-policy.png`、`workbench-m2-7-mobile-detail.png`。完整记录见 [VERIFICATION-M2-7.md](VERIFICATION-M2-7.md)。
+
+## M3-1 设置页与诊断页原型对齐（2027-01-01）
+
+本轮按 `原型图-v6/settings.html`、`settings.css` 与四张设置截图对齐界面。**M2-7 中“策略与规约折叠在工作台内”和“移动端三视图”的描述已被此轮界面取代**；M2-7 记录保留为当时的历史验收。工作台本身（KPI、环图、目标流程）与旧的“目标与任务”页不在本轮范围，未按 v3/v4 原型整体重做。
+
+### 对齐内容
+
+- **一级页签**：顶部改为“工作台 / 目标与任务 / 设置”三个页签；指示器宽度按 `--smn-tab-count` 等分，切换仍使用 `--smn-duration-tab`（220ms）。
+- **设置页**：沿用原型的两栏结构（188px 左侧分类 + 右侧内容，间距 24px）。分类为“策略与自动化 / 项目规约 / 诊断”；桌面导航为 `aria-current="page"`，≤900px 隐藏左侧导航、显示 3 列顶部分段（`role="tab"` + `aria-selected`）。三个视图始终挂载，用 `hidden` 切换，保留表单输入与诊断请求状态。
+- **内容迁移**：策略与预算迁入“策略与自动化”；项目规约迁入“项目规约”（内嵌标题“当前约束”）；诊断迁入“诊断”；工作台桌面不再有折叠设置，移动工作台收敛为“工作台 / 目标与团队”两个视图。
+- **诊断页**：页头“诊断”+ 说明 + “只读”徽标；5 张摘要卡（项目 revision / 调度状态 / Outbox / 定时器 / 事件保留）各带 6px 分类圆点、20px/600 数值与 12px 说明；“最近错误”与“维护操作”双卡；维护项为“标题 + 说明 + 右侧执行按钮”，确认内联展示；维护结果显示在卡片内；底部“时间线”卡保留筛选、刷新与压缩说明。
+
+### 与原型不一致之处（如实记录）
+
+- 未新增原型中的“团队”一级页签；“目标与任务”也仍是旧的表单页，未改成原型目标页。
+- 策略与自动化页新增“事件保留”分组（事件最长保留 / 事件数量上限），这是 M3-1 的可配置性需求，`原型图-v6` 策略页没有该字段。
+- 诊断“对账在途投递”的说明为“结算终态投递并重新排队过期租约；不直接提示会话”，不包含原型文案里的“补记回执”。
+- 原型导航说明与部分诊断文案为演示文本；实现文案以当前行为为准，并保持 12px 最小字号。
+
+### 三行 token 契约（M3-1 增量）
+
+- **Palette.** 不新增原始颜色值；诊断分类圆点使用 DSH 已有状态 token：`--dsw-alias-state-business-primary`（revision/Outbox 正常）、`success-primary`（调度运行）、`done-primary`（定时器）、`warn-primary`（事件保留/暂停/待处理）、`error-primary`（Outbox 失败）。其余表面、文本、边框与强调色沿用既有 token。
+- **Type.** 字号保持 12 / 13 / 15 / 20 / 22 / 24；新增 `.smn-diag-value` 20px/600、`.smn-settings-heading` 20px/600、`.smn-diag-action-title` 13px/500；最小字号 12px 不变。
+- **Spacing / Icons.** 仍为 4px 网格；新增 5 个 16px 线性 SVG 图标（sliders / shield / pulse / shieldAlert / refresh），`stroke-width: 1.5`、`currentColor`，不使用位图或 emoji。设置导航项最小高 40px（移动分段 44px），诊断分类卡圆角 12、卡片圆角 16，与既有体系一致。
+
+### 动效
+
+不新增关键帧或循环动画：设置分类切换复用既有 150ms 背景/文字过渡（`--smn-duration-fast` + `--smn-ease`），页签指示器滑动沿用 `NAV-01` 的 `--smn-duration-tab`；`prefers-reduced-motion: reduce` 已覆盖 `.smn-settings-nav-item` 与 `.smn-settings-segment`（过渡设为 `none`）以及既有的页签指示器。视图切换不做淡入/滑出，只用 `hidden` 立即切换，避免长表单重复入场。
+
+### 验收总结（M3-1 UI）
+
+1. 真实 DSH 1440px：顶部为三个页签；工作台 DOM 无 `.smn-wb-settings` / 折叠诊断；设置页左侧 3 个分类、诊断页 5 张摘要卡 + 3 张卡、3 个“执行”按钮（`aria-label` 为“执行：…”）。
+2. 390px：设置页隐藏左侧导航，3 个分段高度均为 44px；策略与自动化保留字段值为 `0 / 6`、无横向溢出；诊断维护按钮高度均为 44px；移动工作台只有“工作台 / 目标与团队”两个视图。
+3. 修复过程中确认的布局：桌面导航列 188px 下“策略与自动化”+ 元信息“推进中”不再换行；诊断摘要卡桌面 5 列、≤640px 2 列且第 5 张跨两列；双卡在 ≤640px 堆叠为单列。
+4. 页面无 pageerror、无 console error。
+5. 截图：`settings-m3-1-strategy.png`、`settings-m3-1-retention.png`、`settings-m3-1-diagnostics.png`、`settings-m3-1-maintenance.png`、`settings-m3-1-mobile-strategy.png`、`settings-m3-1-mobile.png`、`settings-m3-1-after-restart.png`。完整记录见 [VERIFICATION-M3-1.md](VERIFICATION-M3-1.md)。

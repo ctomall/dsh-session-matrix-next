@@ -115,8 +115,18 @@ test('core routes expose owner-only bootstrap, sessions and commands', async () 
   const commandResponse = new MockResponse()
   await http.handle(postRequest('/core/commands', command), commandResponse, owner)
   assert.equal(commandResponse.status, 200)
-  assert.deepEqual(commands, [command])
   assert.equal(commandResponse.json().data.operationId, 'op_1')
+
+  const maintenanceCommand = {
+    type: 'retention.refresh',
+    operationId: 'op_maintenance',
+    expectedRevision: 3,
+    payload: {},
+  }
+  const maintenanceResponse = new MockResponse()
+  await http.handle(postRequest('/core/commands', maintenanceCommand), maintenanceResponse, owner)
+  assert.equal(maintenanceResponse.status, 200)
+  assert.deepEqual(commands, [command, maintenanceCommand])
 })
 
 test('core routes keep owner checks and preserve legacy bootstrap', async () => {

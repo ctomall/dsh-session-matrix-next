@@ -425,6 +425,33 @@ export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().to
         title: snapshot.workItems[normalizedItemId].title,
         state: snapshot.workItems[normalizedItemId].state,
       }
+  const retentionSummary = aggregate.retentionSummary ?? {}
+  const compactedEvents = Number.isSafeInteger(retentionSummary.compactedEvents) ? retentionSummary.compactedEvents : 0
+  const baseSeq = Number.isSafeInteger(aggregate.baseSeq) ? aggregate.baseSeq : 0
+  const rawRetention = snapshot.policy?.retention ?? {}
+  const retentionPolicy = {
+    eventMaxAgeDays: Number.isSafeInteger(rawRetention.eventMaxAgeDays) ? rawRetention.eventMaxAgeDays : 30,
+    eventMaxEvents: Number.isSafeInteger(rawRetention.eventMaxEvents) ? rawRetention.eventMaxEvents : 20_000,
+  }
+  const lastCompaction = aggregate.compaction === null || aggregate.compaction === undefined
+    ? null
+    : {
+        at: aggregate.compaction.at ?? null,
+        baseSeq: aggregate.compaction.baseSeq ?? null,
+        trigger: aggregate.compaction.trigger ?? null,
+        droppedEvents: aggregate.compaction.droppedEvents ?? null,
+        droppedFromSeq: aggregate.compaction.droppedFromSeq ?? null,
+        droppedToSeq: aggregate.compaction.droppedToSeq ?? null,
+        droppedByType: aggregate.compaction.droppedByType ?? {},
+      }
+  const rebuilt = aggregate.readModel === null || aggregate.readModel === undefined
+    ? null
+    : {
+        lastRebuiltAt: aggregate.readModel.rebuiltAt ?? null,
+        baseSeq: aggregate.readModel.baseSeq ?? null,
+        eventsReplayed: aggregate.readModel.eventsReplayed ?? null,
+        digest: aggregate.readModel.digest ?? null,
+      }
   return {
     revision: aggregate.commitSeq,
     lastSeq: aggregate.lastSeq,
@@ -443,14 +470,28 @@ export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().to
     },
     timers: timerView(timers, now),
     events: {
-      total: events.length,
+      total: events.length + compactedEvents,
       retained: events.length,
+      compacted: compactedEvents,
       matching: filtered.length,
       timelineShown: timeline.length,
       oldestSeq: events[0]?.seq ?? null,
       newestSeq: events[events.length - 1]?.seq ?? null,
-      retentionMode: 'full',
+      retentionMode: compactedEvents > 0 || baseSeq > 0 ? 'compacted' : 'full',
+      baseSeq,
+      compactions: Number.isSafeInteger(retentionSummary.compactions) ? retentionSummary.compactions : 0,
+      lastCompactedAt: retentionSummary.lastCompactedAt ?? null,
+      compactedByType: retentionSummary.byType ?? {},
     },
+    retention: {
+      policy: retentionPolicy,
+      baseSeq,
+      compactedEvents,
+      compactions: Number.isSafeInteger(retentionSummary.compactions) ? retentionSummary.compactions : 0,
+      lastCompactedAt: retentionSummary.lastCompactedAt ?? null,
+      lastCompaction,
+    },
+    readModel: rebuilt,
     recentErrors: recentErrors(events, outbox),
     timeline,
   }

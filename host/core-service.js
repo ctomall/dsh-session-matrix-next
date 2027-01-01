@@ -58,6 +58,12 @@ export const BUDGET_COMMAND_TYPES = new Set([
   'budget.sample',
 ])
 
+export const MAINTENANCE_COMMAND_TYPES = new Set([
+  'diagnostics.reconcile',
+  'diagnostics.rebuild',
+  'retention.refresh',
+])
+
 const SEAT_CHANGE_COMMAND_TYPES = new Set(['seat.bind', 'seat.roles'])
 const AGENT_VISIBLE_RUN_STATES = new Set([
   'delivered',
@@ -210,11 +216,29 @@ export class CoreService {
     if (command === null || typeof command !== 'object' || Array.isArray(command)) {
       throw new CommandError('invalid_command', '命令必须是对象。')
     }
-    if (!OWNER_COMMAND_TYPES.has(command.type)) {
+    if (!OWNER_COMMAND_TYPES.has(command.type) && !MAINTENANCE_COMMAND_TYPES.has(command.type)) {
       throw new CommandError('not_owner_command', '该命令不能通过 Owner API 调用。')
     }
     if (!Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) {
       throw new CommandError('invalid_command', 'Owner 命令必须提供 expectedRevision。')
+    }
+    if (MAINTENANCE_COMMAND_TYPES.has(command.type)) {
+      if (typeof command.operationId !== 'string' || command.operationId.trim().length === 0 || command.operationId.length > 200) {
+        throw new CommandError('invalid_command', '维护命令必须提供有效的 operationId。')
+      }
+      if (command.payload !== undefined) {
+        if (command.payload === null || typeof command.payload !== 'object' || Array.isArray(command.payload)) {
+          throw new CommandError('invalid_command', '维护命令 payload 必须是对象。')
+        }
+        if (Object.keys(command.payload).length > 0) {
+          throw new CommandError('invalid_command', '维护命令不接受 payload 字段。')
+        }
+      }
+      return this.actor.maintain({
+        type: command.type,
+        expectedRevision: command.expectedRevision,
+        payload: {},
+      })
     }
     const result = await this.actor.submit({
       ...command,

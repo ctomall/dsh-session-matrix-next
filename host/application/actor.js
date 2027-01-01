@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { CommandError } from './errors.js'
 import { getCommandDefinition, generateId } from './commands.js'
+import { planDeliveryReconciliation } from './maintenance.js'
 import {
   applyEvent,
   budgetStatus,
@@ -333,6 +334,43 @@ export class ProjectActor {
     const run = this.queue.then(() => this.handle(command))
     this.queue = run.catch(() => {})
     return run
+  }
+
+  /**
+   * Owner maintenance commands reuse the Actor queue so they serialize with
+   * normal commands, but they do not append events or consume an operation id.
+   * expectedRevision is checked after the queue turn begins.
+   */
+  maintain(command) {
+    const run = this.queue.then(() => this.handleMaintenance(command))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  async handleMaintenance(command) {
+    await this.store.ensureLoaded()
+    const aggregate = this.store.current()
+    if (command.expectedRevision !== undefined) {
+      assert(
+        command.expectedRevision === aggregate.commitSeq,
+        'stale_revision',
+        '项目 revision 已变化。',
+        { expectedRevision: command.expectedRevision, currentRevision: aggregate.commitSeq },
+      )
+    }
+    const now = this.clock()
+    if (command.type === 'diagnostics.rebuild') {
+      return this.store.rebuildReadModel({ now })
+    }
+    if (command.type === 'retention.refresh') {
+      return this.store.compact({ now, trigger: 'owner' })
+    }
+    if (command.type === 'diagnostics.reconcile') {
+      const plan = planDeliveryReconciliation(aggregate, now)
+      if (plan.effectUpdates.length > 0) await this.store.updateEffects(plan.effectUpdates)
+      return plan.summary
+    }
+    throw new CommandError('unknown_command', '未知维护命令：' + command.type)
   }
 
   updateOutbox(effectUpdates) {

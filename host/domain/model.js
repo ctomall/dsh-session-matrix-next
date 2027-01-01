@@ -65,6 +65,8 @@ export const POLICY_LIMITS = Object.freeze({
   budgetsSeatDailyTokens: Object.freeze({ min: 0, max: 1_000_000_000 }),
   budgetsSeatDailyWakeups: Object.freeze({ min: 0, max: 1_000_000 }),
   budgetsContextHighWaterPercent: Object.freeze({ min: 0, max: 100 }),
+  retentionEventMaxAgeDays: Object.freeze({ min: 0, max: 3650 }),
+  retentionEventMaxEvents: Object.freeze({ min: 0, max: 1_000_000 }),
 })
 
 export function createDefaultPolicy() {
@@ -90,6 +92,10 @@ export function createDefaultPolicy() {
     gates: {
       executionRisks: ['high'],
       completionRisks: ['high'],
+    },
+    retention: {
+      eventMaxAgeDays: 30,
+      eventMaxEvents: 20_000,
     },
   }
 }
@@ -264,7 +270,7 @@ const CONSTRAINT_TYPE_FIELDS = {
 }
 const WAITING_ON_KIND_SET = new Set(WAITING_ON_KINDS)
 const EXCEPTION_KIND_SET = new Set(EXCEPTION_KINDS)
-const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'budgets', 'gates'])
+const POLICY_FIELDS = new Set(['assignment', 'review', 'retry', 'sla', 'budgets', 'gates', 'retention'])
 
 const WAITING_KINDS_BY_WORK_ITEM_STATE = {
   open: ['dependency'],
@@ -608,6 +614,21 @@ function parsePolicyPatch(value) {
     }
     patch.budgets = budgets
   }
+  if (Object.hasOwn(value, 'retention')) {
+    assert(isPlainObject(value.retention), 'invalid_payload', 'retention 策略必须是对象。')
+    assert(Object.keys(value.retention).length > 0, 'invalid_payload', 'retention 策略至少需要一个字段。')
+    const retention = {}
+    const specs = {
+      eventMaxAgeDays: POLICY_LIMITS.retentionEventMaxAgeDays,
+      eventMaxEvents: POLICY_LIMITS.retentionEventMaxEvents,
+    }
+    for (const field of Object.keys(value.retention)) {
+      const limits = specs[field]
+      assert(limits !== undefined, 'invalid_payload', 'retention 策略包含不支持的字段：' + field)
+      retention[field] = policyInteger(value.retention[field], 'retention.' + field, limits)
+    }
+    patch.retention = retention
+  }
   return patch
 }
 
@@ -628,6 +649,7 @@ function mergePolicyPatch(current, patch) {
     }
   }
   if (patch.gates !== undefined) next.gates = { ...next.gates, ...patch.gates }
+  if (patch.retention !== undefined) next.retention = { ...next.retention, ...patch.retention }
   assert(
     next.retry.backoffMaxMs >= next.retry.backoffBaseMs,
     'invalid_payload',
@@ -3373,6 +3395,17 @@ export function assertProjectInvariants(state) {
     state.policy.budgets.contextHighWaterPercent,
     'budgets.contextHighWaterPercent',
     POLICY_LIMITS.budgetsContextHighWaterPercent,
+  )
+  assert(isPlainObject(state.policy?.retention), 'invariant_violation', 'retention 策略无效。')
+  assertInvariantPolicyInteger(
+    state.policy.retention.eventMaxAgeDays,
+    'retention.eventMaxAgeDays',
+    POLICY_LIMITS.retentionEventMaxAgeDays,
+  )
+  assertInvariantPolicyInteger(
+    state.policy.retention.eventMaxEvents,
+    'retention.eventMaxEvents',
+    POLICY_LIMITS.retentionEventMaxEvents,
   )
   assert(isPlainObject(state.exceptions), 'invariant_violation', '项目 exceptions 必须是对象。')
   if (state.project === null) {
