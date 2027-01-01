@@ -373,6 +373,16 @@ window.__ModuleLoader__.load({
       return '…' + String(value).slice(-8)
     }
 
+    function sessionRotationReasonLabel(reason) {
+      const labels = {
+        manual: '手动',
+        per_work_item: '按工作项',
+        per_phase: '按阶段',
+        context_high_water: '上下文高水位',
+      }
+      return labels[reason] ?? reason ?? '手动'
+    }
+
     function sessionOptionLabel(session) {
       const title = session?.projections?.values?.title
       return (title ? title + ' · ' : '') + shortSessionId(session?.sessionId) + (session?.running ? ' · 运行中' : '')
@@ -2537,7 +2547,7 @@ window.__ModuleLoader__.load({
                           h('span', { title: entry.sessionId }, shortSessionId(entry.sessionId)),
                           ' → ' + shortSessionId(entry.replacedBy)
                           + ' · ' + (entry.replacedAt ? formatDateTime(entry.replacedAt) : '—')
-                          + ' · ' + (entry.reason ?? 'manual')
+                          + ' · ' + sessionRotationReasonLabel(entry.reason)
                           + (entry.handoff ? ' · 交接 ' + (entry.handoff.pendingWorkItemCount ?? entry.handoff.pendingWorkItemIds?.length ?? 0) + ' 项待处理' : '')))))
                   : null),
               h('div', { className: 'smn-v3-drawer-foot' },
@@ -3009,17 +3019,17 @@ window.__ModuleLoader__.load({
                     onChange: event => setField('rotationMode', event.target.value),
                   },
                   h('option', { value: 'manual' }, '手动（换新会话继续）'),
-                  h('option', { value: 'perWorkItem', disabled: true }, '按工作项（自动轮换尚未启用）'),
-                  h('option', { value: 'perPhase', disabled: true }, '按阶段（自动轮换尚未启用）'))),
+                  h('option', { value: 'perWorkItem' }, '按工作项（推荐）'),
+                  h('option', { value: 'perPhase' }, '按阶段（运行边界）'))),
                 numberField('sessionContextHighWater', '上下文高水位', 1, 100, '%')),
-              h('p', { className: 'smn-policy-hint' }, '自动新增席位已按策略生效；自动轮换执行器尚未接入，手动“换新会话继续”不受“允许替代会话”开关限制，且只在该席位没有活动 Run 时可用。'))),
+              h('p', { className: 'smn-policy-hint' }, '自动新增席位只在角色缺人时创建普通顶层会话；自动轮换只在无活动 Run 的席位边界发生，在途 Run 不迁移、不重投；上下文高水位达到阈值时也会在席位空闲后触发换新。手动“换新会话继续”不受“允许替代会话”开关限制。'))),
           h('div', { className: 'smn-policy-actions' },
             h('p', { className: 'smn-policy-save-hint' },
               paused
                 ? '暂停期间不会自动分派或自动创建评审；已创建的运行、重试与超时处理继续，重启后保持暂停。'
                 : (valid
                     ? '策略变更只影响之后的调度与保留处理；重启或升级不会重置。'
-                    : '请检查数值范围：退避上限不能小于首次退避，时间单位为秒。')),
+                    : '请检查数值范围与策略组合：退避上限不能小于首次退避，时间单位为秒；非手动会话轮换需要勾选“允许为已有席位创建替代会话”。')),
             h('button', {
               className: 'smn-btn',
               type: 'submit',

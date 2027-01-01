@@ -401,6 +401,86 @@ async function seedSecondProject(api) {
   return { projectId, name, objectiveId: objective.data.objectiveId, itemTitle: '备份恢复演练' }
 }
 
+async function verifyAutomaticRotation(api) {
+  const name = '自动轮换验证'
+  const created = await api.request('/projects', {
+    method: 'POST',
+    body: { name, rootPath: join(workDir, 'auto-rotate-project') },
+  })
+  const projectId = created.project.id
+  await api.command('policy.update', 'proto-auto-policy', {
+    assignment: { mode: 'manual' },
+    sessions: {
+      autoCreateSeats: false,
+      rotationMode: 'perWorkItem',
+      contextHighWaterPercent: 75,
+      allowReplacement: true,
+    },
+  }, projectId)
+  const objective = await api.command('objective.create', 'proto-auto-objective', {
+    title: '自动轮换验证目标',
+    brief: '验证按工作项自动换新会话',
+    risk: 'low',
+  }, projectId)
+  const seat = await api.command('seat.bind', 'proto-auto-seat', {
+    sessionId: 'proto-auto-rotate-old',
+    label: '自动轮换席',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  }, projectId)
+  const seatId = seat.data.seatId
+  const first = await api.command('workItem.create', 'proto-auto-item-a', {
+    objectiveId: objective.data.objectiveId,
+    title: '自动轮换前置项',
+    brief: '',
+    acceptanceCriteria: ['用于建立当前会话关联'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  }, projectId)
+  const firstId = first.data.workItemId
+  await api.command('workItem.assign', 'proto-auto-assign-a', { id: firstId, seatId }, projectId)
+  await api.command('workItem.cancel', 'proto-auto-cancel-a', {
+    id: firstId,
+    reason: '验证阶段边界',
+  }, projectId)
+  const second = await api.command('workItem.create', 'proto-auto-item-b', {
+    objectiveId: objective.data.objectiveId,
+    title: '自动轮换后续项',
+    brief: '',
+    acceptanceCriteria: ['触发按工作项换新会话'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  }, projectId)
+  const secondId = second.data.workItemId
+  const boot = await api.request('/core/bootstrap', { projectId })
+  const rotatedSeat = Object.values(boot.snapshot.seats ?? {}).find(entry => entry.id === seatId)
+  const secondItem = boot.snapshot.workItems?.[secondId] ?? null
+  return {
+    projectId,
+    name,
+    seatId,
+    secondItemId: secondId,
+    oldSessionId: 'proto-auto-rotate-old',
+    seat: rotatedSeat === undefined ? null : {
+      sessionId: rotatedSeat.sessionId,
+      bindingEpoch: rotatedSeat.bindingEpoch,
+      sessionWorkItemId: rotatedSeat.sessionWorkItemId,
+      sessionHistory: (rotatedSeat.sessionHistory ?? []).map(entry => ({
+        sessionId: entry.sessionId,
+        replacedBy: entry.replacedBy,
+        reason: entry.reason,
+      })),
+    },
+    secondItem: secondItem === null ? null : { state: secondItem.state, assigneeSeatId: secondItem.assigneeSeatId },
+  }
+}
+
 async function main() {
   evidence = {
     startedAt: new Date().toISOString(),
@@ -453,6 +533,17 @@ async function main() {
     && allProjectsApi.inbox.length >= 2
     && new Set(allProjectsApi.inbox.map(row => row.projectId)).size >= 2
     && allProjectsApi.inbox.every(row => typeof row.projectName === 'string' && row.projectName.length > 0), evidence.stages.allProjects)
+  const autoRotation = await verifyAutomaticRotation(api)
+  evidence.stages.autoRotation = autoRotation
+  check('按工作项自动轮换：新工作项触发空闲席位换新会话且不自动分派', autoRotation.seat !== null
+    && autoRotation.seat.sessionId !== autoRotation.oldSessionId
+    && autoRotation.seat.bindingEpoch === 2
+    && autoRotation.seat.sessionWorkItemId === null
+    && autoRotation.seat.sessionHistory.length === 1
+    && autoRotation.seat.sessionHistory[0].sessionId === autoRotation.oldSessionId
+    && autoRotation.seat.sessionHistory[0].reason === 'per_work_item'
+    && autoRotation.secondItem?.state === 'ready'
+    && (autoRotation.secondItem?.assigneeSeatId ?? null) === null, autoRotation)
   const boot = await api.request('/core/bootstrap')
   evidence.stages.seededState = {
     objectives: Object.values(boot.snapshot.objectives ?? {}).map(objective => objective.title),
@@ -622,11 +713,15 @@ async function main() {
       autoCreate: Boolean(document.querySelector('input[aria-label="允许自动新增成员席位"]')),
       allowReplacement: Boolean(document.querySelector('input[aria-label="允许为已有席位创建替代会话"]')),
       rotation: document.querySelector('select[aria-label="会话轮换策略"]')?.value ?? '',
+      rotationOptions: Array.from(document.querySelectorAll('select[aria-label="会话轮换策略"] option'))
+        .map(option => option.value + ':' + String(option.disabled)),
       highWater: document.querySelector('input[aria-label="上下文高水位"]')?.value ?? '',
     }))
     check('策略页显示会话与成员策略字段', sessionPolicyUi.autoCreate
       && sessionPolicyUi.allowReplacement
       && sessionPolicyUi.rotation === 'manual'
+      && sessionPolicyUi.rotationOptions.includes('perWorkItem:false')
+      && sessionPolicyUi.rotationOptions.includes('perPhase:false')
       && sessionPolicyUi.highWater === '75', sessionPolicyUi)
     await page.locator('.smn-settings-nav-item').filter({ hasText: '项目规约' }).click()
     await page.getByRole('button', { name: '新增约束', exact: true }).click()

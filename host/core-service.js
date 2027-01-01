@@ -5,7 +5,7 @@ import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
-import { SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION, budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict } from './domain/model.js'
+import { SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION, budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict, planAutomaticSessionRotations } from './domain/model.js'
 import { LEGACY_STATE_SCHEMA_VERSION } from './infra/data-version.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
@@ -231,6 +231,18 @@ export class CoreService {
     await this.requireOpen()
     await this.actor.ensureLoaded()
     return buildProjectWorkbenchScope(this.store.peek())
+  }
+
+  /**
+   * Lightweight read of automatic session rotations that are safe to perform
+   * now. The host uses this from its rotation ticker and after owner commands
+   * without cloning the full workbench view.
+   */
+  async automaticSessionRotationPlan() {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    if (this.isReadOnly()) return []
+    return planAutomaticSessionRotations(this.store.peek().snapshot)
   }
 
   /**

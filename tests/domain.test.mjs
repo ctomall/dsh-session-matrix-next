@@ -6,6 +6,7 @@ import {
   replayProject,
   assertProjectInvariants,
   planAutoAssignments,
+  planAutomaticSessionRotations,
   planAutoReviews,
   planDependencyUnlocks,
   planExecutionGates,
@@ -1841,5 +1842,86 @@ test('constraint scope supports task types, actions and paths with bounded wildc
       scope: { taskTypes: ['deploy', 3] },
     },
   }), 'invalid_payload')
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('perWorkItem automatic rotation gates a different work item until the idle seat rotates', () => {
+  const h = new Harness()
+  h.apply('policy.updated', {
+    assignment: { mode: 'manual' },
+    sessions: {
+      rotationMode: 'perWorkItem',
+      allowReplacement: true,
+      autoCreateSeats: false,
+      contextHighWaterPercent: 75,
+    },
+  })
+  addItem(h, 'item_a', { requiredRole: 'backend' })
+  h.apply('workItem.assigned', { id: 'item_a', runId: 'run_a', seatId: 'seat_exec' })
+  assert.equal(h.state.seats.seat_exec.sessionWorkItemId, 'item_a')
+  h.apply('workItem.cancelled', { id: 'item_a', reason: 'done for test' })
+  addItem(h, 'item_b', { requiredRole: 'backend' })
+  assert.throws(
+    () => h.apply('workItem.assigned', { id: 'item_b', runId: 'run_b_before', seatId: 'seat_exec' }),
+    error => error instanceof DomainError && error.code === 'session_rotation_required',
+  )
+  assert.deepEqual(planAutomaticSessionRotations(h.state), [{
+    seatId: 'seat_exec',
+    reason: 'per_work_item',
+    sessionId: 'session_exec',
+  }])
+  h.apply('seat.rotated', {
+    seatId: 'seat_exec',
+    sessionId: 'session_exec_2',
+    fromSessionId: 'session_exec',
+    reason: 'per_work_item',
+  })
+  assert.equal(h.state.seats.seat_exec.sessionWorkItemId, null)
+  assert.equal(h.state.seats.seat_exec.bindingEpoch, 2)
+  assert.equal(planAutomaticSessionRotations(h.state).length, 0)
+  h.apply('workItem.assigned', { id: 'item_b', runId: 'run_b_after', seatId: 'seat_exec' })
+  assert.equal(h.state.seats.seat_exec.sessionWorkItemId, 'item_b')
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('perPhase and context high-water automatic rotation clear pressure and current-session state', () => {
+  const h = new Harness()
+  h.apply('policy.updated', {
+    assignment: { mode: 'manual' },
+    sessions: {
+      rotationMode: 'perPhase',
+      allowReplacement: true,
+      autoCreateSeats: false,
+      contextHighWaterPercent: 75,
+    },
+  })
+  addItem(h, 'item_phase', { requiredRole: 'backend' })
+  h.apply('workItem.assigned', { id: 'item_phase', runId: 'run_phase', seatId: 'seat_exec' })
+  h.apply('workItem.cancelled', { id: 'item_phase', reason: 'phase done' })
+  assert.deepEqual(planAutomaticSessionRotations(h.state).map(plan => [plan.seatId, plan.reason]), [
+    ['seat_exec', 'per_phase'],
+  ])
+  h.apply('seat.rotated', {
+    seatId: 'seat_exec',
+    sessionId: 'session_exec_2',
+    fromSessionId: 'session_exec',
+    reason: 'per_phase',
+  })
+  assert.equal(planAutomaticSessionRotations(h.state).length, 0)
+  h.apply('policy.updated', { sessions: { rotationMode: 'perWorkItem' } })
+  h.apply('budget.sampled', {
+    samples: [{ seatId: 'seat_exec', pressureTokens: 80, contextWindow: 100 }],
+  })
+  assert.deepEqual(planAutomaticSessionRotations(h.state).map(plan => [plan.seatId, plan.reason]), [
+    ['seat_exec', 'context_high_water'],
+  ])
+  h.apply('seat.rotated', {
+    seatId: 'seat_exec',
+    sessionId: 'session_exec_3',
+    fromSessionId: 'session_exec_2',
+    reason: 'context_high_water',
+  })
+  assert.equal(h.state.budgetUsage.seats.seat_exec.pressureTokens, 0)
+  assert.equal(planAutomaticSessionRotations(h.state).length, 0)
   assert.deepEqual(replayProject(h.events), h.state)
 })

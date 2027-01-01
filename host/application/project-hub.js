@@ -114,6 +114,7 @@ export class ProjectHub {
     this.registryQueue = Promise.resolve()
     this.bindQueue = Promise.resolve()
     this.provisioning = new Set()
+    this.autoRotating = new Set()
     this.seatChangeListeners = new Set()
   }
 
@@ -655,7 +656,64 @@ export class ProjectHub {
     const runtime = this.getRuntime(projectId)
     const result = await runtime.core.submitCommand(command)
     await this.provisionAutoSeats(projectId)
+    await this.rotateAutomaticSeats(projectId)
     return result
+  }
+
+  /**
+   * Perform safe automatic session rotations. Only idle seats are selected and
+   * each rotation goes through the same seat.rotate command, session directory
+   * update and audit history as the manual action. The planned session id is
+   * checked again so a concurrent manual rotation cannot be overwritten.
+   */
+  async rotateAutomaticSeats(projectId, { maxRotations = 5 } = {}) {
+    if (this.autoRotating.has(projectId)) return []
+    this.autoRotating.add(projectId)
+    const rotated = []
+    try {
+      let retries = 0
+      while (rotated.length < maxRotations) {
+        const runtime = this.getRuntime(projectId)
+        if (typeof runtime.core.isReadOnly === 'function' && runtime.core.isReadOnly()) break
+        const plans = await runtime.core.automaticSessionRotationPlan()
+        if (plans.length === 0) break
+        const target = plans[0]
+        const summary = runtime.core.projectSummary()
+        if (summary === null || !Number.isSafeInteger(summary.revision)) break
+        try {
+          await this.submitSeatRotate({
+            type: 'seat.rotate',
+            operationId: 'auto-rotate:' + randomUUID(),
+            expectedRevision: summary.revision,
+            payload: {
+              seatId: target.seatId,
+              reason: target.reason,
+              expectedSessionId: target.sessionId,
+            },
+          }, projectId)
+          rotated.push(target)
+          retries = 0
+        } catch (error) {
+          if (
+            ['stale_revision', 'session_conflict', 'active_run_exists', 'session_rotation_required'].includes(error?.code)
+            && retries < 3
+          ) {
+            retries += 1
+            continue
+          }
+          this.structuredLogger?.warn?.('hub', 'auto_rotate.failed', {
+            projectId,
+            seatId: target.seatId,
+            reason: target.reason,
+            code: error?.code ?? null,
+          })
+          break
+        }
+      }
+      return rotated
+    } finally {
+      this.autoRotating.delete(projectId)
+    }
   }
 
   /**
@@ -807,6 +865,16 @@ export class ProjectHub {
       const seat = boot.snapshot.seats?.[seatId]
       assert(seat !== undefined, 'not_found', '席位不存在：' + seatId, { seatId })
       assert(seat.state === 'bound', 'invalid_transition', '只有已绑定席位可以换新会话。', { seatId })
+      const expectedSessionId = typeof command.payload?.expectedSessionId === 'string'
+        && command.payload.expectedSessionId.length > 0
+        ? command.payload.expectedSessionId
+        : null
+      assert(
+        expectedSessionId === null || seat.sessionId === expectedSessionId,
+        'session_conflict',
+        '席位当前会话已变化，本次自动轮换已跳过。',
+        { seatId },
+      )
       const activeRunStates = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
       const hasActiveRun = snapshot => Object.values(snapshot.runs ?? {}).some(run => (
         run.seatId === seatId && activeRunStates.has(run.state)

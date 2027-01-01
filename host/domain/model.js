@@ -764,6 +764,130 @@ export function planExecutionGates(state) {
     .map(item => item.id)
 }
 
+function automaticRotationPolicy(state) {
+  const sessions = sessionPolicyOf(state.policy)
+  if (sessions.allowReplacement !== true || sessions.rotationMode === 'manual') return null
+  return sessions
+}
+
+function seatRunsInCurrentSession(state, seat) {
+  return Object.values(state.runs ?? {}).filter(run => (
+    run.seatId === seat.id && run.sessionId === seat.sessionId
+  ))
+}
+
+function seatHasTerminalRunInCurrentSession(state, seat) {
+  return seatRunsInCurrentSession(state, seat).some(run => TERMINAL_RUN_STATE_SET.has(run.state))
+}
+
+function seatSessionWorkItemId(state, seat) {
+  if (typeof seat?.sessionWorkItemId === 'string' && seat.sessionWorkItemId.length > 0) {
+    return seat.sessionWorkItemId
+  }
+  // Aggregates written before sessionWorkItemId existed can derive the
+  // association from the latest run of the current session.
+  const runs = seatRunsInCurrentSession(state, seat)
+    .filter(run => typeof run.workItemId === 'string' && run.workItemId.length > 0)
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
+  return runs.length > 0 ? runs[runs.length - 1].workItemId : null
+}
+
+function seatContextPressureHigh(state, seat, sessions) {
+  const usage = state.budgetUsage?.seats?.[seat.id]
+  if (!isPlainObject(usage)) return false
+  if (
+    !Number.isSafeInteger(usage.pressureTokens)
+    || usage.pressureTokens < 0
+    || !Number.isSafeInteger(usage.contextWindow)
+    || usage.contextWindow <= 0
+  ) {
+    return false
+  }
+  return (usage.pressureTokens / usage.contextWindow) * 100 >= sessions.contextHighWaterPercent
+}
+
+/**
+ * Automatic session rotation gating. A session scoped to one work item must
+ * not receive a different work item; perPhase sessions stop receiving work
+ * once a run in the current session has reached a terminal state; context
+ * high water stops new assignments until the idle seat has been rotated.
+ */
+function seatRotationRequiredForItem(state, seat, item, sessionItemOverride) {
+  const sessions = automaticRotationPolicy(state)
+  if (sessions === null) return false
+  if (seatContextPressureHigh(state, seat, sessions)) return true
+  if (sessions.rotationMode === 'perPhase' && seatHasTerminalRunInCurrentSession(state, seat)) return true
+  if (sessions.rotationMode === 'perWorkItem') {
+    const current = sessionItemOverride === undefined ? seatSessionWorkItemId(state, seat) : sessionItemOverride
+    if (current !== null && current !== item.id) return true
+  }
+  return false
+}
+
+/**
+ * Rotations the host may perform now. Only idle, non-quarantined seats are
+ * eligible; in-flight runs are never migrated. perWorkItem rotates only when
+ * another work item needs a fresh session; perPhase rotates after a terminal
+ * run in the current session; context high water rotates idle seats when the
+ * policy also allows replacement sessions.
+ */
+export function planAutomaticSessionRotations(state) {
+  if (state.project?.schedule === 'paused') return []
+  const sessions = automaticRotationPolicy(state)
+  if (sessions === null) return []
+  const catalog = roleCatalogOf(state)
+  const projectMax = state.policy?.budgets?.project?.maxConcurrentRuns ?? 4
+  const canAssignMore = activeProjectRunCount(state) < projectMax
+  const readyItems = Object.values(state.workItems ?? {}).filter(item => (
+    item.state === 'ready'
+    && item.waitingOn?.kind === 'assignment'
+    && !executionGatePending(state, item)
+  ))
+  const reviewItems = Object.values(state.workItems ?? {}).filter(item => (
+    item.state === 'review'
+    && item.waitingOn?.kind === 'review'
+    && (item.waitingOn.refId ?? null) === null
+    && (item.reviewerSeatId ?? null) === null
+  ))
+  const seats = Object.values(state.seats ?? {})
+    .filter(seat => (
+      seat.state === 'bound'
+      && seat.quarantined !== true
+      && activeSeatRunCount(state, seat.id) === 0
+    ))
+    .sort((left, right) => compareStrings(left.id, right.id))
+  const plans = []
+  for (const seat of seats) {
+    if (seatContextPressureHigh(state, seat, sessions)) {
+      plans.push({ seatId: seat.id, reason: 'context_high_water', sessionId: seat.sessionId })
+      continue
+    }
+    if (sessions.rotationMode === 'perPhase' && seatHasTerminalRunInCurrentSession(state, seat)) {
+      plans.push({ seatId: seat.id, reason: 'per_phase', sessionId: seat.sessionId })
+      continue
+    }
+    if (sessions.rotationMode === 'perWorkItem') {
+      if (!canAssignMore) continue
+      const current = seatSessionWorkItemId(state, seat)
+      if (current === null) continue
+      const reviewCapable = seatCapabilitySet(catalog, seat).has('review')
+      const waitingExecute = readyItems.some(item => (
+        item.id !== current && seatSupportsWorkItem(catalog, seat, item)
+      ))
+      const waitingReview = reviewCapable && reviewItems.some(item => (
+        item.id !== current && !executeRunSeatIds(state, item).has(seat.id)
+      ))
+      if (waitingExecute || waitingReview) {
+        plans.push({ seatId: seat.id, reason: 'per_work_item', sessionId: seat.sessionId })
+      }
+    }
+  }
+  return plans
+}
+
 export function planAutoAssignments(state) {
   if (state.policy?.assignment?.mode !== 'auto') return []
   if (state.project?.schedule === 'paused') return []
@@ -796,6 +920,7 @@ export function planAutoAssignments(state) {
       || compareStrings(left.id, right.id)
     ))
   const assignments = []
+  const plannedSessionItem = new Map()
   for (const item of readyItems) {
     if (activeTotal >= projectMax) break
     let selected = null
@@ -804,6 +929,12 @@ export function planAutoAssignments(state) {
     for (const seat of Object.values(state.seats)) {
       if (seat.quarantined === true) continue
       if (!seatSupportsWorkItem(catalog, seat, item)) continue
+      if (seatRotationRequiredForItem(
+        state,
+        seat,
+        item,
+        plannedSessionItem.has(seat.id) ? plannedSessionItem.get(seat.id) : undefined,
+      )) continue
       const active = activeBySeat.get(seat.id) ?? 0
       if (active >= seat.capacity.maxRuns) continue
       const total = totalBySeat.get(seat.id) ?? 0
@@ -820,6 +951,7 @@ export function planAutoAssignments(state) {
     }
     if (selected === null) continue
     assignments.push({ workItemId: item.id, seatId: selected.id })
+    plannedSessionItem.set(selected.id, item.id)
     activeBySeat.set(selected.id, selectedActive + 1)
     totalBySeat.set(selected.id, selectedTotal + 1)
     activeTotal += 1
@@ -902,6 +1034,7 @@ export function planAutoReviews(state) {
       || compareStrings(left.id, right.id)
     ))
   const reviews = []
+  const plannedReviewSessionItem = new Map()
   for (const item of reviewItems) {
     if (activeTotal >= projectMax) break
     const executorSeatIds = executeRunSeatIds(state, item)
@@ -913,6 +1046,12 @@ export function planAutoReviews(state) {
       if (seat.state !== 'bound') continue
       if (executorSeatIds.has(seat.id)) continue
       if (!seatCapabilitySet(catalog, seat).has('review')) continue
+      if (seatRotationRequiredForItem(
+        state,
+        seat,
+        item,
+        plannedReviewSessionItem.has(seat.id) ? plannedReviewSessionItem.get(seat.id) : undefined,
+      )) continue
       const active = activeBySeat.get(seat.id) ?? 0
       if (active >= seat.capacity.maxRuns) continue
       const total = totalReviewBySeat.get(seat.id) ?? 0
@@ -929,6 +1068,7 @@ export function planAutoReviews(state) {
     }
     if (selected === null) continue
     reviews.push({ workItemId: item.id, reviewerSeatId: selected.id })
+    plannedReviewSessionItem.set(selected.id, item.id)
     activeBySeat.set(selected.id, selectedActive + 1)
     totalReviewBySeat.set(selected.id, selectedTotal + 1)
     activeTotal += 1
@@ -2730,6 +2870,7 @@ function applyPreparedEvent(draft, event) {
         capacity: { maxRuns },
         state: 'bound',
         bindingEpoch: 1,
+        sessionWorkItemId: null,
         failureStreak: 0,
         quarantined: false,
         quarantineUntil: null,
@@ -2840,6 +2981,9 @@ function applyPreparedEvent(draft, event) {
       seat.sessionId = payload.sessionId
       seat.bindingEpoch = (Number.isSafeInteger(seat.bindingEpoch) ? seat.bindingEpoch : 1) + 1
       seat.sessionHistory = history
+      seat.sessionWorkItemId = null
+      const budgetSeat = draft.budgetUsage?.seats?.[seat.id]
+      if (isPlainObject(budgetSeat)) budgetSeat.pressureTokens = 0
       seat.rotatedAt = event.at
       seat.updatedAt = event.at
       break
@@ -2998,6 +3142,11 @@ function applyPreparedEvent(draft, event) {
         '席位容量已满：' + seat.id,
       )
       assert(activeRunsOfKind(draft, item, 'execute').length === 0, 'active_run_exists', '工作项已有未结束的执行运行。')
+      assert(
+        !seatRotationRequiredForItem(draft, seat, item),
+        'session_rotation_required',
+        '席位当前会话需要先换新后再分派该工作项。',
+      )
       const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'execute').length + 1
       draft.runs[payload.runId] = {
         id: payload.runId,
@@ -3018,6 +3167,7 @@ function applyPreparedEvent(draft, event) {
         createdAt: event.at,
         updatedAt: event.at,
       }
+      seat.sessionWorkItemId = item.id
       item.runIds.push(payload.runId)
       touchWorkItem(item, event.at, {
         state: 'assigned',
@@ -3283,6 +3433,11 @@ function applyPreparedEvent(draft, event) {
         'capacity_exceeded',
         '评审席位容量已满：' + reviewer.id,
       )
+      assert(
+        !seatRotationRequiredForItem(draft, reviewer, item),
+        'session_rotation_required',
+        '评审席位当前会话需要先换新后再评审该工作项。',
+      )
       const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'review').length + 1
       draft.runs[payload.reviewRunId] = {
         id: payload.reviewRunId,
@@ -3303,6 +3458,7 @@ function applyPreparedEvent(draft, event) {
         createdAt: event.at,
         updatedAt: event.at,
       }
+      reviewer.sessionWorkItemId = item.id
       item.runIds.push(payload.reviewRunId)
       touchWorkItem(item, event.at, {
         reviewerSeatId: reviewer.id,

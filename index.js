@@ -7,6 +7,7 @@ import { OutboxWorker } from './host/application/outbox-worker.js'
 import { TimerManager } from './host/application/timer-manager.js'
 import { SeatToolManager } from './host/application/agent-tools.js'
 import { BudgetManager } from './host/application/budget-manager.js'
+import { SessionRotationWorker } from './host/application/session-rotation-worker.js'
 import { createStructuredLogger, createFileLogSink } from './host/infra/structured-log.js'
 import { join } from 'node:path'
 import { NotificationDispatcher, readNotificationConfig } from './host/application/notifications.js'
@@ -79,13 +80,21 @@ export async function apply(ctx) {
     const worker = new OutboxWorker({ core: runtime.core, sessions, logger, structuredLogger })
     const timers = new TimerManager({ core: runtime.core, sessions, logger, structuredLogger })
     const budget = new BudgetManager({ core: runtime.core, sessions, logger, structuredLogger })
-    runtimeWorkers.set(runtime.projectId, { worker, timers, budget })
+    const rotation = new SessionRotationWorker({
+      hub,
+      projectId: runtime.projectId,
+      logger,
+      structuredLogger,
+    })
+    runtimeWorkers.set(runtime.projectId, { worker, timers, budget, rotation })
     worker.start()
     timers.start()
     budget.start()
+    rotation.start()
   }
   async function stopRuntimeWorkers() {
-    for (const { worker, timers, budget } of runtimeWorkers.values()) {
+    for (const { worker, timers, budget, rotation } of runtimeWorkers.values()) {
+      await rotation.stop().catch(() => {})
       await budget.stop().catch(() => {})
       await timers.stop().catch(() => {})
       await worker.stop().catch(() => {})

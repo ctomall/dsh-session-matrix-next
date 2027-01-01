@@ -338,6 +338,152 @@ test('ProjectHub rotates an idle seat onto a new DSH session and keeps audit his
   assert.equal(sessions.calls.filter(call => call.method === 'createSession').length, callsBeforeBusy)
 })
 
+test('ProjectHub automatically rotates an idle perWorkItem seat before a different work item is dispatched', async () => {
+  const domain = new PersistentDomain()
+  const { hub, sessions } = makeHub(domain)
+  await hub.open()
+  const created = await hub.createProject({ name: '自动轮换项目', rootPath: '/tmp/auto-rotate' })
+  const projectId = created.project.id
+  await command(hub, projectId, 'policy.update', {
+    assignment: { mode: 'auto' },
+    sessions: {
+      rotationMode: 'perWorkItem',
+      allowReplacement: true,
+      autoCreateSeats: false,
+      contextHighWaterPercent: 75,
+    },
+  })
+  const objective = await command(hub, projectId, 'objective.create', {
+    title: '自动轮换目标',
+    brief: '',
+    risk: 'low',
+  })
+  const seat = await command(hub, projectId, 'seat.bind', {
+    sessionId: 'session_per_item_old',
+    label: '按项轮换席',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  const seatId = seat.result.data.seatId
+  const first = await command(hub, projectId, 'workItem.create', {
+    objectiveId: objective.result.data.objectiveId,
+    title: '第一个工作项',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  })
+  const firstId = first.result.data.workItemId
+  let boot = await hub.bootstrap({ projectId })
+  assert.equal(boot.snapshot.workItems[firstId].state, 'assigned')
+  assert.equal(boot.snapshot.seats[seatId].sessionWorkItemId, firstId)
+  await command(hub, projectId, 'workItem.cancel', { id: firstId, reason: 'test boundary' })
+  boot = await hub.bootstrap({ projectId })
+  assert.equal(boot.snapshot.seats[seatId].sessionId, 'session_per_item_old')
+  const createdBefore = sessions.calls.filter(call => call.method === 'createSession').length
+  const second = await command(hub, projectId, 'workItem.create', {
+    objectiveId: objective.result.data.objectiveId,
+    title: '第二个工作项',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  })
+  const secondId = second.result.data.workItemId
+  boot = await hub.bootstrap({ projectId })
+  const rotatedSeat = boot.snapshot.seats[seatId]
+  assert.notEqual(rotatedSeat.sessionId, 'session_per_item_old')
+  assert.equal(rotatedSeat.sessionHistory.length, 1)
+  assert.equal(rotatedSeat.sessionHistory[0].reason, 'per_work_item')
+  assert.equal(rotatedSeat.sessionHistory[0].sessionId, 'session_per_item_old')
+  assert.equal(rotatedSeat.sessionWorkItemId, secondId)
+  assert.equal(boot.snapshot.workItems[secondId].state, 'assigned')
+  assert.equal(boot.snapshot.workItems[secondId].assigneeSeatId, seatId)
+  assert.equal(sessions.calls.filter(call => call.method === 'createSession').length, createdBefore + 1)
+  const directory = hub.sessionDirectory().bindings
+  assert.equal(directory.session_per_item_old, undefined)
+  assert.equal(directory[rotatedSeat.sessionId].seatId, seatId)
+})
+
+test('ProjectHub auto-rotates perPhase and context high-water idle seats and clears old context', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const created = await hub.createProject({ name: '阶段轮换项目', rootPath: '/tmp/auto-phase' })
+  const projectId = created.project.id
+  await command(hub, projectId, 'policy.update', {
+    assignment: { mode: 'manual' },
+    sessions: {
+      rotationMode: 'perPhase',
+      allowReplacement: true,
+      autoCreateSeats: false,
+      contextHighWaterPercent: 75,
+    },
+  })
+  const objective = await command(hub, projectId, 'objective.create', {
+    title: '阶段轮换目标',
+    brief: '',
+    risk: 'low',
+  })
+  const seat = await command(hub, projectId, 'seat.bind', {
+    sessionId: 'session_phase_old',
+    label: '按阶段轮换席',
+    roles: ['backend'],
+    capacity: { maxRuns: 1 },
+  })
+  const seatId = seat.result.data.seatId
+  const item = await command(hub, projectId, 'workItem.create', {
+    objectiveId: objective.result.data.objectiveId,
+    title: '阶段工作项',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  })
+  const itemId = item.result.data.workItemId
+  await command(hub, projectId, 'workItem.assign', { id: itemId, seatId })
+  let boot = await hub.bootstrap({ projectId })
+  assert.equal(boot.snapshot.seats[seatId].sessionId, 'session_phase_old')
+  await command(hub, projectId, 'workItem.cancel', { id: itemId, reason: 'phase boundary' })
+  boot = await hub.bootstrap({ projectId })
+  const phaseSeat = boot.snapshot.seats[seatId]
+  assert.notEqual(phaseSeat.sessionId, 'session_phase_old')
+  assert.equal(phaseSeat.sessionHistory[0].reason, 'per_phase')
+  assert.equal(phaseSeat.sessionWorkItemId, null)
+  await command(hub, projectId, 'policy.update', {
+    sessions: { rotationMode: 'perWorkItem' },
+  })
+  const runtime = hub.runtimes.get(projectId)
+  boot = await hub.bootstrap({ projectId })
+  const sample = await runtime.core.submitBudget({
+    type: 'budget.sample',
+    operationId: 'phase_context_sample_1',
+    expectedRevision: boot.revision,
+    payload: { samples: [{ seatId, pressureTokens: 76, contextWindow: 100 }] },
+  })
+  assert.equal(sample.ok, true)
+  boot = await hub.bootstrap({ projectId })
+  assert.equal(boot.snapshot.project.schedule, 'running')
+  const rotated = await hub.rotateAutomaticSeats(projectId)
+  assert.equal(rotated.length, 1)
+  assert.equal(rotated[0].reason, 'context_high_water')
+  boot = await hub.bootstrap({ projectId })
+  const highWaterSeat = boot.snapshot.seats[seatId]
+  assert.equal(highWaterSeat.sessionHistory.length, 2)
+  assert.equal(highWaterSeat.sessionHistory[1].reason, 'context_high_water')
+  assert.equal(highWaterSeat.sessionWorkItemId, null)
+  assert.equal(boot.budget.usage.seats[seatId].pressureTokens, 0)
+})
+
 test('ProjectHub creates projects with independent aggregates, revisions and workers state', async () => {
   const domain = new PersistentDomain()
   const { hub } = makeHub(domain)
