@@ -66,6 +66,7 @@ function minimalRun(run) {
   return {
     id: run.id,
     workItemId: run.workItemId,
+    objectiveId: run.objectiveId ?? null,
     seatId: run.seatId,
     kind: run.kind,
     state: run.state,

@@ -6,6 +6,7 @@ import {
   replayProject,
   assertProjectInvariants,
   planAutoAssignments,
+  planAutoPlanRuns,
   planAutomaticSessionRotations,
   planAutoReviews,
   planDependencyUnlocks,
@@ -56,7 +57,7 @@ class Harness {
       seq,
       type,
       payload,
-      actor: { kind: 'owner', id: 'owner' },
+      actor: overrides.actor ?? { kind: 'owner', id: 'owner' },
       at: new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString(),
     }
   }
@@ -1923,5 +1924,143 @@ test('perPhase and context high-water automatic rotation clear pressure and curr
   })
   assert.equal(h.state.budgetUsage.seats.seat_exec.pressureTokens, 0)
   assert.equal(planAutomaticSessionRotations(h.state).length, 0)
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('plan auto planning requires a coordinator seat, an empty objective and no existing plan run', () => {
+  const h = new Harness()
+  assert.deepEqual(planAutoPlanRuns(h.state), [])
+
+  h.apply('seat.bound', {
+    seatId: 'seat_coord',
+    sessionId: 'session_coord',
+    label: 'Coordinator',
+    roles: ['coordinator'],
+    capacity: { maxRuns: 1 },
+  })
+  assert.deepEqual(planAutoPlanRuns(h.state), [{ objectiveId: 'objective_1', seatId: 'seat_coord' }])
+
+  h.apply('project.paused', { reason: 'test pause' })
+  assert.deepEqual(planAutoPlanRuns(h.state), [])
+  h.apply('project.resumed', { reason: 'test resume' })
+  assert.deepEqual(planAutoPlanRuns(h.state), [{ objectiveId: 'objective_1', seatId: 'seat_coord' }])
+
+  addItem(h, 'item_existing')
+  assert.deepEqual(planAutoPlanRuns(h.state), [])
+
+  const h2 = new Harness()
+  h2.apply('seat.bound', {
+    seatId: 'seat_coord',
+    sessionId: 'session_coord',
+    label: 'Coordinator',
+    roles: ['coordinator'],
+    capacity: { maxRuns: 1 },
+  })
+  h2.apply('plan.requested', {
+    objectiveId: 'objective_1',
+    planRunId: 'plan_run_1',
+    seatId: 'seat_coord',
+  })
+  assert.deepEqual(planAutoPlanRuns(h2.state), [])
+  h2.apply('objective.created', { id: 'objective_2', title: 'Second goal', brief: '', risk: 'low' })
+  assert.deepEqual(planAutoPlanRuns(h2.state), [])
+  h2.apply('seat.bound', {
+    seatId: 'seat_coord_2',
+    sessionId: 'session_coord_2',
+    label: 'Coordinator 2',
+    roles: ['coordinator'],
+    capacity: { maxRuns: 1 },
+  })
+  assert.deepEqual(planAutoPlanRuns(h2.state), [{ objectiveId: 'objective_2', seatId: 'seat_coord_2' }])
+  assert.deepEqual(replayProject(h2.events), h2.state)
+})
+
+test('a plan run accepts a coordinator plan and settles after the same command batch', () => {
+  const h = new Harness()
+  h.apply('seat.bound', {
+    seatId: 'seat_coord',
+    sessionId: 'session_coord',
+    label: 'Coordinator',
+    roles: ['coordinator'],
+    capacity: { maxRuns: 1 },
+  })
+  h.apply('plan.requested', {
+    objectiveId: 'objective_1',
+    planRunId: 'plan_run_1',
+    seatId: 'seat_coord',
+  })
+  assert.equal(h.state.runs.plan_run_1.kind, 'plan')
+  assert.equal(h.state.runs.plan_run_1.workItemId, null)
+  assert.equal(h.state.runs.plan_run_1.objectiveId, 'objective_1')
+  assert.equal(h.state.runs.plan_run_1.state, 'queued')
+  throwsCode(
+    () => h.apply('plan.requested', {
+      objectiveId: 'objective_1',
+      planRunId: 'plan_run_2',
+      seatId: 'seat_coord',
+    }),
+    'invalid_transition',
+  )
+  h.apply('run.dispatching', { runId: 'plan_run_1' })
+  h.apply('run.delivered', { runId: 'plan_run_1', deliveryId: 'effect_deliver_plan_run_1' })
+  h.apply('run.activated', { runId: 'plan_run_1' })
+
+  h.apply('plan.accepted', {
+    planRunId: 'plan_run_1',
+    planId: 'plan_1',
+    objectiveId: 'objective_1',
+    items: [planItem('a', { requiredRole: 'backend', workItemId: 'wi_a' })],
+  }, { actor: { kind: 'agent', id: 'session_coord' } })
+  assert.equal(h.state.runs.plan_run_1.state, 'reported')
+  assert.equal(h.state.runs.plan_run_1.planId, 'plan_1')
+  assert.equal(h.state.plans.plan_1.objectiveId, 'objective_1')
+  assert.equal(h.state.workItems.wi_a.title, 'Work a')
+  assert.equal(h.state.workItems.wi_a.state, 'ready')
+
+  h.apply('run.settled', { runId: 'plan_run_1' })
+  assert.equal(h.state.runs.plan_run_1.state, 'settled')
+  assertProjectInvariants(h.state)
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('rejected plans count revisions, fail at the limit and allow an explicit retry', () => {
+  const h = new Harness()
+  h.apply('seat.bound', {
+    seatId: 'seat_coord',
+    sessionId: 'session_coord',
+    label: 'Coordinator',
+    roles: ['coordinator'],
+    capacity: { maxRuns: 1 },
+  })
+  h.apply('plan.requested', {
+    objectiveId: 'objective_1',
+    planRunId: 'plan_run_1',
+    seatId: 'seat_coord',
+  })
+  h.apply('run.dispatching', { runId: 'plan_run_1' })
+  h.apply('run.delivered', { runId: 'plan_run_1', deliveryId: 'effect_deliver_plan_run_1' })
+  h.apply('run.activated', { runId: 'plan_run_1' })
+  const issues = [{ path: 'items[0].acceptanceCriteria', code: 'empty_acceptance_criteria', message: '至少一条验收标准' }]
+  for (let attempt = 1; attempt < PLAN_LIMITS.maxRevisions; attempt += 1) {
+    h.apply('plan.rejected', { planRunId: 'plan_run_1', issues }, { actor: { kind: 'agent', id: 'session_coord' } })
+    assert.equal(h.state.runs.plan_run_1.state, 'active')
+    assert.equal(h.state.runs.plan_run_1.planRejections, attempt)
+  }
+  h.apply('plan.rejected', { planRunId: 'plan_run_1', issues }, { actor: { kind: 'agent', id: 'session_coord' } })
+  assert.equal(h.state.runs.plan_run_1.state, 'failed')
+  assert.equal(h.state.runs.plan_run_1.error.code, 'plan_revisions_exhausted')
+  assert.equal(h.state.runs.plan_run_1.planRejections, PLAN_LIMITS.maxRevisions)
+  assert.deepEqual(planAutoPlanRuns(h.state), [])
+
+  // The owner retry succeeds after the failed run, without a seatId, by
+  // selecting the available coordinator deterministically.
+  h.apply('plan.requested', {
+    objectiveId: 'objective_1',
+    planRunId: 'plan_run_2',
+  })
+  assert.equal(h.state.runs.plan_run_2.state, 'queued')
+  assert.equal(h.state.runs.plan_run_2.attemptNo, 2)
+  assert.equal(h.state.runs.plan_run_2.seatId, 'seat_coord')
+  assertProjectInvariants(h.state)
   assert.deepEqual(replayProject(h.events), h.state)
 })

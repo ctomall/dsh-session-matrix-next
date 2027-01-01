@@ -10,7 +10,9 @@ const EVENT_TITLES = Object.freeze({
   'project.resumed': '自动推进已恢复',
   'policy.updated': '调度策略已更新',
   'objective.created': '目标已创建',
+  'plan.requested': '协调者开始规划',
   'plan.accepted': '计划已接受',
+  'plan.rejected': '计划被拒绝',
   'seat.bound': '席位已绑定',
   'seat.rolesUpdated': '席位已更新',
   'workItem.created': '工作项已创建',
@@ -123,7 +125,7 @@ function runLabel(run) {
 
 function normalizeRunId(event) {
   const payload = event?.payload ?? {}
-  for (const key of ['runId', 'reviewRunId']) {
+  for (const key of ['runId', 'reviewRunId', 'planRunId']) {
     const value = payload[key]
     if (typeof value === 'string' && value.length > 0) return value
   }
@@ -163,6 +165,17 @@ export function resolveEventWorkItemId(snapshot, event) {
   return null
 }
 
+function resolveEventObjectiveId(snapshot, event) {
+  const payload = event?.payload ?? {}
+  if (typeof payload.objectiveId === 'string' && payload.objectiveId.length > 0) return payload.objectiveId
+  if (event?.type === 'objective.created' && typeof payload.id === 'string' && payload.id.length > 0) return payload.id
+  if (typeof event?.type === 'string' && event.type.startsWith('plan.')) {
+    const run = runFor(snapshot, normalizeRunId(event))
+    if (typeof run?.objectiveId === 'string' && run.objectiveId.length > 0) return run.objectiveId
+  }
+  return null
+}
+
 function summarizeEvent(snapshot, event) {
   const type = String(event?.type ?? '')
   const payload = event?.payload ?? {}
@@ -191,9 +204,21 @@ function summarizeEvent(snapshot, event) {
       return '调度、评审、重试、SLA、预算或门禁策略已更新'
     case 'objective.created':
       return asText(payload.title)
+    case 'plan.requested': {
+      const objective = snapshot.objectives?.[payload.objectiveId]
+      const seat = seatLabel(snapshot, payload.seatId)
+      return [objective?.title ?? '', seat ? '协调者 ' + seat : '等待协调者']
+        .filter(Boolean).join(' · ')
+    }
     case 'plan.accepted': {
       const count = Array.isArray(payload.items) ? payload.items.length : 0
       return count > 0 ? '计划包含 ' + count + ' 个工作项' : '计划已通过校验'
+    }
+    case 'plan.rejected': {
+      const issues = Array.isArray(payload.issues) ? payload.issues : []
+      const first = issues[0]?.message
+      return ['计划校验未通过', issues.length > 0 ? issues.length + ' 项问题' : '', asText(first) ? truncate(asText(first), 120) : '']
+        .filter(Boolean).join(' · ')
     }
     case 'seat.bound':
       return [asText(payload.label), Array.isArray(payload.roles) ? '角色 ' + payload.roles.join(', ') : '']
@@ -299,6 +324,7 @@ export function describeTimelineEvent(snapshot, event) {
     title: EVENT_TITLES[type] ?? type,
     summary: summarizeEvent(snapshot, event),
     workItemId: resolveEventWorkItemId(snapshot, event),
+    objectiveId: resolveEventObjectiveId(snapshot, event),
     runId,
     exceptionKind: type.startsWith('exception.') && typeof payload.kind === 'string' ? payload.kind : null,
   }

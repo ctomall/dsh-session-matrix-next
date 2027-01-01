@@ -29,6 +29,8 @@ const CORE_CONFLICT_CODES = new Set([
   'session_bound_elsewhere',
   'session_conflict',
   'project_name_conflict',
+  'no_plan_seat',
+  'plan_already_exists',
 ])
 
 const CORE_BAD_REQUEST_CODES = new Set([

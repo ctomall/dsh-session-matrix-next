@@ -2,7 +2,7 @@
 
 验证时间：2027-01-01（Asia/Shanghai，UTC+8）。  
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。  
-验证范围：按 `原型图-v3`（工作台）、`原型图-v4`（目标流程）、`原型图-v5`（成员卡与成员工作抽屉）、`原型图-v6`（设置页与新增约束抽屉）重做此前自行设计的页面，并保持既有 M0–M3 功能。
+验证范围：按 `原型图-v3`（工作台）、`原型图-v4`（目标流程）、`原型图-v5`（成员卡与成员工作抽屉）、`原型图-v6`（设置页与新增约束抽屉）重做此前自行设计的页面，并保持既有 M0–M3 功能；后续补充验证协调者自动规划失败与重试界面。
 
 ## 为什么之前有页面没按原型
 
@@ -23,23 +23,26 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - **设置（v6 补充）**：项目规约的“新增约束/编辑约束”从页面底部内联表单改为右侧抽屉（手机为底部 Sheet 样式），保留原有的 `deny / require / gate / guideline` 字段与校验；没有新增原型不支持的流程。
 - **会话与成员策略 / 换新会话继续（任务 36）**：策略新增 `sessions{autoCreateSeats, rotationMode, contextHighWaterPercent, allowReplacement}` 并在设置-策略页显示；ProjectHub 在策略允许且角色缺人时自动创建普通会话并绑定为席位（`autoCreateSeats`，单测覆盖）。团队席位详情提供手动“换新会话继续”：仅在无活动 Run 时通过真实 DSH `sessionController.create` 创建新会话，切换席位绑定、递增 `bindingEpoch`，旧会话写入 `sessionHistory`（含约束版本、待处理工作项数量与 ID 摘要），目录移除旧绑定；新会话不继承旧对话，后续工作单继续携带结构化上下文。自动轮换由 `ProjectHub.rotateAutomaticSeats` 与每 runtime 1.5s 的 `SessionRotationWorker` 执行：`perWorkItem` 通过 `sessionWorkItemId` 限制会话复用并在不同待处理工作项出现时轮换，`perPhase` 在当前会话运行进入终态且席位空闲后轮换，上下文高水位根据预算采样的席位压力在空闲时触发并清零旧压力；自动分派/评审在需要轮换时跳过该席位，在途 Run 不迁移；暂停或只读项目不自动轮换。
 - **约束作用域与文档预览**：`scope` 扩展为 `roles / taskTypes / paths / actions`；`taskTypes` 按工作项的可选 `taskType`（新增于工作项/计划项/工作单）过滤门禁、工作单与评审快照；`paths / actions` 仅用于 `deny` 工具守卫，按可观察工具名和路径参数匹配；约束抽屉新增作用域输入、生效预览，以及 guideline 的文档 path/hash 预览。
+- **协调者自动规划与失败重试**：目标页新增“规划状态”卡（`data-plan-status`）。当目标没有工作项时，显示协调者拆解中、等待协调者席位、自动推进已暂停、规划失败或等待规划；规划失败展示 `issues`，并提供“重试规划”按钮调用 owner 的 `plan.retry` 新建计划 Run。协调者使用 `matrix_plan` 成功提交计划的真实 DSH 路径由 M1-8 的 `coordinator-plan` 场景验证（见 [VERIFICATION-M1-8.md](VERIFICATION-M1-8.md)）。
 - 本轮仅新增一个只读聚合接口 `GET /core/workbench-all` 及其项目级计数读取，用于工作台“全部项目”；不改变权限、不新增存储域，所有写命令仍需先进入具体项目。
 
 ## 真实 DSH 验证方法
 
 - 隔离临时 `DSH_HOME`，隔离 profile `next-proto`，用 `link:/data/会话矩阵插件/dsh-session-matrix-next` 安装当前工作树；
-- Owner API 在默认项目写入：2 个目标（`ERP-12 发布验收`、`导出与备份复核`）、6 个工作项（基础任务 + 4 个并行依赖项 + 高风险门禁）、5 个席位；
+- Owner API 在默认项目写入：2 个目标（`ERP-12 发布验收`、`导出与备份复核`）、7 个工作项（基础任务 + 4 个并行依赖项 + 高风险门禁 + 第二目标的待安排项）、5 个席位（协调者席位在目标与工作项写入后才绑定，避免自动规划）；
 - 另创建第二个项目“备份复核”，写入 1 个席位、1 个目标、1 个工作项和一个执行前门禁约束，使聚合收件箱至少包含两个项目的异常；
+- 另创建第三个项目“自动轮换验证”，用于验证按工作项自动轮换；另创建第四个项目“规划验证”，写入一个假协调者席位和空目标，使 `objective.create` 自动启动计划 Run，并因假会话投递失败进入“规划未完成”状态；
 - 真实 Chromium（Playwright）以 1440×1000 与 390×844 打开真实 DSH 页面；
 - 在团队页对空闲席位点击“换新会话继续”并二次确认，核对真实新会话、`bindingEpoch`、旧会话历史与设置-策略页字段；
 - 另建项目验证按工作项自动轮换：空闲席位先关联工作项 A，取消后出现工作项 B；在手动分派模式下由真实 DSH 自动创建新会话，旧会话进入 `sessionHistory`，工作项 B 不被自动分派（避免触发模型调用）；
 - 在设置-项目规约抽屉中通过真实 UI 添加一个带 `taskTypes` 和 `docRef{path,hash}` 的 guideline，并核对 API 返回的约束与列表展示；
+- 在规划验证项目的目标页确认“规划未完成”与“重试规划”入口，点击重试后核对 API 出现第二个计划 Run；
 - 验证数据使用假 `sessionId`，因此 Outbox 无法把工作单投递给真实会话，页面会出现“运行不可重试”异常；第二个项目的门禁是真实业务异常；这些是测试数据产生的状态，不是页面错误；
-- 页面无 pageerror、console error。
+- 页面无 pageerror；本次运行记录到 1 次浏览器 409 `stale_revision`（后台预算采样推进了默认项目 revision，UI 按既有 stale revision 逻辑自动重试并保存成功），证据中的 `consoleErrors` 保留该条便于检查。
 
-## 检查结果（26/26）
+## 检查结果（28/28）
 
-1. 原型验证数据已写入：默认项目 2 个目标、6 个工作项、5 个席位；
+1. 原型验证数据已写入：默认项目 2 个目标、7 个工作项、5 个席位；
 2. 全部项目聚合接口返回项目计数与带项目标签的收件箱；
 3. 按工作项自动轮换：空闲席位在出现不同工作项时由真实 DSH 创建新会话，旧会话进入历史，工作项不自动分派；
 4. 一级页签为 `工作台 / 目标 / 团队 / 设置`；
@@ -62,11 +65,13 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 21. v6 项目规约新增约束使用抽屉；
 22. 约束抽屉扩展作用域（任务类型、deny 的动作/路径）并显示生效预览与文档 path/hash；
 23. 约束任务类型与文档引用保存后在项目规约中可见；
-24. 390px 工作台无横向溢出、四个页签保留、仅显示前 4 个 KPI、隐藏右侧数据列；
-25. 390px 目标流程无横向溢出；
-26. 页面无 pageerror。
+24. 规划失败的目标显示“规划未完成”与“重试规划”入口；
+25. 规划失败后点击重试生成新的计划 Run；
+26. 390px 工作台无横向溢出、四个页签保留、仅显示前 4 个 KPI、隐藏右侧数据列；
+27. 390px 目标流程无横向溢出；
+28. 页面无 pageerror。
 
-`pnpm test` 为 190 项通过；`pnpm run check` 通过。证据见 [proto-alignment-evidence.json](../tests-e2e/proto-alignment/evidence/proto-alignment-evidence.json)，脚本说明见 [tests-e2e/proto-alignment/README.md](../tests-e2e/proto-alignment/README.md)。
+`pnpm test` 为 198 项通过；`pnpm run check` 通过。证据见 [proto-alignment-evidence.json](../tests-e2e/proto-alignment/evidence/proto-alignment-evidence.json)，脚本说明见 [tests-e2e/proto-alignment/README.md](../tests-e2e/proto-alignment/README.md)。
 
 ## 截图
 
@@ -102,6 +107,10 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 
 ![全部项目处理进入对应项目](proto-all-projects-processing.png)
 
+协调者规划失败与重试：
+
+![规划失败与重试](proto-plan-failed-desktop.png)
+
 ## 与原型仍有差异的地方
 
 - **工作项详情页**：是可返回的页内子视图，不写 URL/深链；决策仍在工作台收件箱完成，详情页本身不直接批准/驳回。依赖项可点击跳到相邻工作项；返回时保留当前目标，但会回到流程视图（任务树视图状态不保留）。
@@ -110,6 +119,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 - **团队与轮换**：选择会话抽屉、筛选、席位详情、手动“换新会话继续”和自动轮换均已实现（无活动 Run 且未隔离的席位才会换新；旧会话进入 sessionHistory，目录更新；在途 Run 不迁移）；仍未实现解绑、独立的新建会话入口、显式阶段字段（`perPhase` 以运行/尝试边界近似）、新会话标题/角色提示；创建失败时可能留下未绑定会话（无删除 API）；会话列表只标出“已在本项目绑定”，无法显示绑定到其他项目的会话（缺少跨项目绑定目录查询）；没有可选普通会话时抽屉显示空态。
 - **v6 设置**：策略页已显示会话与成员字段且非手动轮换选项可用；`autoCreateSeats` 已接入 ProjectHub（真实 DSH 未启用该流程，以避免自动分派触发模型调用）；自动轮换要求 `allowReplacement` 为真且轮换模式非 manual，项目暂停或只读时不自动轮换；上下文高水位与预算 `budgets.contextHighWaterPercent` 是两个阈值，预算自动暂停优先时需 owner 恢复后再轮换；自动创建的新会话使用默认 DSH 标题/预设。约束抽屉已支持角色/任务类型作用域、deny 的动作/路径作用域、生效预览和 guideline 文档 path/hash 预览，但路径/动作只作用于工具守卫，不能为 gate/require/guideline 提供路径或动作匹配；任务类型需要工作项显式填写 `taskType`，未填写时不会命中带 `taskTypes` 的约束；没有实现 `docRef` 文档内容读取或自动哈希校验。
 - **全部项目**：工作台项目选择器新增“全部项目”，只读聚合各项目的项目计数、状态计数和最近 20 条开放异常，收件箱条目带项目标签，处理时进入对应项目的收件箱抽屉；目标、团队、设置仍要求选定单个项目。默认范围仍为最近项目，未改为设计稿建议的默认“全部项目”；聚合视图没有工作项分页、单项目自动引擎/席位明细和“今日自动动作/Token 预算”，这些仍留在单项目视图。
-- 历史 M3-4/M3-5/M3-6 的 e2e 脚本已更新到四页签/新工作台选择器并用当前 main 重跑通过（M3-4 29/29、M3-5 21/21、M3-6 22/22）；原型对齐仍由 `tests-e2e/proto-alignment/run.mjs` 单独验证 26/26。
+- **协调者规划**：`objective.create` 仅在存在具备 `plan` 能力的协调者席位、目标没有工作项、没有已接受计划且没有历史计划 Run 时自动启动计划 Run；目标已有工作项或没有协调者席位时仍需手动添加工作项。计划校验失败最多允许 3 次修订，超过后计划 Run 失败；失败后由 owner 点击“重试规划”创建新计划 Run。活动中的计划 Run 目前没有超时或 UI 取消入口，且不会自动重试；计划 Run 计入项目和席位并发。`matrix_plan` 的真实成功路径由 M1-8 `coordinator-plan` 验证，本脚本只验证失败与重试 UI。
+- 历史 M3-4/M3-5/M3-6 的 e2e 脚本已更新到四页签/新工作台选择器并用当前 main 重跑通过（M3-4 29/29、M3-5 21/21、M3-6 22/22）；原型对齐仍由 `tests-e2e/proto-alignment/run.mjs` 单独验证 28/28。
 
-这些差异主要是功能/数据模型尚未支持的部分，不是再次自造版式。面板任务 33–40 与 Timeline 的 `proto-remaining` 子任务已全部完成。最终验证：原型对齐 26/26、M3-4 29/29、M3-5 21/21、M3-6 22/22 全部通过；`pnpm test` 190 项通过、`pnpm run check` 通过；未创建新 Release，生产 profile 未改动。
+这些差异主要是功能/数据模型尚未支持的部分，不是再次自造版式。面板任务 33–40 与 Timeline 的 `proto-remaining` 子任务已全部完成；后续目标“完整方案未达标项补齐”的“协调者自动拆解”任务也已完成。最终验证：原型对齐 28/28、M3-4 29/29、M3-5 21/21、M3-6 22/22 全部通过；`pnpm test` 198 项通过、`pnpm run check` 通过；未创建新 Release，生产 profile 未改动。

@@ -41,7 +41,8 @@ function findLatestWorkOrder(messages) {
     const message = messages[index]
     if (message?.role !== 'user') continue
     const text = textOf(message.content)
-    if (!text.includes('[Session Matrix 工作单]')) continue
+    const isPlanOrder = text.includes('[Session Matrix 计划工作单]')
+    if (!text.includes('[Session Matrix 工作单]') && !isPlanOrder) continue
     const match = (pattern) => {
       const result = text.match(pattern)
       return result ? result[1].trim() : null
@@ -54,7 +55,9 @@ function findLatestWorkOrder(messages) {
       kind: match(/^kind:\s*(\S+)/m),
       expectedTool: match(/^expectedTool:\s*(\S+)/m),
       workItemId: match(/^workItemId:\s*(\S+)/m),
-      title: match(/^title:\s*(.+)$/m),
+      objectiveId: match(/^objectiveId:\s*(\S+)/m),
+      title: match(/^title:\s*(.+)$/m) ?? match(/^objectiveTitle:\s*(.+)$/m),
+      isPlanOrder,
     }
   }
   return null
@@ -119,8 +122,10 @@ function decisionFor(body) {
   const results = toolResultsIn(messages)
   const finalCalls = calls.filter(call => (
     call.name === finalTool
-    && call.args?.runId === workOrder.runId
-    && (finalTool !== 'matrix_work' || call.args?.action === 'report')
+    && (finalTool === 'matrix_plan'
+      ? call.args?.planRunId === workOrder.runId && call.args?.objectiveId === workOrder.objectiveId
+      : call.args?.runId === workOrder.runId
+        && (finalTool !== 'matrix_work' || call.args?.action === 'report'))
   ))
   if (finalCalls.some(call => isSuccessfulToolResult(results.get(call.id), workOrder.runId))) {
     return { kind: 'text', text: 'Scripted model: the result is already recorded.' }
@@ -136,6 +141,27 @@ function decisionFor(body) {
       final: false,
       tool: 'matrix_work',
       args: { action: 'read', runId: workOrder.runId },
+      workOrder,
+    }
+  }
+  if (finalTool === 'matrix_plan') {
+    return {
+      kind: 'tool',
+      final: true,
+      tool: 'matrix_plan',
+      args: {
+        planRunId: workOrder.runId,
+        objectiveId: workOrder.objectiveId,
+        items: [{
+          key: 'scripted-plan-item',
+          title: 'Implement ' + (workOrder.title ?? 'the objective'),
+          brief: 'Created by the scripted coordinator through matrix_plan.',
+          acceptanceCriteria: ['scripted plan item is created'],
+          requiredRole: 'backend',
+          dependencies: [],
+          risk: 'low',
+        }],
+      },
       workOrder,
     }
   }

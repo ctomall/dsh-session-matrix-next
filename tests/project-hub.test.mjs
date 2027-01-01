@@ -771,3 +771,65 @@ test('project creation enforces name, field and count limits and compensates fai
   assert.equal((await hub.listProjects()).projects.length, 2)
   await hub.close()
 })
+
+test('agent plan submission routes to the project bound to the coordinator session', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  try {
+    const created = await hub.createProject({ name: '规划路由', rootPath: '/tmp/plan-route' })
+    const projectId = created.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    await command(hub, projectId, 'seat.bind', {
+      sessionId: 'session_plan_coord',
+      label: 'Coordinator',
+      roles: ['coordinator'],
+      capacity: { maxRuns: 1 },
+    })
+    const objective = await command(hub, projectId, 'objective.create', {
+      title: 'Plan route goal',
+      brief: '',
+      risk: 'low',
+    })
+    const planned = objective.result.data.autoPlanRuns?.[0]
+    assert.ok(planned)
+    const runtime = hub.runtimes.get(projectId)
+    await runtime.core.submitInternal({
+      type: 'run.dispatching',
+      operationId: 'plan_route_dispatch_' + planned.planRunId,
+      payload: { runId: planned.planRunId },
+    })
+    await runtime.core.submitInternal({
+      type: 'run.delivered',
+      operationId: 'plan_route_deliver_' + planned.planRunId,
+      payload: { runId: planned.planRunId, deliveryId: 'effect_deliver_' + planned.planRunId },
+    })
+    const input = {
+      planRunId: planned.planRunId,
+      objectiveId: objective.result.data.objectiveId,
+      items: [{
+        key: 'routed',
+        title: 'Routed item',
+        brief: '',
+        acceptanceCriteria: ['routed acceptance'],
+        requiredRole: null,
+        requiredCapabilities: [],
+        dependencies: [],
+        risk: 'low',
+      }],
+    }
+    const result = await hub.agentPlanSubmit('session_plan_coord', input)
+    assert.equal(result.ok, true)
+    assert.equal(result.runState, 'settled')
+    const boot = await hub.bootstrap({ projectId })
+    const plan = boot.snapshot.plans[result.planId]
+    assert.equal(plan.objectiveId, input.objectiveId)
+    assert.equal(boot.snapshot.runs[planned.planRunId].state, 'settled')
+    await assert.rejects(
+      () => hub.agentPlanSubmit('session_unbound', input),
+      error => error.code === 'seat_not_bound',
+    )
+  } finally {
+    await hub.close()
+  }
+})

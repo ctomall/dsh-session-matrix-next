@@ -1005,4 +1005,9 @@ export class ProjectHub {
     const runtime = this.runtimeForSession(sessionId, { strict: true })
     return runtime.core.agentReview(sessionId, input)
   }
+
+  async agentPlanSubmit(sessionId, input) {
+    const runtime = this.runtimeForSession(sessionId, { strict: true })
+    return runtime.core.agentPlanSubmit(sessionId, input)
+  }
 }

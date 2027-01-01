@@ -14,6 +14,7 @@ const MODEL = process.env.SMN_M18_MODEL || 'scripted-model'
 const CRASH_MODE = process.env.SMN_M18_CRASH_MODE || 'none'
 const EXEC_SESSION = process.env.SMN_M18_EXEC_SESSION || 'session-smn-m18-exec'
 const REVIEW_SESSION = process.env.SMN_M18_REVIEW_SESSION || 'session-smn-m18-review'
+const COORD_SESSION = process.env.SMN_M18_COORD_SESSION || 'session-smn-m18-coord'
 
 for (const path of [LOG_PATH, STATE_PATH, SESSIONS_FILE, AUDIT_FILE]) {
   mkdirSync(dirname(path), { recursive: true })
@@ -49,7 +50,12 @@ async function createAndSelect(ctx) {
     cwd: WORKDIR,
     agentPreset: 'standard',
   })
-  log({ phase: 'created', exec, review })
+  const coord = await ctx.sessionController.create({
+    sessionId: COORD_SESSION,
+    cwd: WORKDIR,
+    agentPreset: 'standard',
+  })
+  log({ phase: 'created', exec, review, coord })
   let selected = null
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
@@ -63,7 +69,12 @@ async function createAndSelect(ctx) {
         provider: PROVIDER,
         model: MODEL,
       })
-      selected = { execSelection, reviewSelection }
+      const coordSelection = await ctx.sessionController.selectModel({
+        sessionId: coord.sessionId,
+        provider: PROVIDER,
+        model: MODEL,
+      })
+      selected = { execSelection, reviewSelection, coordSelection }
       break
     } catch (error) {
       log({
@@ -80,6 +91,7 @@ async function createAndSelect(ctx) {
   const result = {
     exec: exec.sessionId,
     review: review.sessionId,
+    coord: coord.sessionId,
     provider: PROVIDER,
     model: MODEL,
     selectedAt: new Date().toISOString(),
@@ -148,6 +160,7 @@ function toolCallKey(event) {
     try { action = JSON.parse(event.data.arguments)?.action ?? null } catch {}
     if (typeof action === 'string') return 'matrix_work:' + action
   }
+  if (name === 'matrix_plan') return 'matrix_plan'
   if (name === 'matrix_review') return 'matrix_review'
   return null
 }
@@ -155,7 +168,8 @@ function toolCallKey(event) {
 function parseRunId(raw) {
   try {
     const args = JSON.parse(raw)
-    return typeof args?.runId === 'string' ? args.runId : null
+    if (typeof args?.runId === 'string') return args.runId
+    return typeof args?.planRunId === 'string' ? args.planRunId : null
   } catch {
     return null
   }
@@ -233,7 +247,8 @@ function startAudit(ctx, sessions) {
     running = true
     try {
       const sessionsAudit = {}
-      for (const [role, sessionId] of Object.entries({ exec: sessions.exec, review: sessions.review })) {
+      for (const [role, sessionId] of Object.entries({ exec: sessions.exec, review: sessions.review, coord: sessions.coord })) {
+        if (typeof sessionId !== 'string' || sessionId.length === 0) continue
         sessionsAudit[role] = { sessionId, ...(await auditSession(ctx, sessionId)) }
       }
       writeFileSync(

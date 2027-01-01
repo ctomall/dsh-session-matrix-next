@@ -282,7 +282,6 @@ async function seed(api) {
     { sessionId: 'proto-session-backend-2', label: '后端 2', roles: ['backend'] },
     { sessionId: 'proto-session-frontend', label: '前端 1', roles: ['frontend'] },
     { sessionId: 'proto-session-review', label: '审查席', roles: ['review'] },
-    { sessionId: 'proto-session-coordinator', label: '协调者', roles: ['coordinator'] },
   ]) {
     await api.command('seat.bind', 'proto-seat-' + seat.sessionId, {
       sessionId: seat.sessionId,
@@ -340,10 +339,29 @@ async function seed(api) {
     risk: 'high',
     requiresApproval: true,
   })
-  await api.command('objective.create', 'proto-objective-2', {
+  const objective2 = await api.command('objective.create', 'proto-objective-2', {
     title: '导出与备份复核',
     brief: '第二个目标，用于目标列表',
     risk: 'low',
+  })
+  await api.command('workItem.create', 'proto-item-export', {
+    objectiveId: objective2.data.objectiveId,
+    title: '导出与备份清单',
+    brief: '',
+    acceptanceCriteria: ['导出与备份清单完整'],
+    requiredRole: 'member',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  })
+  // Bind the coordinator last so the two existing objectives already have
+  // work items and do not start unnecessary plan runs in this model-free run.
+  await api.command('seat.bind', 'proto-seat-proto-session-coordinator', {
+    sessionId: 'proto-session-coordinator',
+    label: '协调者',
+    roles: ['coordinator'],
+    capacity: { maxRuns: 1 },
   })
   const boot = await api.request('/core/bootstrap')
   const seats = Object.values(boot.snapshot.seats ?? {})
@@ -481,6 +499,43 @@ async function verifyAutomaticRotation(api) {
   }
 }
 
+async function seedPlanProject(api) {
+  const name = '规划验证'
+  const created = await api.request('/projects', {
+    method: 'POST',
+    body: { name, rootPath: join(workDir, 'plan-project') },
+  })
+  const projectId = created.project.id
+  await api.command('policy.update', 'proto-plan-policy', { assignment: { mode: 'manual' } }, projectId)
+  await api.command('seat.bind', 'proto-plan-seat', {
+    sessionId: 'proto-session-plan-missing',
+    label: '规划协调者',
+    roles: ['coordinator'],
+    capacity: { maxRuns: 1 },
+  }, projectId)
+  const title = '自动拆解验证'
+  const objective = await api.command('objective.create', 'proto-plan-objective', {
+    title,
+    brief: '验证规划失败与重试界面',
+    risk: 'low',
+  }, projectId)
+  const planned = objective.data.autoPlanRuns?.[0] ?? null
+  if (!planned) throw new Error('规划验证项目没有自动启动计划运行')
+  const failedRun = await waitFor('规划验证计划运行因假会话失败', async () => {
+    const boot = await api.request('/core/bootstrap', { projectId })
+    const run = boot.snapshot.runs?.[planned.planRunId]
+    if (!run || run.state !== 'failed') return null
+    return run
+  }, 60000, 300)
+  return {
+    projectId,
+    objectiveId: objective.data.objectiveId,
+    planRunId: planned.planRunId,
+    title,
+    failedCode: failedRun.error?.code ?? null,
+  }
+}
+
 async function main() {
   evidence = {
     startedAt: new Date().toISOString(),
@@ -509,7 +564,7 @@ async function main() {
   const api = new OwnerApi(origin, cookie)
   const seeded = await seed(api)
   evidence.stages.seed = seeded
-  check('原型验证数据已写入：目标/工作项/席位', seeded.itemCount === 6 && seeded.seatCount === 5, seeded)
+  check('原型验证数据已写入：目标/工作项/席位', seeded.itemCount === 7 && seeded.seatCount === 5, seeded)
   const secondProject = await seedSecondProject(api)
   let allProjectsApi = null
   try {
@@ -544,6 +599,8 @@ async function main() {
     && autoRotation.seat.sessionHistory[0].reason === 'per_work_item'
     && autoRotation.secondItem?.state === 'ready'
     && (autoRotation.secondItem?.assigneeSeatId ?? null) === null, autoRotation)
+  const planProject = await seedPlanProject(api)
+  evidence.stages.planProject = planProject
   const boot = await api.request('/core/bootstrap')
   evidence.stages.seededState = {
     objectives: Object.values(boot.snapshot.objectives ?? {}).map(objective => objective.title),
@@ -764,6 +821,31 @@ async function main() {
       && constraintListText.includes('任务类型 deploy')
       && constraintListText.includes('文档 AGENTS.md'), { savedConstraint })
 
+    await projectSelect.selectOption(planProject.projectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, planProject.projectId, { timeout: 30000 })
+    await page.getByRole('tab', { name: '目标', exact: true }).click()
+    await page.waitForSelector('.smn-v3-goal-list, .smn-v3-flow', { timeout: 30000 })
+    if (await page.locator('.smn-v3-goal-row-title').filter({ hasText: planProject.title }).count() > 0) {
+      await page.locator('.smn-v3-goal-row-title').filter({ hasText: planProject.title }).first().click()
+    }
+    await page.waitForSelector('[data-plan-status="failed"]', { timeout: 30000 })
+    const planFailedCard = page.locator('[data-plan-status="failed"]')
+    const planFailedText = await planFailedCard.innerText()
+    check('规划失败的目标显示失败状态与重试规划入口', planFailedText.includes('规划未完成')
+      && await planFailedCard.getByRole('button', { name: '重试规划', exact: true }).count() === 1, planFailedText)
+    await screenshot(page, 'proto-plan-failed-desktop.png')
+    await planFailedCard.getByRole('button', { name: '重试规划', exact: true }).click()
+    const retriedRuns = await waitFor('规划重试创建新的计划运行', async () => {
+      const retryBoot = await api.request('/core/bootstrap', { projectId: planProject.projectId })
+      const runs = Object.values(retryBoot.snapshot.runs ?? {})
+        .filter(run => run.kind === 'plan' && run.objectiveId === planProject.objectiveId)
+      return runs.length >= 2 ? runs : null
+    }, 30000, 300)
+    check('规划失败后可重试并生成新的计划运行', retriedRuns.length >= 2, {
+      runs: retriedRuns.map(run => ({ id: run.id, state: run.state, attemptNo: run.attemptNo })),
+    })
+    await projectSelect.selectOption(seeded.defaultProjectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, seeded.defaultProjectId, { timeout: 30000 })
     await page.getByRole('tab', { name: '工作台', exact: true }).click()
     await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
     await page.setViewportSize({ width: 390, height: 844 })

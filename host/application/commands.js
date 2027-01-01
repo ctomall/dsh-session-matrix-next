@@ -113,6 +113,53 @@ const COMMANDS = {
           planId,
           objectiveId: payload.objectiveId ?? null,
           items: resultItems,
+          planRunId: payload.planRunId ?? null,
+        },
+      }
+    },
+  },
+  'plan.retry': {
+    eventType: 'plan.requested',
+    prepare(payload) {
+      const input = requireObject(payload, 'plan.retry 参数')
+      for (const field of Object.keys(input)) {
+        if (field !== 'objectiveId' && field !== 'seatId') {
+          throw new CommandError('invalid_command', 'plan.retry 只接受 objectiveId 与 seatId 字段。')
+        }
+      }
+      if (typeof input.objectiveId !== 'string' || input.objectiveId.trim().length === 0) {
+        throw new CommandError('invalid_command', 'plan.retry 需要非空的 objectiveId。')
+      }
+      const planRunId = generateId('planRun')
+      return {
+        payload: {
+          objectiveId: input.objectiveId,
+          planRunId,
+          ...(input.seatId === undefined ? {} : { seatId: input.seatId }),
+        },
+        result: {
+          objectiveId: input.objectiveId,
+          planRunId,
+        },
+      }
+    },
+  },
+  'plan.reject': {
+    eventType: 'plan.rejected',
+    prepare(payload) {
+      const input = requireObject(payload, 'plan.reject 参数')
+      for (const field of Object.keys(input)) {
+        if (field !== 'planRunId' && field !== 'issues') {
+          throw new CommandError('invalid_command', 'plan.reject 只接受 planRunId 与 issues 字段。')
+        }
+      }
+      return {
+        payload: {
+          planRunId: input.planRunId ?? null,
+          issues: Array.isArray(input.issues) ? input.issues : [],
+        },
+        result: {
+          planRunId: input.planRunId ?? null,
         },
       }
     },

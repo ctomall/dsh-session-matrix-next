@@ -35,14 +35,14 @@
 
 目标：正常路径无人推进。周期为假设值，约 3–4 周。
 
-- [x] **M1-1 目标/计划提交与 schema 校验** — 新增 owner 命令 `plan.submit` 与单个 `plan.accepted` 领域事件；Host 生成计划与工作项 ID，按 key 解析计划内依赖，校验目标/角色/数量/验收标准/风险/未知字段/DAG 与保留键，坏计划返回 `invalid_plan` 与逐项 `details.issues`，不写事件、不消耗 `operationId`；HTTP 映射为 400。初始就绪仅由已存在且完成的工作项依赖决定。真实 DSH 隔离 profile 的 Owner API 冒烟验证了坏计划 400、修正计划 200、同操作重放 `replayed: true` 与落盘；`pnpm test` 当时共 49 项通过。协调者计划 Run、`matrix_plan` 工具与自动解锁仍在后续 M1 任务（自动分派已由 M1-2 完成）；记录见 `docs/VERIFICATION-M1-1.md`。
+- [x] **M1-1 目标/计划提交与 schema 校验** — 新增 owner 命令 `plan.submit` 与单个 `plan.accepted` 领域事件；Host 生成计划与工作项 ID，按 key 解析计划内依赖，校验目标/角色/数量/验收标准/风险/未知字段/DAG 与保留键，坏计划返回 `invalid_plan` 与逐项 `details.issues`，不写事件、不消耗 `operationId`；HTTP 映射为 400。初始就绪仅由已存在且完成的工作项依赖决定。真实 DSH 隔离 profile 的 Owner API 冒烟验证了坏计划 400、修正计划 200、同操作重放 `replayed: true` 与落盘；`pnpm test` 当时共 49 项通过。自动解锁已由 M1-6 完成；协调者计划 Run 与 `matrix_plan` 工具在 2027-01-01 的后续目标中补齐（见下文“完整方案未达标项补齐”）；记录见 `docs/VERIFICATION-M1-1.md`。
 - [x] **M1-2 角色能力与确定性自动分派** — 项目新增显式角色-能力目录（默认 `backend`、`frontend`、`qa`、`review`、`coordinator`、`member`）与持久 `policy.assignment.mode`（默认 `auto`，可切 `manual`）；新增 owner 命令 `project.update`（角色目录）、`policy.update`（分派模式）与 `seat.roles`（席位角色/容量）。`seat.bind` 与工作项校验角色/能力存在与组合可满足性；工作项新增 `requiredCapabilities`；执行分派要求 `execute` 能力、角色/能力匹配且容量未满，评审请求要求 `review` 能力与容量。ProjectActor 在每个命令基础事件后自动选择就绪工作项，把 `workItem.assigned` 与 `run.deliver` Outbox 追加到同一提交批次，回执返回 `autoAssignments`；排序为活跃运行数、历史执行次数、席位 ID 的确定性顺序。角色/席位更新会拒绝破坏在用席位、未完成工作项、已分派席位、评审能力或当前容量。工作台从角色目录读取角色选项、显示并切换分派模式、展示能力要求，并按能力/容量计算可手动分派的席位。`pnpm test` 当时共 61 项通过；真实 DSH 隔离 profile 冒烟验证了旧数据重放、角色目录更新、取消后自动分派、手动模式保持 ready、扩容后自动补齐与 UI 模式切换；记录见 `docs/VERIFICATION-M1-2.md`。Outbox 实际投递/回执已由 M1-3 完成；评审自动选择与依赖自动解锁仍在后续任务。
 - [x] **M1-3 持久 Outbox 投递、回执与对账** — CommitStore 支持在事件批次内原子更新 Outbox 效果，并支持不推进事件 revision 的仅 Outbox 清理；ProjectActor 从 `run.dispatching`/`run.delivered`/取消失败事件派生效果状态、attempts 与租约。运行记录新增 `deliveryId`、`messageId`、`receiptSeq`；`DshSessionAdapter` 通过 `sessionController.events` 分页扫描 DSH 历史，按稳定 `source.rpcId` 查找已投递消息。新增 `OutboxWorker`：插件启动时自动运行、卸载时停止；以 Actor 内部命令领取待投递运行，使用稳定 `requestId = smn-deliver:<effectId>` 调用 DSH prompt（mode `queue`），成功后写回投递回执与历史消息 ID；对 inflight 效果先查历史、找到则补记回执，未找到则同 requestId 重投；清理已取消/失败运行的旧效果；投递异常通过 `run.fail` 进入领域重试。工作单文本包含工作项/运行/投递标识、标题、截断说明、验收标准与角色/能力要求。`pnpm test` 共 72 项通过；真实 DSH 隔离 profile 启动后自动清理 2 条已取消运行的旧 pending 效果，并把 3 条排队运行投递为 delivered，记录真实 `messageId`/`receiptSeq`，工作台无待投递计数且无错误；记录见 `docs/VERIFICATION-M1-3.md`。Agent 开始执行/结构化汇报已由 M1-4 完成，独立评审已由 M1-5 完成；退避定时器与异常收件箱已由 M1-7 完成。
 - [x] **M1-4 结构化工作单/汇报与报告必填** — 工作单拆分为结构化 `buildWorkOrder` 载荷与文本投影，包含 runId、deliveryId、kind、标题、完整说明、验收标准、成果/预算/截止占位、`expectedToolProtocol` 与角色/能力；`matrix_work read` 返回完整工作单、工作项、运行与当前报告。新增 `matrix_work` Agent 工具（list/read/report）：身份由 `exec.agent.id` 反查绑定席位，只读写该席位自己的运行，不接受模型传入 projectId/seatId；新增按绑定席位安装/释放工具的 `SeatToolManager`，监听 Agent 创建/销毁与席位绑定/角色变更。报告 schema 要求 `done` 带非空摘要、至少 1 条 `artifacts`（相对项目路径，拒绝绝对路径与 `..`）与至少 1 条 `checks`（pass/fail/skipped），`blocked` 必填 `blockedReason`；同一 Run 的重复报告返回原回执，并发提交串行化。`matrix_work report` 先做领域预校验，再把 delivered 运行通过 Agent 身份提交 `run.activated`，随后提交 `run.reported` 并保存报告。M1-4 当时工作台显示运行“已汇报”、工作项“评审中”；M1-5 起报告提交后运行会自动结算，并创建独立评审 Run。`pnpm test` 共 81 项通过；真实 DSH 隔离 profile 验证了工具在绑定会话作用域注册、未绑定会话不可见、非法报告被拒绝、合法报告落盘与重复报告返回原回执；记录见 `docs/VERIFICATION-M1-4.md`。独立评审已由 M1-5 完成；模型自主调用工具的端到端已由 M1-8 完成。
 - [x] **M1-5 独立评审 Run 与评审结论** — 领域新增 `planAutoReviews()`，按 `review` 能力、执行席位独立性、容量、活跃负载与历史评审数确定性选择评审席位；Actor 自动结算所有 `reported` 运行，执行自动分派后为等待评审项自动创建 `review.requested` 与投递效果，回执返回 `autoSettled`/`autoReviews`。新增 `matrix_review` Agent 工具与 `CoreService.agentReview()`，身份来自绑定席位、仅接受自己的评审 Run；verdict schema 校验 `pass|fail`、`findings[]` 与 `severity`，重复评审返回原回执并串行化并发。评审工作单与 `matrix_work read` 带 `reportHistory`/`reviewHistory` 与 `latestReport`；返工执行工作单包含上次报告与失败发现。`pass` 完成工作项，`fail` 在 `policy.review.maxCycles` 内自动返工、耗尽后进入 `waiting_human`（`review_cycles_exhausted`）；返工执行 Run 的自动分派仍遵循 `assignment.mode`。工作台显示执行席位、评审席位、评审轮次与最近结论。`pnpm test` 共 90 项通过；真实 DSH 隔离 profile 在绑定评审席位时自动结算原 `reported` 运行并创建评审 Run，Worker 投递评审工作单，评审 Agent `matrix_work read` 读取 M1-4 报告与成果，`matrix_review` 提交 `pass` 后工作项完成、评审轮次 1，重复提交 `fail` 返回原回执；工作台显示 `M1-5 评审席`、“评审轮次 1”、“结论 通过”，无 console/page 错误；记录见 `docs/VERIFICATION-M1-5.md`。评审必审约束与逐项发现覆盖属于 M2-3；可配置评审策略 UI 已由 M2-1 完成；模型自主端到端已由 M1-8 完成。
 - [x] **M1-6 任务依赖与自动解锁** — 领域新增 `planDependencyUnlocks()`，按创建顺序返回依赖全部完成且仍为 `open`/等待依赖的工作项；`workItem.ready` 继续校验依赖满足性与执行审批（需审批项进入 `waiting_human` 门禁）。Actor 在每个命令的自动步骤中先自动结算 `reported` 运行，再解锁满足依赖的后继项，随后按 `assignment.mode` 自动分派并创建后继执行 Run 与 `run.deliver` 效果，回执返回 `autoUnlocked`；review pass、完成门禁批准等使前置项变为 `done` 的命令会在同一原子批次内解锁并立即分派（自动模式）。已取消/取代的前置项不视为完成，后继保持等待。WorkOrder 增加 `dependencies[]`（前置标题、状态、最新报告摘要与成果引用），后继 Agent 可通过 `matrix_work read` 获得；工作台显示依赖项标题。`pnpm test` 共 94 项通过；真实 DSH 隔离 profile 创建依赖 `Builder item 1` 的 `M1-6 后继项`，前置项报告并由评审通过后，同一 `matrix_review` 命令返回 `autoUnlocked` 与后继 `autoAssignments`，Worker 投递后继 Run，后继 `matrix_work read` 返回前置完成状态、报告摘要与成果引用，工作台显示依赖与分派状态且无错误；记录见 `docs/VERIFICATION-M1-6.md`。工作台依赖编辑表单尚未实现；模型自主端到端已由 M1-8 完成；已取消前置项的异常升级已由 M1-7 的异常收件箱承接。
 - [x] **M1-7 持久定时器、重启对账与异常收件箱** — CommitStore 支持 Timer 的 `firedAt` 与触发事件同批原子更新；TimerManager 启动时从聚合恢复未触发 Timer（内存最小堆）、对账并补齐遗留工作项/运行缺少的 Timer 与收件箱记录、按 dueAt 触发。领域新增持久退避重试：`run.failed` 未耗尽时进入 `ready/waitingOn.retry`，记录 30s 起指数退避（上限 5m）的 `dueAt`，到期由 `run.retry` Timer 恢复为 `waitingOn.assignment` 并在自动模式下分派；耗尽后进入异常收件箱。执行 Run 投递后安排 10m `run.sla`，评审 Run 安排 20m `review.sla`：会话 idle 且无报告/结论时按 `no_report`/`no_verdict` 失败并进入重试或异常；会话 running、排队或等待审批时只发送一次稳定 requestId 的催办，不打断、不判失败、不重投。新增 `exception` 状态与 `exception.opened`/`exception.resolved` 事件、`exception.resolve` owner 命令，覆盖人工门禁、阻塞报告、重试耗尽、不可重试、评审轮次耗尽/评审运行失败、运行取消、门禁拒绝与已取消前置依赖；同一批自动打开/关闭，解决后自动分派/重新评审；既有 `workItem.gateResolve`/`unblock`/`cancel`/`supersede` 同步关闭对应异常。工作台新增异常收件箱（数量、类型、原因、运行引用、批准/拒绝/重试/重新评审/解除阻塞/强制继续/取消）与重试等待状态，移除退避期间的误分派入口，沿用 `ui-motion`（列表项进入）与 `unslop`（语义警告色、4px 网格、空态）。`pnpm test` 共 105 项通过；真实 DSH 隔离 profile 重启对账后，遗留 delivered 运行的过期 SLA Timer 立即触发并进入重试退避，30 秒后重试 Timer 自动分派并投递；取消依赖的 `Plan result view` 进入收件箱，工作台“强制继续”后自动分派并投递；第二次重启保留全部 Timer（7 个）且无重复，只新增一条 `timer.reconciled`；390px 无横向溢出。记录见 `docs/VERIFICATION-M1-7.md`。活动/等待审批会话仅催办一次后的再次升级仍未实现；可配置重试/SLA/门禁策略与暂停已由 M2-1 完成；M1-7 的真实 DSH 验证未跑完整模型闭环或 SIGKILL，完整脚本化模型闭环与 SIGKILL 崩溃恢复已由 M1-8 完成。
-- [x] **M1-8 脚本化模型端到端与崩溃恢复** — 新增可复现的 `tests-e2e/m1-8/`：临时 `DSH_HOME`/profile、本地 OpenAI Chat Completions 兼容脚本化模型、临时 probe（创建/选择会话、注入 prompt 崩溃、审计会话历史）与 orchestrator。Owner API 建立目标、计划与席位后，真实 DSH 的 Agent loop 自主调用 `matrix_work`/`matrix_review` 完成执行→评审→完成；无崩溃基线中两个有依赖工作项均完成，模型各调用一次 read 与 report/review，4 条投递各只记录一次。四个崩溃场景用真实 `SIGKILL` 杀掉 DSH，重启后各 Run 仍只在目标会话记录 1 条 `user/message` 与 1 条 `agent/inbox/spliced`，`run.delivered`/`run.reported`/`review.completed` 事件各 1 条，报告 1 份、评审 `pass` 1 个、open 异常 0：投递后/汇报前/接受后场景由 DSH 实验性 `@deepseek-ai/dsh-session-auto-resume` 续跑被中断的 Turn；投递前/中场景由 Worker 重试 `inflight`（attempts 2）并投递 `pending`（attempts 1）；DSH 已接受消息但回执未写回的场景由 Worker 查历史补回执，效果 attempts 保持 1，不重复 prompt。`pnpm test` 保持 105 项通过，`pnpm run check` 通过（含 e2e 语法检查），5 个 e2e 场景共 145 项断言全部通过；记录见 `docs/VERIFICATION-M1-8.md`。立即续跑依赖 profile 显式启用该实验性 bundle；未启用时回落到 M1-7 的 SLA/重试/异常路径。
+- [x] **M1-8 脚本化模型端到端与崩溃恢复** — 新增可复现的 `tests-e2e/m1-8/`：临时 `DSH_HOME`/profile、本地 OpenAI Chat Completions 兼容脚本化模型、临时 probe（创建/选择会话、注入 prompt 崩溃、审计会话历史）与 orchestrator。Owner API 建立目标、计划与席位后，真实 DSH 的 Agent loop 自主调用 `matrix_work`/`matrix_review` 完成执行→评审→完成；无崩溃基线中两个有依赖工作项均完成，模型各调用一次 read 与 report/review，4 条投递各只记录一次。四个崩溃场景用真实 `SIGKILL` 杀掉 DSH，重启后各 Run 仍只在目标会话记录 1 条 `user/message` 与 1 条 `agent/inbox/spliced`，`run.delivered`/`run.reported`/`review.completed` 事件各 1 条，报告 1 份、评审 `pass` 1 个、open 异常 0：投递后/汇报前/接受后场景由 DSH 实验性 `@deepseek-ai/dsh-session-auto-resume` 续跑被中断的 Turn；投递前/中场景由 Worker 重试 `inflight`（attempts 2）并投递 `pending`（attempts 1）；DSH 已接受消息但回执未写回的场景由 Worker 查历史补回执，效果 attempts 保持 1，不重复 prompt。`pnpm test` 保持 105 项通过，`pnpm run check` 通过（含 e2e 语法检查），5 个 e2e 场景共 145 项断言全部通过（后续目标扩展到 6 个场景 156 项，新增 `coordinator-plan` 11 项）；记录见 `docs/VERIFICATION-M1-8.md`。立即续跑依赖 profile 显式启用该实验性 bundle；未启用时回落到 M1-7 的 SLA/重试/异常路径。
 
 ## M2 策略与体验
 
@@ -74,7 +74,7 @@
 - [x] **目标 v4/v5** — 目标列表与详情、6 项统计、按依赖分层并带连线的流程、任务树、参与成员卡、成员工作抽屉（正在做 / 待开始 / 卡住 / 已完成）、流转记录与流程规则；节点打开工作项详情抽屉。
 - [x] **团队** — 新增一级页签，复用席位列表、会话选择、角色绑定与容量维护。
 - [x] **设置 v6** — 项目规约的新增/编辑约束改为右侧抽屉（手机底部 Sheet 样式），沿用既有约束字段与校验。
-- [x] **验证** — 真实 DSH 隔离 profile `next-proto` + Chromium 首批 11/11 通过，追加工件 33–35 后 17/17，追加工件 38 后 21/21，追加工件 37 后 23/23，追加工件 36 的策略/手动换新部分后 25/25，加入自动轮换后 26/26（1440×1000 与 390×844）；`pnpm test` 190 项通过、`pnpm run check` 通过；记录见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
+- [x] **验证** — 真实 DSH 隔离 profile `next-proto` + Chromium 首批 11/11 通过，追加任务 33–35 后 17/17，追加任务 38 后 21/21，追加任务 37 后 23/23，追加任务 36 的策略/手动换新部分后 25/25，加入自动轮换后 26/26，加入协调者规划失败/重试界面后 28/28（1440×1000 与 390×844）；`pnpm test` 198 项通过、`pnpm run check` 通过；记录见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
 
 说明：这是对既有 milestone 页面实现的原型对齐修正，不改变原 32 项任务清单。剩余差异已转为面板任务 33–40：
 
@@ -87,10 +87,34 @@
 - [x] 任务 39：更新历史 M3-4/M3-5/M3-6 e2e 到四页签（并重跑 29/29、21/21、22/22）
 - [x] 任务 40：原型剩余项真实 DSH 验证与文档同步（原型对齐 26/26、M3-4 29/29、M3-5 21/21、M3-6 22/22；190 项单测）
 
-任务 33–40 全部完成：真实 DSH 原型对齐脚本 26/26、M3-4 29/29、M3-5 21/21、M3-6 22/22 通过；`pnpm test` 190 项通过、`pnpm run check` 通过；未创建新 Release，生产 profile 未改动。差异与证据见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
+任务 33–40 全部完成：真实 DSH 原型对齐脚本 28/28、M3-4 29/29、M3-5 21/21、M3-6 22/22 通过；`pnpm test` 198 项通过、`pnpm run check` 通过；未创建新 Release，生产 profile 未改动。差异与证据见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
+
+## 后续目标：完整方案未达标项补齐（2027-01-01 登记，进行中）
+
+对照《完整方案》与架构设计确认的未达标项已登记到插件面板目标“完整方案未达标项补齐”和 Timeline 树 `tree-72456a65682f16ea`；该目标是独立于既有 M0–M3 与原型的后续补齐任务，不能由“看板 40/40”推断为全部完成。
+
+- [x] **P0 任务 1：协调者自动拆解** —— 新增计划 Run、`plan.requested`/`plan.rejected`、`plan.retry`、`matrix_plan`、计划工作单投递、目标页规划状态与失败重试 UI。`objective.create` 在存在具备 `plan` 能力的协调者席位、目标无工作项、无已接受计划且无历史计划 Run 时自动创建计划 Run；Host 校验失败返回 issues，最多 3 次拒绝，失败后由 owner 重试。真实 DSH M1-8 `coordinator-plan` 场景 11 项通过（模型实际调用 `matrix_work read` + `matrix_plan`），完整 M1-8 6 个场景 156 项通过；原型对齐 28/28（规划失败与重试 UI）；`pnpm test` 198 项通过、`pnpm run check` 通过。限制：活动计划 Run 暂无超时/取消入口；失败不自动重试；计划项不支持 `requiresApproval`；计划项需显式填写 `key` 与验收标准。证据见 [VERIFICATION-M1-8.md](VERIFICATION-M1-8.md) 与 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
+- [ ] **P0 任务 2：席位生命周期** —— `seat.unbind`/`seat.create`、独立新建会话、跨项目会话标识与孤儿会话清理。
+- [ ] **P1 任务 3：** 工作项依赖编辑与角色-能力目录维护的 owner 界面。
+- [ ] **P1 任务 4：** SLA 二次升级——活动/等待审批会话催办后的升级路径。
+- [ ] **P1 任务 5：** claim 分派模式。
+- [ ] **P1 任务 6：** 会话策略补齐——`autoCreateSeats` 真实 DSH、显式阶段、新会话标题/预设与失败清理。
+- [ ] **P1 任务 7：** “全部项目”工作台补齐——默认范围、工作项分页与引擎/席位/今日指标。
+- [ ] **P1 任务 8：** 工作台自动引擎持久化小时统计。
+- [ ] **P1 任务 9：** 工作项详情与目标流程体验——深链、详情决策、状态保留、缩放/拖拽与依赖高亮。
+- [ ] **P1 任务 10：** 约束能力补齐——路径/动作扩展、`taskType` 自动识别与 `docRef` 校验。
+- [ ] **P1 任务 11：** 移动端与会话内视图——详情抽屉可操作、工作视图自动刷新。
+- [ ] **P2 任务 12：** 保留与维护——年龄压缩后台定时器、操作回执裁剪、DSH 回执对账与 `readModel` 更新。
+- [ ] **P2 任务 13：** 可观测性与通知——指标持久化、全局限流、日志轮转、webhook 重试与 IM/桌面通知。
+- [ ] **P2 任务 14：** 规模与项目生命周期——虚拟滚动、项目重命名/删除、目录自动创建、回滚条件与多项目压测。
+- [ ] **P2 任务 15：** 真实 DSH 验证补齐——自动席位、约束负向、预算唤醒/高水位、工具路由与 `restart-required`。
+- [ ] **发布任务 16：** 发布新 Release 并更新生产 profile（需 owner 明确授权；当前仍未创建新 Release、未改动生产 profile）。
+
+任务 1 完成后，插件面板旧目标仍为 40/40 完成；新目标为 1/16 完成，剩余 15 项保持待办。旧目标的历史说明文字无法通过当前生产插件 API 改写，后续以新目标和 Timeline 为准。
 
 ## 对应关系
 
 - 插件面板里的开发目标与任务使用同一份清单；首版已发布为 v0.1.0/v0.1.1，M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1、M2-2、M2-3、M2-4、M2-5、M2-6 与 M2-7、M3-1、M3-2、M3-3、M3-4、M3-5、M3-6 已在仓库 `main` 完成但尚未发布为新的 Release；M2 策略与体验阶段已全部完成，M3 规模与生产化阶段已全部完成（M3-6 发布/回滚演练与 GitHub 更新链路回归完成；未创建新 Release）。
+- 后续补齐目标“完整方案未达标项补齐”在插件面板和 Timeline 同步跟踪；任务 1（协调者自动拆解）已完成，任务 2–15 与发布任务 16 待办。
 - DSH 的长期目标与 Timeline 按里程碑跟踪同一批工作；任何任务完成时，需要同步更新插件数据、Timeline 和本文档。
 - 设计依据：`架构设计文档-会话矩阵插件.md` 与 `会话矩阵插件-完整方案.md`（本地设计文档，不包含在本代码仓库中）。

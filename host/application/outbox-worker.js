@@ -195,9 +195,13 @@ export class OutboxWorker {
   }
 
   async processDelivery({ effect, run, project, snapshot }) {
-    const workItem = snapshot.workItems?.[run.workItemId]
-    if (workItem === undefined) {
+    const workItem = run.kind === 'plan' ? null : snapshot.workItems?.[run.workItemId]
+    if (run.kind !== 'plan' && workItem === undefined) {
       await this.markEffectFailed(effect.id, 'work_item_missing')
+      return true
+    }
+    if (run.kind === 'plan' && snapshot.objectives?.[run.objectiveId] === undefined) {
+      await this.markEffectFailed(effect.id, 'objective_missing')
       return true
     }
     const sessionId = effect.target?.sessionId ?? run.sessionId

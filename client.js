@@ -537,8 +537,20 @@ window.__ModuleLoader__.load({
       return { total, done, running, review, blocked, pending, counts }
     }
 
-    function v3TargetStatus(stats) {
-      if (stats.total === 0) return '待拆解'
+    function v3PlanForObjective(runs, objectiveId) {
+      const planRuns = sortByCreatedAt(runs.filter(run => run.kind === 'plan' && run.objectiveId === objectiveId))
+      const active = planRuns.filter(run => ACTIVE_RUN_STATES.has(run.state)).slice(-1)[0] ?? null
+      const failed = planRuns.filter(run => run.state === 'failed').slice(-1)[0] ?? null
+      const accepted = planRuns.find(run => typeof run.planId === 'string' && run.planId.length > 0) ?? null
+      return { runs: planRuns, active, failed: active ? null : failed, accepted }
+    }
+
+    function v3TargetStatus(stats, plan = null) {
+      if (stats.total === 0) {
+        if (plan?.active) return '协调者拆解中'
+        if (plan?.failed) return '规划失败'
+        return '待拆解'
+      }
       if (stats.done >= stats.total) return '已完成'
       return '进行中'
     }
@@ -627,6 +639,7 @@ window.__ModuleLoader__.load({
       const ids = new Set(items.map(item => item.id))
       const timeline = Array.isArray(activity?.timeline) ? activity.timeline : []
       return timeline.filter(event => ids.has(event.workItemId)
+        || event.objectiveId === objectiveId
         || (event.type === 'objective.created' && objectiveTitle && event.summary === objectiveTitle))
         .slice(-12)
     }
@@ -2014,6 +2027,7 @@ window.__ModuleLoader__.load({
       onRefresh,
       onCreateObjective,
       onAddWorkItem,
+      onRetryPlan,
       onBindSeat,
       onAssign,
       onUpdateSeat,
@@ -2060,7 +2074,8 @@ window.__ModuleLoader__.load({
       const objectives = sortByCreatedAt(Object.values(snapshot.objectives ?? {}))
       const workItems = sortByCreatedAt(Object.values(snapshot.workItems ?? {}))
       const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
-      const runsById = new Map(Object.values(snapshot.runs ?? {}).map(run => [run.id, run]))
+      const runs = Object.values(snapshot.runs ?? {})
+      const runsById = new Map(runs.map(run => [run.id, run]))
       const verdicts = snapshot.verdicts ?? {}
       const seatsById = new Map(seats.map(seat => [seat.id, seat]))
       const workItemsById = new Map(workItems.map(item => [item.id, item]))
@@ -2069,6 +2084,15 @@ window.__ModuleLoader__.load({
       const selectedObjective = objectives.find(objective => objective.id === selectedId) ?? null
       const selectedItems = selectedObjective ? v3TargetItems(workItems, selectedObjective.id) : []
       const selectedStats = v3TargetStats(selectedItems)
+      const selectedPlan = selectedObjective ? v3PlanForObjective(runs, selectedObjective.id) : null
+      const planRoleIds = new Set((project?.roleCatalog ?? [])
+        .filter(role => Array.isArray(role.capabilities) && role.capabilities.includes('plan'))
+        .map(role => role.id))
+      const hasCoordinatorSeat = seats.some(seat => (
+        seat.state === 'bound'
+        && seat.quarantined !== true
+        && (seat.roles ?? []).some(roleId => planRoleIds.has(roleId))
+      ))
       const activityEvents = selectedObjective ? v3ActivityForObjective(activity, selectedObjective.id, selectedItems, selectedObjective.title) : []
       const projectRoles = roleOptions(project, seats, { executionOnly: true })
       const memberSeat = memberSeatId ? seatsById.get(memberSeatId) ?? null : null
@@ -2131,7 +2155,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'smn-v3-card-head' },
               h('div', {},
                 h('h2', { className: 'smn-v3-section-title', style: { margin: 0, fontSize: '16px' } }, '目标'),
-                h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '目标会由协调者拆解为工作项，之后自动分派。')),
+                h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '绑定具备 plan 能力的协调者席位后，新目标会自动拆解并分派；没有协调者时仍可手动添加工作项。')),
               h('button', { type: 'button', className: 'smn-btn primary', onClick: () => { setShowCreate(true); if (typeof onCreateOpenChange === 'function') onCreateOpenChange(true) } }, '新目标')),
             createVisible ? h('form', { className: 'smn-v3-form-card', onSubmit: submitObjective },
               h('div', { className: 'smn-v3-form-grid' },
@@ -2152,6 +2176,7 @@ window.__ModuleLoader__.load({
               : h('div', { className: 'smn-v3-goal-list' }, objectives.map(objective => {
                   const targetItems = v3TargetItems(workItems, objective.id)
                   const targetStats = v3TargetStats(targetItems)
+                  const targetPlan = v3PlanForObjective(runs, objective.id)
                   const latestEvent = v3ActivityForObjective(activity, objective.id, targetItems, objective.title).slice(-1)[0]
                   return h('button', {
                     key: objective.id,
@@ -2160,7 +2185,7 @@ window.__ModuleLoader__.load({
                     onClick: () => { if (typeof onSelectObjective === 'function') onSelectObjective(objective.id); setSelectedItemId(null); setMemberSeatId(null) },
                   },
                   h('span', { className: 'smn-v3-goal-row-title' }, objective.title),
-                  h('span', { className: 'smn-v3-goal-row-progress' }, v3TargetStatus(targetStats) + ' · ' + targetStats.done + ' / ' + targetStats.total),
+                  h('span', { className: 'smn-v3-goal-row-progress' }, v3TargetStatus(targetStats, targetPlan) + ' · ' + targetStats.done + ' / ' + targetStats.total),
                   h('span', { className: 'smn-v3-goal-row-meta' }, (objective.brief ? objective.brief + ' · ' : '') + (latestEvent ? formatClock(latestEvent.at) + ' ' + eventText(latestEvent) : '暂无流转记录')))
                 }))),
           onGoTeam && seats.length === 0 ? h('div', null, h('button', { type: 'button', className: 'smn-btn quiet', onClick: onGoTeam }, '到团队页绑定会话')) : null)
@@ -2169,6 +2194,60 @@ window.__ModuleLoader__.load({
       const itemIds = new Set(selectedItems.map(item => item.id))
       const roots = selectedItems.filter(item => !item.parentId || !itemIds.has(item.parentId))
       const openForObjective = openExceptions.filter(exception => itemIds.has(exception.workItemId))
+      let planStatusKind = null
+      let planTitle = ''
+      let planMeta = ''
+      let planHint = ''
+      let planAction = null
+      if (selectedPlan?.active) {
+        const planRun = selectedPlan.active
+        const seat = seatsById.get(planRun.seatId)
+        planStatusKind = 'active'
+        planTitle = '协调者正在拆解目标'
+        planMeta = (seat?.label ?? '协调者') + ' · ' + (RUN_STATE[planRun.state]?.label ?? planRun.state)
+          + ' · 第 ' + (planRun.attemptNo ?? 1) + ' 次规划'
+          + ((planRun.planRejections ?? 0) > 0 ? ' · 已拒绝 ' + planRun.planRejections + ' 次' : '')
+        planHint = '计划接受后会自动创建工作项并按策略分派；当前计划运行不会被中断。'
+      } else if (selectedPlan?.failed) {
+        const failed = selectedPlan.failed
+        const issues = Array.isArray(failed.lastPlanIssues) ? failed.lastPlanIssues : []
+        planStatusKind = 'failed'
+        planTitle = '规划未完成'
+        planMeta = (failed.error?.message ?? '计划校验失败')
+          + ((failed.planRejections ?? 0) > 0 ? ' · 已拒绝 ' + failed.planRejections + ' 次' : '')
+        planHint = issues.length > 0
+          ? '最近问题：' + (issues[0].path ? issues[0].path + ' — ' : '') + issues[0].message
+          : '可重试规划，新的计划运行会交给可用的协调者席位。'
+        planAction = h('button', {
+          type: 'button',
+          className: 'smn-btn',
+          disabled: busy,
+          onClick: () => { if (typeof onRetryPlan === 'function') void onRetryPlan(selectedObjective.id) },
+        }, '重试规划')
+      } else if (selectedItems.length === 0) {
+        if (schedule === 'paused') {
+          planStatusKind = 'paused'
+          planTitle = '自动推进已暂停'
+          planHint = '恢复项目后会自动启动协调者规划。'
+        } else if (!hasCoordinatorSeat) {
+          planStatusKind = 'no-coordinator'
+          planTitle = '等待协调者席位'
+          planHint = '在团队页绑定具备 plan 能力的协调者会话后会自动拆解；也可以手动添加工作项。'
+        } else {
+          planStatusKind = 'waiting'
+          planTitle = '等待协调者规划'
+          planHint = '目标创建后会自动开始规划。'
+        }
+      }
+      const planStatusCard = planStatusKind !== null && (selectedItems.length === 0 || planStatusKind === 'active' || planStatusKind === 'failed')
+        ? h('section', { className: 'smn-v3-card', 'aria-label': '规划状态', 'data-plan-status': planStatusKind },
+            h('div', { className: 'smn-v3-card-head' },
+              h('div', { style: { minWidth: 0 } },
+                h('div', { className: 'smn-v3-card-title' }, planTitle),
+                planMeta ? h('div', { className: 'smn-v3-card-hint' }, planMeta) : null),
+              planAction),
+            h('p', { className: 'smn-v3-empty', style: { margin: '8px 0 0' } }, planHint))
+        : null
       return h('div', { className: 'smn-v3-goal-page' },
         errorBlock,
         noticeBlock,
@@ -2178,10 +2257,11 @@ window.__ModuleLoader__.load({
             h('h2', { className: 'smn-v3-target-title' }, selectedObjective.title),
             h('p', { className: 'smn-v3-target-meta' },
               (selectedObjective.brief ? selectedObjective.brief + ' · ' : '')
-              + v3TargetStatus(selectedStats) + ' · ' + selectedStats.total + ' 个工作项 · ' + (schedule === 'paused' ? '自动推进已暂停' : '自动推进中'))),
+              + v3TargetStatus(selectedStats, selectedPlan) + ' · ' + selectedStats.total + ' 个工作项 · ' + (schedule === 'paused' ? '自动推进已暂停' : '自动推进中'))),
           h('div', { className: 'smn-v3-card-actions' },
             h('button', { type: 'button', className: 'smn-btn quiet', onClick: () => setShowWorkItemForm(value => !value) }, showWorkItemForm ? '取消添加' : '添加工作项'),
             h('button', { type: 'button', className: 'smn-btn quiet', onClick: onRefresh, disabled: busy || loading }, loading ? '刷新中…' : '刷新'))),
+        planStatusCard,
         h('section', { className: 'smn-v3-card' },
           h('div', { className: 'smn-v3-stat-grid' },
             [['工作项', selectedStats.total, 'total'], ['执行中', selectedStats.running, 'brand'], ['待评审', selectedStats.review, 'warn'], ['需协助', selectedStats.blocked, 'warn'], ['待安排', selectedStats.pending, 'neutral'], ['已完成', selectedStats.done, 'success']].map(entry => h('div', { key: entry[0], className: 'smn-v3-stat' },
@@ -2295,6 +2375,7 @@ window.__ModuleLoader__.load({
       }
       const snapshot = core.snapshot ?? {}
       const seats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
+      const objectivesById = new Map(Object.values(snapshot.objectives ?? {}).map(objective => [objective.id, objective]))
       const sessionItems = sessions?.items ?? []
       const sessionById = new Map(sessionItems.map(session => [session.sessionId, session]))
       const boundSessionIds = new Set(seats.map(seat => seat.sessionId))
@@ -2512,8 +2593,9 @@ window.__ModuleLoader__.load({
                   ? h('div', { className: 'smn-v3-drawer-section' },
                       h('div', { className: 'smn-v3-drawer-section-head' }, h('span', null, '当前运行'), h('span', null, String(selectedSeatRuns.length))),
                       h('ul', { className: 'smn-v3-seat-run-list' }, selectedSeatRuns.map(run => {
-                        const item = (snapshot.workItems ?? {})[run.workItemId]
-                        return h('li', { key: run.id }, (RUN_KIND[run.kind] ?? run.kind) + ' · ' + (item?.title ?? run.workItemId) + ' · ' + (RUN_STATE[run.state]?.label ?? run.state))
+                        const item = run.workItemId ? (snapshot.workItems ?? {})[run.workItemId] : null
+                        const objective = run.objectiveId ? objectivesById.get(run.objectiveId) : null
+                        return h('li', { key: run.id }, (RUN_KIND[run.kind] ?? run.kind) + ' · ' + (item?.title ?? objective?.title ?? run.workItemId ?? '未关联') + ' · ' + (RUN_STATE[run.state]?.label ?? run.state))
                       })))
                   : h('p', { className: 'smn-v3-empty' }, '这个席位当前没有活动运行。'),
                 h('div', { className: 'smn-v3-drawer-section' },
@@ -5332,6 +5414,10 @@ window.__ModuleLoader__.load({
         }, '工作项已添加。', { focusResultField: 'workItemId' })
       }
 
+      async function retryPlan(objectiveId) {
+        return submitCore('plan.retry', { objectiveId }, '已请求协调者重新规划。')
+      }
+
       async function bindSeat(data) {
         return submitCore('seat.bind', {
           sessionId: data.sessionId,
@@ -5851,6 +5937,7 @@ window.__ModuleLoader__.load({
                 onRefresh: refreshCore,
                 onCreateObjective: createObjective,
                 onAddWorkItem: addWorkItem,
+                onRetryPlan: retryPlan,
                 onBindSeat: bindSeat,
                 onAssign: assignWorkItem,
                 onUpdateSeat: updateSeat,

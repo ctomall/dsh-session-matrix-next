@@ -793,3 +793,17 @@
 - `pnpm test` 190 项通过，`pnpm run check` 通过。
 - 证据与截图已刷新到 `docs/` 与 `tests-e2e/**/evidence/`；未创建新 Release（最新仍为 v0.1.1），生产 profile 的 `package.json` sha256 未变。
 - 任务 33–40、Timeline `proto-remaining` 与长期目标全部完成。
+
+## 完整方案未达标项补齐：协调者自动拆解（2027-01-01，后续目标 P0）
+
+- **规划状态卡**：目标页在目标没有工作项时显示“规划状态”卡（`data-plan-status`），按计划 Run 展示“协调者正在拆解目标”、等待协调者席位、自动推进已暂停或“规划未完成”。规划失败时展示后端返回的 `issues` 摘要，并提供“重试规划”按钮；点击后经 `plan.retry` 新建计划 Run。目标页顶部说明改为“绑定具备 plan 能力的协调者席位后自动拆解；没有协调者时仍可手动添加工作项”，不再无条件承诺协调者拆解。目标列表状态相应显示“协调者拆解中 / 规划失败 / 待拆解”。
+- **静态与反馈**：不新增关键帧或布局属性动画；沿用既有卡片、按钮和状态色。计划运行历史在团队席位详情中可显示目标标题，不再出现空工作项 ID。
+- **No extra page.** 规划状态与重试入口位于既有目标详情页；不新增路由、不改变一级页签。
+
+### 验收总结
+
+1. 真实 DSH M1-8 `coordinator-plan`：协调者会话收到计划工作单，模型调用 `matrix_work read` 与 `matrix_plan` 各 1 次，计划 Run `settled`，工作项创建且手动分派下保持 `ready`；完整 M1-8 6 个场景 156 项通过。
+2. 真实 DSH 原型对齐 28/28：目标页显示“规划未完成”与“重试规划”，点击后 API 出现第二个计划 Run；`pnpm test` 198 项通过、`pnpm run check` 通过。
+3. 页面无 pageerror；本次原型对齐运行记录到 1 次由后台预算采样触发的 409 `stale_revision` 浏览器 console error，UI 按既有 stale revision 逻辑自动重试成功。
+4. 新截图：`proto-plan-failed-desktop.png`。未创建新 Release，生产 profile 未改动。
+5. 限制：活动计划 Run 暂无超时或 UI 取消入口，失败不自动重试；计划项需显式填写 `key` 与验收标准，且不支持 `requiresApproval`；计划 Run 计入项目与席位并发。

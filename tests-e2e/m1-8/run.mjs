@@ -610,6 +610,20 @@ async function ensureSeats(scenarioId, execCapacity) {
   }, operationId(scenarioId, 'review_capacity'))
 }
 
+async function ensureCoordinatorSeat(scenarioId) {
+  const view = await runtime.api.bootstrap()
+  if (!view.snapshot.seats?.seat_coord) {
+    assert.ok(runtime.sessions.coord, 'coordinator session was not created by the probe')
+    await submitCommand('seat.bind', {
+      seatId: 'seat_coord',
+      sessionId: runtime.sessions.coord,
+      label: 'Scripted Coordinator',
+      roles: ['coordinator'],
+      capacity: { maxRuns: 1 },
+    }, operationId(scenarioId, 'bind_coord'))
+  }
+}
+
 async function createPlan(scenarioId, { title, items }) {
   const objective = await submitCommand('objective.create', {
     title,
@@ -1418,12 +1432,89 @@ async function scenarioCrashAfterAcceptedPrompt() {
   }, checks)
 }
 
+async function scenarioCoordinatorPlan() {
+  const scenarioId = 'coordinator-plan'
+  line('scenario: ' + scenarioId)
+  await setModelMode('baseline')
+  await ensureSeats(scenarioId, 1)
+  await ensureCoordinatorSeat(scenarioId)
+  await submitCommand('policy.update', {
+    assignment: { mode: 'manual' },
+  }, operationId(scenarioId, 'manual'))
+  const before = await runtime.api.bootstrap()
+  const title = 'M1-8 coordinator plan'
+  const objective = await submitCommand('objective.create', {
+    title,
+    brief: 'Automatic coordinator decomposition through the real matrix_plan tool',
+    risk: 'low',
+  }, operationId(scenarioId, 'objective'))
+  const planned = objective.data.autoPlanRuns?.[0] ?? null
+  assert.ok(planned, 'objective.create did not start an automatic plan run')
+  assert.equal(planned.seatId, 'seat_coord')
+  const planRunId = planned.planRunId
+  const view = await waitFor(`${scenarioId}: coordinator plan settled`, async () => {
+    const current = await runtime.api.bootstrap()
+    const run = current.snapshot.runs[planRunId]
+    if (!run || run.state !== 'settled' || typeof run.planId !== 'string' || !run.planId) return null
+    return current
+  }, 60000, 200)
+  const planRun = view.snapshot.runs[planRunId]
+  const plan = view.snapshot.plans[planRun.planId]
+  const planItems = plan.items.map(entry => view.snapshot.workItems[entry.workItemId])
+  const item = planItems[0] ?? null
+  const itemExecuteRuns = Object.values(view.snapshot.runs).filter(run => run.workItemId === item?.id)
+  const openExceptions = Object.values(view.snapshot.exceptions ?? {})
+    .filter(exception => exception.state === 'open')
+  const planEffect = view.outbox.find(effect => effect.payload?.runId === planRunId)
+  const auditStartedAt = Date.now()
+  const audit = await waitFor(`${scenarioId}: coordinator session idle`, () => {
+    const value = readJsonFile(auditPath)
+    if (!value || Date.parse(value.at) < auditStartedAt) return null
+    return value.sessions?.coord?.sessionState?.idle === true ? value : null
+  }, 30000, 300)
+  const control = await readModelControl()
+  const aggregate = readAggregate()
+  const coordAudit = audit.sessions?.coord ?? null
+  const rpcId = planEffect ? 'smn-deliver:' + planEffect.id : null
+  const seenPlanOrders = control.workOrders
+    .filter(order => order.runId === planRunId)
+    .map(order => ({ kind: order.kind, expectedTool: order.expectedTool }))
+  const checks = []
+  addCheck(checks, 'objective.create started a coordinator plan run', planned.seatId, 'seat_coord')
+  addCheck(checks, 'plan run kind and state', { kind: planRun.kind, state: planRun.state }, { kind: 'plan', state: 'settled' })
+  addCheck(checks, 'plan contains one item', plan.items.length, 1)
+  addCheck(checks, 'plan accepted event count', countEvents(aggregate, 'plan.accepted', 'planRunId', planRunId), 1)
+  addCheck(checks, 'plan item role and state', { role: item?.requiredRole ?? null, state: item?.state ?? null }, { role: 'backend', state: 'ready' })
+  addCheck(checks, 'manual assignment leaves no execute or review runs', itemExecuteRuns.map(run => run.id), [])
+  addCheck(checks, 'no open exceptions', openExceptions, [])
+  addCheck(checks, 'plan delivery effect is done', { state: planEffect?.state ?? null, attempts: planEffect?.attempts ?? null }, { state: 'done', attempts: 1 })
+  addCheck(checks, 'coordinator delivery message once', {
+    user: rpcId ? coordAudit?.counts?.[rpcId] ?? 0 : 0,
+    inbox: rpcId ? coordAudit?.inboxCounts?.[rpcId] ?? 0 : 0,
+  }, { user: 1, inbox: 1 })
+  addCheck(checks, 'coordinator scripted tool calls', coordAudit?.toolCallsByRun?.[planRunId] ?? {}, {
+    'matrix_work:read': 1,
+    matrix_plan: 1,
+  })
+  addCheck(checks, 'scripted model saw coordinator plan work order', seenPlanOrders, [
+    { kind: 'plan', expectedTool: 'matrix_plan' },
+  ])
+  finishScenario(scenarioId, '目标自动启动协调者计划并由 matrix_plan 创建任务', {
+    objectiveId: objective.data.objectiveId,
+    planRunId,
+    planId: planRun.planId,
+    itemId: item?.id ?? null,
+    beforeRevision: before.revision,
+  }, checks)
+}
+
 const SCENARIOS = [
   ['baseline', scenarioBaseline],
   ['crash-after-delivery', scenarioCrashAfterDelivery],
   ['crash-before-report', scenarioCrashBeforeReport],
   ['crash-before-delivery', scenarioCrashBeforeDelivery],
   ['crash-after-accepted-prompt', scenarioCrashAfterAcceptedPrompt],
+  ['coordinator-plan', scenarioCoordinatorPlan],
 ]
 
 async function main() {

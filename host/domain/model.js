@@ -171,6 +171,7 @@ export const ROLE_CATALOG_LIMITS = Object.freeze({
 
 export const PLAN_LIMITS = Object.freeze({
   maxItems: 20,
+  maxRevisions: 3,
   maxKeyLength: 80,
   maxTitleLength: 160,
   maxBriefLength: 4000,
@@ -227,7 +228,9 @@ export const CONSTRAINT_LIMITS = Object.freeze({
   maxConstraintFindingLength: 1000,
 })
 
-const PLAN_FIELDS = new Set(['planId', 'objectiveId', 'items'])
+const PLAN_FIELDS = new Set(['planId', 'objectiveId', 'items', 'planRunId'])
+const PLAN_REQUESTED_FIELDS = new Set(['objectiveId', 'planRunId', 'seatId'])
+const PLAN_REJECTED_FIELDS = new Set(['planRunId', 'issues'])
 const PLAN_ITEM_FIELDS = new Set([
   'key',
   'workItemId',
@@ -957,6 +960,122 @@ export function planAutoAssignments(state) {
     activeTotal += 1
   }
   return assignments
+}
+
+function seatHasPlanCapability(state, seat) {
+  return seat.state === 'bound'
+    && seat.quarantined !== true
+    && seatCapabilitySet(roleCatalogOf(state), seat).has('plan')
+}
+
+function planRunCountForSeat(state, seatId) {
+  let count = 0
+  for (const run of Object.values(state.runs ?? {})) {
+    if (run.kind === 'plan' && run.seatId === seatId) count += 1
+  }
+  return count
+}
+
+function chooseCoordinatorSeat(state) {
+  const candidates = Object.values(state.seats ?? {})
+    .filter(seat => seatHasPlanCapability(state, seat) && activeSeatRunCount(state, seat.id) < seat.capacity.maxRuns)
+    .sort((left, right) => (
+      compareStrings(left.id, right.id)
+    ))
+  if (candidates.length === 0) return null
+  let selected = null
+  let selectedActive = 0
+  let selectedTotal = 0
+  for (const seat of candidates) {
+    const active = activeSeatRunCount(state, seat.id)
+    const total = planRunCountForSeat(state, seat.id)
+    if (
+      selected === null
+      || active < selectedActive
+      || (active === selectedActive && total < selectedTotal)
+    ) {
+      selected = seat
+      selectedActive = active
+      selectedTotal = total
+    }
+  }
+  return selected
+}
+
+/**
+ * Automatic planning for goals that have no accepted plan, no work items and
+ * no plan run yet. A coordinator seat is required. Failed plan runs are not
+ * retried automatically; the owner must use the explicit plan.retry command.
+ */
+export function planAutoPlanRuns(state) {
+  if (state.project?.schedule === 'paused') return []
+  const projectMax = state.policy?.budgets?.project?.maxConcurrentRuns ?? 4
+  let activeTotal = activeProjectRunCount(state)
+  if (activeTotal >= projectMax) return []
+  const objectivesWithItems = new Set(
+    Object.values(state.workItems ?? {}).map(item => item.objectiveId),
+  )
+  const objectivesWithPlan = new Set(
+    Object.values(state.plans ?? {}).map(plan => plan.objectiveId),
+  )
+  const objectivesWithPlanRun = new Set(
+    Object.values(state.runs ?? {})
+      .filter(run => run.kind === 'plan' && typeof run.objectiveId === 'string')
+      .map(run => run.objectiveId),
+  )
+  const objectives = Object.values(state.objectives ?? {})
+    .filter(objective => (
+      !objectivesWithItems.has(objective.id)
+      && !objectivesWithPlan.has(objective.id)
+      && !objectivesWithPlanRun.has(objective.id)
+    ))
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
+  if (objectives.length === 0) return []
+  const catalog = roleCatalogOf(state)
+  const activeBySeat = new Map()
+  const totalPlanBySeat = new Map()
+  for (const seat of Object.values(state.seats ?? {})) {
+    activeBySeat.set(seat.id, activeSeatRunCount(state, seat.id))
+    totalPlanBySeat.set(seat.id, planRunCountForSeat(state, seat.id))
+  }
+  const seats = Object.values(state.seats ?? {})
+    .filter(seat => (
+      seat.state === 'bound'
+      && seat.quarantined !== true
+      && seatCapabilitySet(catalog, seat).has('plan')
+    ))
+    .sort((left, right) => compareStrings(left.id, right.id))
+  const selections = []
+  for (const objective of objectives) {
+    if (activeTotal >= projectMax) break
+    let selected = null
+    let selectedActive = 0
+    let selectedTotal = 0
+    for (const seat of seats) {
+      const active = activeBySeat.get(seat.id) ?? 0
+      if (active >= seat.capacity.maxRuns) continue
+      const total = totalPlanBySeat.get(seat.id) ?? 0
+      if (
+        selected === null
+        || active < selectedActive
+        || (active === selectedActive && total < selectedTotal)
+        || (active === selectedActive && total === selectedTotal && compareStrings(seat.id, selected.id) < 0)
+      ) {
+        selected = seat
+        selectedActive = active
+        selectedTotal = total
+      }
+    }
+    if (selected === null) continue
+    selections.push({ objectiveId: objective.id, seatId: selected.id })
+    activeBySeat.set(selected.id, selectedActive + 1)
+    totalPlanBySeat.set(selected.id, selectedTotal + 1)
+    activeTotal += 1
+  }
+  return selections
 }
 
 /**
@@ -2830,6 +2949,76 @@ function applyPreparedEvent(draft, event) {
       break
     }
 
+    case 'plan.requested': {
+      for (const field of Object.keys(payload)) {
+        assert(PLAN_REQUESTED_FIELDS.has(field), 'invalid_payload', 'plan.requested 包含不支持的字段：' + field)
+      }
+      assertNonEmptyString(payload.objectiveId, '目标 ID')
+      const objective = draft.objectives[payload.objectiveId]
+      assert(objective !== undefined, 'not_found', '目标不存在：' + payload.objectiveId)
+      assertNonEmptyString(payload.planRunId, '计划运行 ID')
+      assert(draft.runs[payload.planRunId] === undefined, 'duplicate', '运行已存在：' + payload.planRunId)
+      assert(
+        !Object.values(draft.plans).some(plan => plan.objectiveId === objective.id),
+        'invalid_transition',
+        '目标已经接受过计划，不能再次启动规划。',
+      )
+      assert(
+        !Object.values(draft.workItems).some(item => item.objectiveId === objective.id),
+        'invalid_transition',
+        '目标已有工作项，不能启动规划；如需重新规划请先清理工作项。',
+      )
+      assert(
+        !Object.values(draft.runs).some(run => (
+          run.kind === 'plan'
+          && run.objectiveId === objective.id
+          && run.state !== 'failed'
+          && run.state !== 'cancelled'
+        )),
+        'invalid_transition',
+        '目标已有进行中的计划运行。',
+      )
+      let seat = null
+      if (payload.seatId === undefined || payload.seatId === null) {
+        seat = chooseCoordinatorSeat(draft)
+        assert(seat !== null, 'no_plan_seat', '没有可用的协调者席位；请绑定具备 plan 能力的会话或等待席位空闲。')
+      } else {
+        assertNonEmptyString(payload.seatId, '协调者席位 ID')
+        seat = draft.seats[payload.seatId]
+        assert(seat !== undefined, 'not_found', '席位不存在：' + payload.seatId)
+        assert(seatHasPlanCapability(draft, seat), 'capability_mismatch', '指定席位不具备协调者 plan 能力。')
+        assert(
+          activeSeatRunCount(draft, seat.id) < seat.capacity.maxRuns,
+          'capacity_exceeded',
+          '协调者席位容量已满：' + seat.id,
+        )
+      }
+      const attemptNo = Object.values(draft.runs)
+        .filter(run => run.kind === 'plan' && run.objectiveId === objective.id).length + 1
+      draft.runs[payload.planRunId] = {
+        id: payload.planRunId,
+        projectId: event.projectId,
+        workItemId: null,
+        objectiveId: objective.id,
+        kind: 'plan',
+        seatId: seat.id,
+        sessionId: seat.sessionId,
+        attemptNo,
+        state: 'queued',
+        idempotencyKey: 'plan:' + payload.planRunId,
+        deliveryId: null,
+        messageId: null,
+        receiptSeq: null,
+        planId: null,
+        planRejections: 0,
+        lastPlanIssues: [],
+        createdAt: event.at,
+        updatedAt: event.at,
+      }
+      objective.updatedAt = event.at
+      break
+    }
+
     case 'plan.accepted': {
       const result = validatePlanAccepted(draft, payload, { projectId: event.projectId, at: event.at })
       if (result.issues.length > 0) {
@@ -2841,6 +3030,67 @@ function applyPreparedEvent(draft, event) {
       }
       draft.plans[result.plan.id] = result.plan
       for (const workItem of result.workItems) draft.workItems[workItem.id] = workItem
+      if (payload.planRunId !== undefined && payload.planRunId !== null) {
+        assertNonEmptyString(payload.planRunId, '计划运行 ID')
+        const run = requireRun(draft, payload.planRunId)
+        assert(run.kind === 'plan', 'invalid_transition', '只有计划运行可以通过 planRunId 提交计划。')
+        assert(run.objectiveId === payload.objectiveId, 'invalid_payload', '计划运行与目标不一致。')
+        assert(
+          event.actor?.kind === 'agent' && event.actor.id === run.sessionId,
+          'not_your_run',
+          '计划运行不属于当前绑定席位。',
+        )
+        assert(run.state === 'active', 'invalid_transition', '只有 active 计划运行可以提交计划。')
+        assert(
+          run.planId === undefined || run.planId === null,
+          'plan_already_exists',
+          '计划运行已经提交过计划。',
+        )
+        run.state = 'reported'
+        run.reportedAt = event.at
+        run.planId = result.plan.id
+        run.lastPlanIssues = []
+        run.updatedAt = event.at
+      }
+      break
+    }
+
+    case 'plan.rejected': {
+      for (const field of Object.keys(payload)) {
+        assert(PLAN_REJECTED_FIELDS.has(field), 'invalid_payload', 'plan.rejected 包含不支持的字段：' + field)
+      }
+      assertNonEmptyString(payload.planRunId, '计划运行 ID')
+      const run = requireRun(draft, payload.planRunId)
+      assert(run.kind === 'plan', 'invalid_transition', '只有计划运行可以记录计划拒绝。')
+      assert(
+        event.actor?.kind === 'agent' && event.actor.id === run.sessionId,
+        'not_your_run',
+        '计划运行不属于当前绑定席位。',
+      )
+      assert(run.state === 'active', 'invalid_transition', '只有 active 计划运行可以记录计划拒绝。')
+      assert(
+        run.planId === undefined || run.planId === null,
+        'plan_already_exists',
+        '计划运行已经提交过计划。',
+      )
+      assert(Array.isArray(payload.issues), 'invalid_payload', '计划拒绝 issues 必须是数组。')
+      const issues = payload.issues.slice(0, 20).map(issue => ({
+        path: typeof issue?.path === 'string' ? issue.path : '',
+        code: typeof issue?.code === 'string' ? issue.code : 'invalid_plan',
+        message: typeof issue?.message === 'string' ? issue.message : '计划校验失败。',
+      }))
+      const rejections = (Number.isSafeInteger(run.planRejections) ? run.planRejections : 0) + 1
+      run.planRejections = rejections
+      run.lastPlanIssues = issues
+      run.updatedAt = event.at
+      if (rejections >= PLAN_LIMITS.maxRevisions) {
+        run.state = 'failed'
+        run.failedAt = event.at
+        run.error = {
+          code: 'plan_revisions_exhausted',
+          message: '计划修订次数已达上限（' + PLAN_LIMITS.maxRevisions + ' 次）。',
+        }
+      }
       break
     }
 
@@ -4102,6 +4352,22 @@ export function assertProjectInvariants(state) {
     assert(run.messageId === null || (typeof run.messageId === 'string' && run.messageId.length > 0), 'invariant_violation', '运行 messageId 无效：' + id)
     assert(run.receiptSeq === null || (Number.isSafeInteger(run.receiptSeq) && run.receiptSeq >= 0), 'invariant_violation', '运行 receiptSeq 无效：' + id)
     assert(run.kind === 'plan' || run.workItemId !== null, 'invariant_violation', '执行/评审运行必须关联工作项：' + id)
+    if (run.kind === 'plan') {
+      assert(typeof run.objectiveId === 'string' && Object.hasOwn(state.objectives, run.objectiveId), 'invariant_violation', '计划运行必须关联目标：' + id)
+      assert(run.workItemId === null, 'invariant_violation', '计划运行不能关联工作项：' + id)
+      assert(
+        run.planId === null || run.planId === undefined || Object.hasOwn(state.plans, run.planId),
+        'invariant_violation',
+        '计划运行引用了不存在的计划：' + id,
+      )
+      if (run.state === 'reported' || run.state === 'settled') {
+        assert(
+          typeof run.planId === 'string' && Object.hasOwn(state.plans, run.planId),
+          'invariant_violation',
+          '已提交的计划运行缺少计划：' + id,
+        )
+      }
+    }
     if (run.workItemId !== null) {
       const item = state.workItems[run.workItemId]
       assert(item !== undefined, 'invariant_violation', '运行引用了不存在的工作项：' + id)
@@ -4110,6 +4376,7 @@ export function assertProjectInvariants(state) {
     if (run.state === 'reported') {
       if (run.kind === 'execute') assert(state.reports[id] !== undefined, 'invariant_violation', '已汇报的执行运行缺少报告：' + id)
       if (run.kind === 'review') assert(state.verdicts[id] !== undefined, 'invariant_violation', '已汇报的评审运行缺少结论：' + id)
+      if (run.kind === 'plan') assert(typeof run.planId === 'string' && Object.hasOwn(state.plans, run.planId), 'invariant_violation', '已提交的计划运行缺少计划：' + id)
     }
   }
 

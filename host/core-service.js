@@ -5,7 +5,7 @@ import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
-import { SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION, budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict, planAutomaticSessionRotations } from './domain/model.js'
+import { SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION, PLAN_LIMITS, budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict, planAutomaticSessionRotations } from './domain/model.js'
 import { LEGACY_STATE_SCHEMA_VERSION } from './infra/data-version.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
@@ -32,6 +32,7 @@ export const OWNER_COMMAND_TYPES = new Set([
   'constraint.delete',
   'objective.create',
   'plan.submit',
+  'plan.retry',
   'seat.bind',
   'seat.roles',
   'seat.rotate',
@@ -55,6 +56,8 @@ export const AGENT_COMMAND_TYPES = new Set([
   'run.activate',
   'run.report',
   'review.complete',
+  'plan.submit',
+  'plan.reject',
 ])
 
 export const TIMER_COMMAND_TYPES = new Set([
@@ -595,7 +598,7 @@ export class CoreService {
     const runs = Object.values(aggregate.snapshot.runs)
       .filter(run => (
         run.seatId === seat.id
-        && run.workItemId !== null
+        && (run.workItemId !== null || run.kind === 'plan')
         && AGENT_VISIBLE_RUN_STATES.has(run.state)
       ))
       .sort((left, right) => {
@@ -603,16 +606,18 @@ export class CoreService {
         return left.id < right.id ? 1 : left.id > right.id ? -1 : 0
       })
       .map(run => {
-        const workItem = aggregate.snapshot.workItems[run.workItemId] ?? null
+        const workItem = run.workItemId === null ? null : (aggregate.snapshot.workItems[run.workItemId] ?? null)
+        const objective = run.kind === 'plan' ? (aggregate.snapshot.objectives[run.objectiveId] ?? null) : null
         const report = aggregate.snapshot.reports[run.id] ?? null
         const verdict = aggregate.snapshot.verdicts[run.id] ?? null
         return {
           runId: run.id,
           workItemId: run.workItemId,
+          objectiveId: run.objectiveId ?? null,
           kind: run.kind,
           state: run.state,
           attemptNo: run.attemptNo,
-          title: workItem?.title ?? null,
+          title: workItem?.title ?? objective?.title ?? null,
           workItemState: workItem?.state ?? null,
           waitingOn: workItem?.waitingOn ?? null,
           deliveryId: run.deliveryId,
@@ -622,6 +627,10 @@ export class CoreService {
           canReport: run.kind === 'execute'
             && report === null
             && (run.state === 'delivered' || run.state === 'active'),
+          canSubmitPlan: run.kind === 'plan'
+            && (run.planId === undefined || run.planId === null)
+            && (run.state === 'delivered' || run.state === 'active'),
+          planRejections: run.kind === 'plan' ? (run.planRejections ?? 0) : null,
           createdAt: run.createdAt,
           updatedAt: run.updatedAt,
         }
@@ -648,7 +657,56 @@ export class CoreService {
     if (run.seatId !== seat.id) {
       throw new CommandError('not_your_run', '该运行不属于当前绑定席位。')
     }
-    if (run.workItemId === null || !AGENT_VISIBLE_RUN_STATES.has(run.state)) {
+    if (!AGENT_VISIBLE_RUN_STATES.has(run.state)) {
+      throw new CommandError('run_not_delivered', '该运行尚未投递到当前会话，或不是工作项运行。')
+    }
+    if (run.kind === 'plan') {
+      const objective = aggregate.snapshot.objectives[run.objectiveId]
+      if (objective === undefined) {
+        throw new CommandError('not_found', '计划运行引用的目标不存在：' + String(run.objectiveId ?? ''))
+      }
+      const workOrder = buildWorkOrderForRun({
+        snapshot: aggregate.snapshot,
+        project: aggregate.snapshot.project,
+        workItem: null,
+        run,
+        deliveryId: run.deliveryId,
+      })
+      return {
+        seat: seatView(seat),
+        workOrder,
+        run: {
+          id: run.id,
+          state: run.state,
+          kind: run.kind,
+          attemptNo: run.attemptNo,
+          deliveryId: run.deliveryId,
+          messageId: run.messageId,
+          receiptSeq: run.receiptSeq,
+          deliveredAt: run.deliveredAt ?? null,
+          startedAt: run.startedAt ?? null,
+          reportedAt: run.reportedAt ?? null,
+          planId: run.planId ?? null,
+          planRejections: run.planRejections ?? 0,
+          lastPlanIssues: structuredClone(run.lastPlanIssues ?? []),
+          error: run.error ?? null,
+        },
+        objective: {
+          id: objective.id,
+          title: objective.title,
+          brief: objective.brief,
+          risk: objective.risk,
+          state: objective.state,
+          createdAt: objective.createdAt,
+          updatedAt: objective.updatedAt,
+        },
+        workItem: null,
+        report: null,
+        verdict: null,
+        latestReport: null,
+      }
+    }
+    if (run.workItemId === null) {
       throw new CommandError('run_not_delivered', '该运行尚未投递到当前会话，或不是工作项运行。')
     }
     const workItem = aggregate.snapshot.workItems[run.workItemId]
@@ -723,7 +781,7 @@ export class CoreService {
         throw new CommandError('not_your_run', '该运行不属于当前绑定席位。')
       }
       if (run.kind !== 'execute') {
-        throw new CommandError('invalid_command', 'matrix_work report 只接受执行运行；评审请使用 matrix_review。')
+        throw new CommandError('invalid_command', 'matrix_work report 只接受执行运行；评审请使用 matrix_review，计划请使用 matrix_plan。')
       }
       if (run.workItemId === null || !AGENT_VISIBLE_RUN_STATES.has(run.state)) {
         throw new CommandError('run_not_delivered', '该运行尚未投递到当前会话。')
@@ -858,6 +916,145 @@ export class CoreService {
         autoUnlocked: reviewResult.data?.autoUnlocked ?? [],
         autoAssignments: reviewResult.data?.autoAssignments ?? [],
         autoReviews: reviewResult.data?.autoReviews ?? [],
+      }
+    })
+  }
+
+  async agentPlanSubmit(sessionId, input) {
+    await this.requireOpen()
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      throw new CommandError('invalid_command', 'matrix_plan 参数必须是对象。')
+    }
+    if (typeof input.planRunId !== 'string' || input.planRunId.trim().length === 0) {
+      throw new CommandError('invalid_command', 'matrix_plan 需要非空的 planRunId。')
+    }
+    if (typeof input.objectiveId !== 'string' || input.objectiveId.trim().length === 0) {
+      throw new CommandError('invalid_command', 'matrix_plan 需要非空的 objectiveId。')
+    }
+    if (!Array.isArray(input.items)) {
+      throw new CommandError('invalid_command', 'matrix_plan 的 items 必须是数组。')
+    }
+    const planRunId = input.planRunId.trim()
+    const objectiveId = input.objectiveId.trim()
+    return this.withAgentLock(planRunId, async () => {
+      await this.actor.ensureLoaded()
+      const aggregate = this.actor.current()
+      const snapshot = aggregate.snapshot
+      const seat = requireBoundSeat(snapshot, sessionId)
+      const run = snapshot.runs[planRunId]
+      if (run === undefined) {
+        throw new CommandError('not_found', '计划运行不存在：' + planRunId)
+      }
+      if (run.seatId !== seat.id) {
+        throw new CommandError('not_your_run', '该计划运行不属于当前绑定席位。')
+      }
+      if (run.kind !== 'plan') {
+        throw new CommandError('invalid_command', 'matrix_plan 只接受计划运行。')
+      }
+      if (run.objectiveId !== objectiveId) {
+        throw new CommandError('invalid_command', 'matrix_plan 的 objectiveId 与计划运行不一致。')
+      }
+      if (run.planId) {
+        const plan = snapshot.plans[run.planId] ?? null
+        return {
+          ok: true,
+          planRunId,
+          objectiveId,
+          planId: run.planId,
+          plan,
+          items: plan?.items ?? [],
+          replayed: true,
+          runState: run.state,
+          planRejections: run.planRejections ?? 0,
+        }
+      }
+      if (run.state === 'failed') {
+        return {
+          ok: false,
+          planRunId,
+          objectiveId,
+          error: {
+            code: run.error?.code ?? 'plan_run_failed',
+            message: run.error?.message ?? '计划运行已经失败。',
+          },
+          retryable: false,
+          runState: 'failed',
+          planRejections: run.planRejections ?? 0,
+          revisionsRemaining: 0,
+        }
+      }
+      if (run.state === 'queued' || run.state === 'dispatching') {
+        throw new CommandError('run_not_delivered', '该计划运行尚未投递到当前会话。')
+      }
+      if (run.state === 'delivered') {
+        await this.submitAgentCommand(sessionId, {
+          type: 'run.activate',
+          operationId: 'agent-activate:' + planRunId,
+          payload: { runId: planRunId },
+        })
+      } else if (run.state !== 'active') {
+        throw new CommandError('run_not_active', '只有 delivered 或 active 计划运行可以提交计划：' + run.state)
+      }
+      try {
+        const result = await this.submitAgentCommand(sessionId, {
+          type: 'plan.submit',
+          operationId: 'agent-plan:' + planRunId,
+          payload: {
+            planRunId,
+            objectiveId,
+            items: input.items,
+          },
+        })
+        const after = this.actor.current().snapshot
+        const plan = result.data?.planId ? after.plans[result.data.planId] ?? null : null
+        const runAfter = after.runs[planRunId]
+        return {
+          ok: true,
+          planRunId,
+          objectiveId,
+          planId: result.data?.planId ?? null,
+          plan,
+          items: result.data?.items ?? [],
+          replayed: result.replayed === true,
+          runState: runAfter?.state ?? null,
+          planRejections: runAfter?.planRejections ?? 0,
+          autoSettled: result.data?.autoSettled ?? [],
+          autoUnlocked: result.data?.autoUnlocked ?? [],
+          autoAssignments: result.data?.autoAssignments ?? [],
+          autoReviews: result.data?.autoReviews ?? [],
+        }
+      } catch (error) {
+        if (error?.code !== 'invalid_plan' || !Array.isArray(error?.details?.issues)) throw error
+        const issues = error.details.issues.slice(0, 20).map(issue => ({
+          path: typeof issue?.path === 'string' ? issue.path : '',
+          code: typeof issue?.code === 'string' ? issue.code : 'invalid_plan',
+          message: typeof issue?.message === 'string' ? issue.message : '计划校验失败。',
+        }))
+        const beforeReject = this.actor.current().snapshot.runs[planRunId]
+        const attempt = (beforeReject?.planRejections ?? 0) + 1
+        const rejected = await this.submitAgentCommand(sessionId, {
+          type: 'plan.reject',
+          operationId: 'agent-plan-reject:' + planRunId + ':' + attempt,
+          payload: { planRunId, issues },
+        })
+        const after = this.actor.current().snapshot
+        const runAfter = after.runs[planRunId]
+        const planRejections = runAfter?.planRejections ?? attempt
+        return {
+          ok: false,
+          planRunId,
+          objectiveId,
+          error: {
+            code: 'invalid_plan',
+            message: error.message,
+            issues,
+          },
+          retryable: runAfter?.state !== 'failed',
+          runState: runAfter?.state ?? null,
+          planRejections,
+          revisionsRemaining: Math.max(0, PLAN_LIMITS.maxRevisions - planRejections),
+          autoSettled: rejected.data?.autoSettled ?? [],
+        }
       }
     })
   }

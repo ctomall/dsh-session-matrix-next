@@ -1,15 +1,15 @@
 # M1-8 脚本化模型端到端与崩溃恢复验证记录
 
-验证时间：2027-01-01（Asia/Shanghai，UTC+8）；证据生成于 `2026-12-31T18:33:26Z`。<br>
+验证时间：2027-01-01（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-01T12:21:02Z`。<br>
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
-验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失。
+验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景，验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项。
 
 ## 实现与验证范围
 
 - **本轮不新增宿主业务命令、领域状态或工作台 UI**。M1-8 把 M1-1 至 M1-7 的计划、自动分派、Outbox、`matrix_work`/`matrix_review`、依赖解锁、持久 Timer 与异常收件箱串在真实 DSH 和模型驱动的 Turn 上验证；既有实现未发现需要修改的业务逻辑。前端没有变更，因此本轮没有新的 `ui-motion` / `unslop` 界面实现或截图。
 - **新增可复现验证环境** `tests-e2e/m1-8/`：
-  - `model-server.mjs`：只监听本机回环地址的 OpenAI Chat Completions 兼容脚本化模型，按请求中的工作单和工具列表确定性返回 `matrix_work read`、`matrix_work report` 或 `matrix_review pass`；含 `/control` 接口用于在模型响应前暂停。
-  - `probe/index.js`：临时 DSH 插件，负责创建执行/评审会话、为两个会话选择 `scripted/scripted-model`、按场景包装 `sessionController.prompt` 注入“DSH 接受前阻塞”或“DSH 接受后阻塞”，并周期性审计会话历史。
+  - `model-server.mjs`：只监听本机回环地址的 OpenAI Chat Completions 兼容脚本化模型，按请求中的工作单和工具列表确定性返回 `matrix_work read`、`matrix_work report`、`matrix_review pass` 或 `matrix_plan`；含 `/control` 接口用于在模型响应前暂停。
+  - `probe/index.js`：临时 DSH 插件，负责创建执行/评审/协调者三个会话、为它们选择 `scripted/scripted-model`、按场景包装 `sessionController.prompt` 注入“DSH 接受前阻塞”或“DSH 接受后阻塞”，并周期性审计会话历史。
   - `run.mjs`：创建临时 `DSH_HOME` 与 profile、安装当前插件、启动脚本化模型与 DSH、通过 DSH Operator Connect + Owner API 设置目标/计划/席位、注入 `SIGKILL`、重启并断言结果，最后生成脱敏证据。
 - **脚本化模型配置**（写在临时 profile 的 `cordis.patch.yml`，不在插件默认配置中）：provider `scripted`，model `scripted-model`，`api: openai-completions`，`baseURL` 指向本机回环模型服务，`apiKeyEnv: SCRIPTED_API_KEY`（启动 DSH 时提供哑值），不需要真实模型 API key。
 - **自动续跑配置**：临时 profile 在 `dsh.profile.bundles` 中显式启用 DSH 自带的实验性 bundle `@deepseek-ai/dsh-session-auto-resume`，配置为 `policy: resume`、`unsettledPolicy: resume`、`settleMs: 1000`、`concurrency: 4`。
@@ -18,9 +18,9 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 
 ## 自动化与端到端结果
 
-- `pnpm test`：**105 项通过**，0 失败。
+- `pnpm test`：**198 项通过**，0 失败。
 - `pnpm run check`：通过（含 `tests-e2e/m1-8/run.mjs`、`model-server.mjs` 与探针的 `node --check`）。
-- `node tests-e2e/m1-8/run.mjs`：**5 个场景全部通过，共 145 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
+- `node tests-e2e/m1-8/run.mjs`：**6 个场景全部通过，共 156 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
 - 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。
 
 ### 场景结果总览
@@ -32,8 +32,13 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 | `crash-before-report` | 汇报前 | Run `delivered`；`matrix_work read` 完成；汇报工具调用的流式响应未完成；报告不存在 | 1 项 `done`；1 执行 Run（attempt 1）、1 评审 Run、1 报告、1 个 `pass` | 1 | 1 → 2 / 0 |
 | `crash-before-delivery` | 投递前/投递中（DSH 接受前） | 第一个效果 `inflight`（attempts 1）且 prompt 被阻塞；第二个效果 `pending`（attempts 0）；DSH 历史 0 条 | 2 项全部 `done`；2 执行 Run（attempt 1）、2 评审 Run、2 报告、2 个 `pass` | 第一个 2，第二个 1 | 2 → 2 / 0 |
 | `crash-after-accepted-prompt` | DSH 接受 prompt 后、回执写回前 | DSH 已记录消息（`user/message` 与 `agent/inbox/spliced` 各 1）；Run 仍 `dispatching`；效果仍 `inflight`（attempts 1）；报告不存在 | 1 项 `done`；1 执行 Run（attempt 1）、1 评审 Run、1 报告、1 个 `pass` | 1（不重投） | 2 → 3 / 0 |
+| `coordinator-plan` | 不崩溃 | 绑定协调者席位，空目标触发自动计划 Run；模型读取计划工作单 | 计划 Run `settled`、计划已接受、工作项 `ready`（手动分派不产生执行/评审 Run） | 1 | 0 / 0 |
 
-所有崩溃场景的 DSH 退出信号均为 `SIGKILL`。每个 Run 最终都满足：执行 Run 的 `run.reported` 事件恰 1 条、评审 Run 的 `review.completed` 事件恰 1 条、两类 Run 的 `run.delivered` 事件各恰 1 条；每个投递在目标会话的 `user/message` 与 `agent/inbox/spliced` 都恰 1 次（两个会话合计也恰 1 次）；每个执行 Run 恰调用 `matrix_work read` 与 `matrix_work report` 各 1 次，每个评审 Run 恰调用 `matrix_work read` 与 `matrix_review` 各 1 次；所有场景 open 异常为 0。
+所有崩溃场景的 DSH 退出信号均为 `SIGKILL`。每个 Run 最终都满足：执行 Run 的 `run.reported` 事件恰 1 条、评审 Run 的 `review.completed` 事件恰 1 条、两类 Run 的 `run.delivered` 事件各恰 1 条；每个投递在目标会话的 `user/message` 与 `agent/inbox/spliced` 都恰 1 次（三个会话合计也恰 1 次）；每个执行 Run 恰调用 `matrix_work read` 与 `matrix_work report` 各 1 次，每个评审 Run 恰调用 `matrix_work read` 与 `matrix_review` 各 1 次；所有场景 open 异常为 0。
+
+### 协调者自动拆解（coordinator-plan）
+
+该场景在已有执行/评审席位之外绑定 `seat_coord`（角色 `coordinator`，会话 `session-smn-m18-coord`），将分派模式设为手动，然后创建空目标。`objective.create` 在同一提交中自动生成 `planRun`；Outbox 把 `[Session Matrix 计划工作单]` 投递给协调者会话。脚本化模型先调用 `matrix_work read` 读取计划工作单，再调用 `matrix_plan` 提交一个带验收标准的计划项。Host 校验通过后创建 `plan` 和 `workItem`，计划 Run 自动结算；由于分派为手动，工作项保持 `ready`，不产生执行/评审模型调用。11 项场景断言覆盖计划 Run 类型与状态、计划条数、`plan.accepted` 事件、工作项角色与状态、无额外执行/评审 Run、无 open 异常、投递效果、投递消息次数、`matrix_work:read`/`matrix_plan` 工具调用，以及模型确实收到计划工作单。完整结果（26 + 28 + 29 + 33 + 29 + 11 = 156 项）通过，无 pageerror。
 
 ### 无崩溃基线
 
@@ -96,9 +101,9 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 ## 自动化与本地检查
 
 ```text
-pnpm test                    # 105 项通过，0 失败
+pnpm test                    # 198 项通过，0 失败
 pnpm run check               # 通过（含 e2e 脚本语法检查）
-node tests-e2e/m1-8/run.mjs  # 5 个场景全部通过，145 项断言
+node tests-e2e/m1-8/run.mjs  # 6 个场景全部通过，156 项断言
 git diff --check             # 通过
 ```
 
@@ -109,7 +114,7 @@ git diff --check             # 通过
 - 立即续跑被中断的 Agent Turn 依赖 DSH 实验性 bundle `@deepseek-ai/dsh-session-auto-resume`；它默认关闭，且行为可能随 DSH alpha 版本变化。未启用时只保证插件侧 Outbox/Timer/异常路径的最终处理，不保证重启后立即续跑。
 - 脚本化模型是确定性的控制流替身，只验证工具调用、状态机、投递/回执与恢复语义，不验证真实模型的推理质量、长上下文、Token 成本或外部 provider 延迟。
 - 验证限于本机回环网络和单 Host、单 owner 的隔离 profile；没有验证多 Host、多 owner、并发多项目或生产 profile 的升级。
-- 没有新增 UI、截图或 `ui-motion` / `unslop` 记录；工作台仍沿用 M1-7 的界面。
+- M1-8 自身不验证 UI/截图；协调者计划失败/重试界面由原型对齐脚本（28/28）验证。工作台仍沿用既有界面。
 - 失败重试、门禁审批、约束分级与工具守卫的独立端到端验证属于后续 M2；M2-1 已通过真实 DSH 界面/API 验证风险门禁、暂停/恢复、`SIGKILL` 重启保持与席位隔离恢复（重试/退避/SLA 时序由 `tests/policy-flow.test.mjs` 覆盖），但未使用模型 Turn 驱动策略流程。本轮的崩溃演练集中在正常完成路径和投递/回执/汇报边界。坏计划拒绝由 M1-1、插件升级/HMR 生命周期由 M0-7、重启时 Timer 不重复由 M1-7 覆盖。
 - 验证脚本没有接入 CI，且要求 DSH CLI 与本机 `pnpm` 可用；在没有 DSH 的环境中不可运行。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 仍为 v0.1.0。

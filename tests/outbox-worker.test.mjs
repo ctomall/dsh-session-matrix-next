@@ -631,3 +631,66 @@ test('successor work orders carry completed dependency reports and artifacts', (
   assert.match(text, /dependencies:\n- Build API \[done\] — API ready for consumers \(成果: src\/api\.js\)/)
   assert.match(text, /使用 matrix_work action=read/)
 })
+
+test('OutboxWorker delivers a coordinator plan work order without requiring a work item', async () => {
+  const storageDomain = new FakeStorageDomain()
+  const sessions = new FakeSessionAdapter()
+  const engine = new CoreService({
+    storageDomain,
+    sessions,
+    projectId: 'project_plan_outbox',
+    projectName: 'Plan outbox project',
+    rootPath: '/tmp/plan-outbox-project',
+  })
+  await engine.open()
+  try {
+    let view = await engine.bootstrap()
+    const session = await sessions.createSession({ cwd: '/tmp/plan-outbox-project', agentPreset: 'standard' })
+    const seat = await engine.submitCommand({
+      type: 'seat.bind',
+      operationId: 'op_plan_outbox_seat',
+      expectedRevision: view.revision,
+      payload: {
+        seatId: 'seat_coord',
+        sessionId: session.sessionId,
+        label: 'Coordinator',
+        roles: ['coordinator'],
+        capacity: { maxRuns: 1 },
+      },
+    })
+    const objective = await engine.submitCommand({
+      type: 'objective.create',
+      operationId: 'op_plan_outbox_objective',
+      expectedRevision: seat.revision,
+      payload: { title: 'Plan outbox goal', brief: 'Coordinate this goal', risk: 'medium' },
+    })
+    const planned = objective.data.autoPlanRuns?.[0]
+    assert.ok(planned)
+    const worker = new OutboxWorker({
+      core: engine,
+      sessions,
+      intervalMs: 20,
+      promptTimeoutMs: 500,
+    })
+    assert.equal(await worker.tick(), 1)
+    const prompt = sessions.calls.find(call => call.method === 'promptText')
+    assert.ok(prompt)
+    assert.equal(prompt.sessionId, session.sessionId)
+    assert.match(prompt.text, /\[Session Matrix 计划工作单\]/)
+    assert.match(prompt.text, /expectedTool: matrix_plan/)
+    assert.match(prompt.text, new RegExp('planRunId: ' + planned.planRunId))
+    assert.match(prompt.text, /objectiveTitle: Plan outbox goal/)
+    assert.match(prompt.text, /roleCatalog:/)
+    assert.match(prompt.text, /coordinator \(plan, coordination\)/)
+    assert.match(prompt.text, /revisionsRemaining: 3/)
+
+    view = await engine.bootstrap()
+    const run = view.snapshot.runs[planned.planRunId]
+    assert.equal(run.state, 'delivered')
+    assert.equal(run.workItemId, null)
+    const effect = view.outbox.find(entry => entry.payload?.runId === planned.planRunId)
+    assert.equal(effect.state, 'done')
+  } finally {
+    await engine.close()
+  }
+})

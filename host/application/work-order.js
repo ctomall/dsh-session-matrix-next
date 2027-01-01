@@ -1,3 +1,5 @@
+import { PLAN_LIMITS } from '../domain/model.js'
+
 const MAX_BRIEF_CHARS = 1200
 const MAX_REPORT_SUMMARY_CHARS = 800
 const MAX_REPORT_ARTIFACTS_SHOWN = 10
@@ -134,6 +136,19 @@ export function buildWorkOrder({
 }
 
 export function buildWorkOrderForRun({ snapshot, project, workItem, run, deliveryId, budget = null, deadline = null }) {
+  if (run?.kind === 'plan') {
+    const objective = snapshot?.objectives?.[run.objectiveId]
+    if (objective === undefined) {
+      throw new Error('计划运行缺少目标：' + String(run.objectiveId ?? ''))
+    }
+    return buildPlanWorkOrder({
+      project,
+      objective,
+      run,
+      deliveryId,
+      roleCatalog: Array.isArray(project?.roleCatalog) ? project.roleCatalog : [],
+    })
+  }
   const context = workOrderContext(snapshot, workItem)
   return buildWorkOrder({
     project,
@@ -150,6 +165,96 @@ export function buildWorkOrderForRun({ snapshot, project, workItem, run, deliver
       ? run.constraintsVersion
       : (Number.isSafeInteger(project?.constraintsVersion) ? project.constraintsVersion : 0),
   })
+}
+
+/**
+ * Plan work order for a coordinator seat. It carries the objective, the
+ * project role catalog and plan limits instead of a work item and report
+ * contract. The plan run id is the only control identifier the coordinator
+ * needs beyond the objective id.
+ */
+export function buildPlanWorkOrder({
+  project,
+  objective,
+  run,
+  deliveryId = null,
+  roleCatalog = [],
+}) {
+  if (objective === null || typeof objective !== 'object') throw new TypeError('objective 必须是对象。')
+  if (run === null || typeof run !== 'object') throw new TypeError('run 必须是对象。')
+  if (!Array.isArray(roleCatalog)) throw new TypeError('roleCatalog 必须是数组。')
+  const planRejections = Number.isSafeInteger(run.planRejections) ? run.planRejections : 0
+  return {
+    projectId: project?.id ?? '',
+    objectiveId: objective.id,
+    objectiveTitle: objective.title,
+    objectiveBrief: objective.brief ?? '',
+    objectiveRisk: objective.risk ?? 'medium',
+    planRunId: run.id,
+    runId: run.id,
+    deliveryId: deliveryId ?? run.deliveryId ?? null,
+    kind: 'plan',
+    expectedToolProtocol: 'matrix_plan',
+    attemptNo: run.attemptNo ?? 1,
+    planRejections,
+    maxRevisions: PLAN_LIMITS.maxRevisions,
+    planLimits: {
+      maxItems: PLAN_LIMITS.maxItems,
+      maxKeyLength: PLAN_LIMITS.maxKeyLength,
+      maxTitleLength: PLAN_LIMITS.maxTitleLength,
+      maxBriefLength: PLAN_LIMITS.maxBriefLength,
+      maxAcceptanceCriteria: PLAN_LIMITS.maxAcceptanceCriteria,
+      maxDependencies: PLAN_LIMITS.maxDependencies,
+      maxRevisions: PLAN_LIMITS.maxRevisions,
+    },
+    roleCatalog: roleCatalog.map(role => ({
+      id: role.id,
+      capabilities: Array.isArray(role.capabilities) ? [...role.capabilities] : [],
+    })),
+  }
+}
+
+function renderPlanWorkOrderText(workOrder) {
+  const lines = []
+  lines.push('[Session Matrix 计划工作单]')
+  lines.push('projectId: ' + (workOrder.projectId ?? ''))
+  lines.push('objectiveId: ' + (workOrder.objectiveId ?? ''))
+  lines.push('planRunId: ' + (workOrder.planRunId ?? workOrder.runId ?? ''))
+  lines.push('runId: ' + (workOrder.runId ?? ''))
+  lines.push('deliveryId: ' + (workOrder.deliveryId ?? ''))
+  lines.push('kind: plan')
+  lines.push('expectedTool: matrix_plan')
+  lines.push('objectiveTitle: ' + (workOrder.objectiveTitle ?? workOrder.title ?? ''))
+  lines.push('objectiveRisk: ' + (workOrder.objectiveRisk ?? 'medium'))
+  lines.push('objectiveBrief: ' + truncate(workOrder.objectiveBrief ?? workOrder.brief ?? '', MAX_BRIEF_CHARS))
+  const roles = Array.isArray(workOrder.roleCatalog) ? workOrder.roleCatalog : []
+  lines.push('roleCatalog:')
+  if (roles.length === 0) {
+    lines.push('- （无）')
+  } else {
+    for (const role of roles) {
+      lines.push('- ' + role.id + (Array.isArray(role.capabilities) && role.capabilities.length > 0
+        ? ' (' + role.capabilities.join(', ') + ')'
+        : ''))
+    }
+  }
+  const limits = workOrder.planLimits ?? {}
+  lines.push('planLimits: ' + JSON.stringify({
+    maxItems: limits.maxItems ?? PLAN_LIMITS.maxItems,
+    maxAcceptanceCriteria: limits.maxAcceptanceCriteria ?? PLAN_LIMITS.maxAcceptanceCriteria,
+    maxDependencies: limits.maxDependencies ?? PLAN_LIMITS.maxDependencies,
+    maxRevisions: limits.maxRevisions ?? PLAN_LIMITS.maxRevisions,
+  }))
+  const planRejections = workOrder.planRejections ?? 0
+  lines.push('planRejections: ' + planRejections)
+  lines.push('revisionsRemaining: ' + Math.max(0, (workOrder.maxRevisions ?? PLAN_LIMITS.maxRevisions) - planRejections))
+  lines.push('')
+  lines.push('请使用 matrix_plan 提交计划：planRunId、objectiveId 与 items[]。')
+  lines.push('每个 item 需要 key、title、acceptanceCriteria[]；可选 brief、requiredRole、requiredCapabilities[]、taskType、dependencies[]、risk。')
+  lines.push('dependencies 使用本计划内的 key 或已有工作项 ID；Host 会校验 DAG、角色/能力、数量上限和验收标准。')
+  lines.push('计划不合法时 Host 会返回 issues；可修正后重新提交，但修订次数有限。')
+  lines.push('计划通过后工作项会自动创建并按策略分派；重复提交会返回原回执。')
+  return lines.join('\n')
 }
 
 function renderReportContext(workOrder, lines) {
@@ -259,6 +364,9 @@ function renderConstraints(workOrder, lines) {
 export function renderWorkOrderText(workOrder) {
   if (workOrder === null || typeof workOrder !== 'object' || Array.isArray(workOrder)) {
     throw new TypeError('workOrder 必须是对象。')
+  }
+  if (workOrder.kind === 'plan' || workOrder.expectedToolProtocol === 'matrix_plan') {
+    return renderPlanWorkOrderText(workOrder)
   }
   const lines = []
   lines.push('[Session Matrix 工作单]')

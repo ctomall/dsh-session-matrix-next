@@ -10,6 +10,7 @@ import {
   applyEvents,
   budgetStatus,
   planAutoAssignments,
+  planAutoPlanRuns,
   planAutoReviews,
   planDependencyUnlocks,
   planExecutionGates,
@@ -98,6 +99,17 @@ function planEffects(snapshot, eventSpecs) {
         target: { seatId: spec.payload.reviewerSeatId, sessionId: seat?.sessionId ?? null },
         payload: { runId: spec.payload.reviewRunId, workItemId: spec.payload.workItemId, kind: 'review' },
         idempotencyKey: 'deliver:' + spec.payload.reviewRunId,
+      })
+    } else if (spec.type === 'plan.requested') {
+      const run = snapshot.runs?.[spec.payload.planRunId]
+      const seatId = run?.seatId ?? spec.payload.seatId
+      const seat = snapshot.seats[seatId]
+      effects.push({
+        id: 'effect_deliver_' + spec.payload.planRunId,
+        kind: 'run.deliver',
+        target: { seatId, sessionId: seat?.sessionId ?? null },
+        payload: { runId: spec.payload.planRunId, objectiveId: spec.payload.objectiveId, kind: 'plan' },
+        idempotencyKey: 'deliver:' + spec.payload.planRunId,
       })
     }
   }
@@ -345,7 +357,30 @@ function eventLogFields(projectId, event, aggregate, operationId, commandType) {
     case 'plan.accepted':
       if (typeof payload.objectiveId === 'string') fields.objectiveId = payload.objectiveId
       if (typeof payload.planId === 'string') fields.planId = payload.planId
+      if (typeof payload.planRunId === 'string') {
+        runId = payload.planRunId
+        const planRun = snapshot.runs?.[runId] ?? null
+        attempt = planRun?.attemptNo ?? null
+      }
       break
+    case 'plan.requested':
+      if (typeof payload.objectiveId === 'string') fields.objectiveId = payload.objectiveId
+      if (typeof payload.seatId === 'string') fields.seatId = payload.seatId
+      runId = payload.planRunId ?? null
+      attempt = runId === null ? null : (snapshot.runs?.[runId]?.attemptNo ?? null)
+      break
+    case 'plan.rejected': {
+      runId = payload.planRunId ?? null
+      const run = runId === null ? null : snapshot.runs?.[runId] ?? null
+      if (run?.objectiveId) fields.objectiveId = run.objectiveId
+      attempt = run?.attemptNo ?? null
+      if (Array.isArray(payload.issues) && payload.issues.length > 0) {
+        reason = payload.issues[0]?.code ?? 'plan_rejected'
+      } else {
+        reason = 'plan_rejected'
+      }
+      break
+    }
     case 'seat.bound':
     case 'seat.rolesUpdated':
     case 'seat.rotated':
@@ -935,7 +970,27 @@ export class ProjectActor {
     offset += autoReviewEvents.length
     const finalState = applyEvents(afterAssign, autoReviewEvents)
 
-    const exceptionPlan = planExceptionActions({ finalState, usedExceptionIds })
+    const autoPlanRuns = planAutoPlanRuns(finalState).map(selection => {
+      let planRunId
+      do {
+        planRunId = generateId('planRun')
+      } while (usedRunIds.has(planRunId))
+      usedRunIds.add(planRunId)
+      return { ...selection, planRunId }
+    })
+    const autoPlanSpecs = autoPlanRuns.map(plan => ({
+      type: 'plan.requested',
+      payload: {
+        objectiveId: plan.objectiveId,
+        planRunId: plan.planRunId,
+        seatId: plan.seatId,
+      },
+    }))
+    const autoPlanEvents = makeEvents(autoPlanSpecs, offset)
+    offset += autoPlanEvents.length
+    const afterPlans = applyEvents(finalState, autoPlanEvents)
+
+    const exceptionPlan = planExceptionActions({ finalState: afterPlans, usedExceptionIds })
     const exceptionCloseSpecs = exceptionPlan.closeSpecs.map(item => ({
       type: 'exception.resolved',
       payload: {
@@ -947,7 +1002,7 @@ export class ProjectActor {
     }))
     const exceptionCloseEvents = makeEvents(exceptionCloseSpecs, offset)
     offset += exceptionCloseEvents.length
-    const afterExceptionClose = applyEvents(finalState, exceptionCloseEvents)
+    const afterExceptionClose = applyEvents(afterPlans, exceptionCloseEvents)
     const exceptionOpenSpecs = exceptionPlan.openSpecs.map(item => ({
       type: 'exception.opened',
       payload: item,
@@ -964,6 +1019,7 @@ export class ProjectActor {
       ...gateSpecs,
       ...autoSpecs,
       ...autoReviewSpecs,
+      ...autoPlanSpecs,
       ...exceptionCloseSpecs,
       ...exceptionOpenSpecs,
     ]
@@ -975,6 +1031,7 @@ export class ProjectActor {
       ...gateEvents,
       ...autoEvents,
       ...autoReviewEvents,
+      ...autoPlanEvents,
       ...exceptionCloseEvents,
       ...exceptionOpenEvents,
     ]
@@ -994,6 +1051,7 @@ export class ProjectActor {
     if (budgetControl.shouldClose) result.autoBudgetCleared = true
     if (autoAssignments.length > 0) result.autoAssignments = autoAssignments
     if (autoReviews.length > 0) result.autoReviews = autoReviews
+    if (autoPlanRuns.length > 0) result.autoPlanRuns = autoPlanRuns
     if (settleSpecs.length > 0) result.autoSettled = settleSpecs.map(spec => spec.payload.runId)
     if (unlocked.length > 0) result.autoUnlocked = unlocked
     if (gated.length > 0) result.autoGated = gated

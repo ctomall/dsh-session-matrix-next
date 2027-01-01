@@ -1,4 +1,4 @@
-import { REPORT_CHECK_STATUSES, REPORT_LIMITS, REVIEW_LIMITS } from '../domain/model.js'
+import { PLAN_LIMITS, REPORT_CHECK_STATUSES, REPORT_LIMITS, REVIEW_LIMITS } from '../domain/model.js'
 
 function jsonOutput(value) {
   return [{ type: 'text', text: JSON.stringify(value) }]
@@ -7,7 +7,7 @@ function jsonOutput(value) {
 function requireAgentSessionId(exec) {
   const sessionId = exec?.agent?.id
   if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-    throw new Error('matrix_work 需要在已绑定席位的 Agent 会话中调用。')
+    throw new Error('会话矩阵工具需要在已绑定席位的 Agent 会话中调用。')
   }
   return sessionId
 }
@@ -222,6 +222,100 @@ export function createMatrixReviewTool(core) {
   }
 }
 
+export function createMatrixPlanTool(core) {
+  return {
+    name: 'matrix_plan',
+    host: 'independent',
+    description:
+      'Submit a plan for the plan run assigned to the bound coordinator seat. '
+      + 'The seat identity comes from this session; projectId and seatId are not accepted. '
+      + 'Use matrix_work action=list/read with the plan runId to inspect the objective, role catalog, plan limits and revision state. '
+      + 'planRunId, objectiveId and items[] are required. Each item needs a unique key, title and at least one acceptance criterion; '
+      + 'brief, requiredRole, requiredCapabilities, taskType, dependencies and risk are optional. Dependencies reference keys in this plan or existing work item ids. '
+      + 'The host validates the DAG, roles, capabilities, item count and acceptance criteria. '
+      + 'An invalid plan returns issues; fix and resubmit, but the number of revisions is limited. '
+      + 'Accepted plans create work items and let the normal dispatch/review flow continue. A duplicate submission returns the original plan receipt.',
+    parameters: {
+      type: 'object',
+      properties: {
+        planRunId: {
+          type: 'string',
+          description: 'Plan run id from the delivered plan work order.',
+        },
+        objectiveId: {
+          type: 'string',
+          description: 'Objective id from the delivered plan work order.',
+        },
+        items: {
+          type: 'array',
+          description: 'Planned work items, at most ' + PLAN_LIMITS.maxItems + ' entries.',
+          items: {
+            type: 'object',
+            properties: {
+              key: {
+                type: 'string',
+                description: 'Unique plan key used by dependencies, at most ' + PLAN_LIMITS.maxKeyLength + ' characters.',
+              },
+              title: {
+                type: 'string',
+                description: 'Work item title, at most ' + PLAN_LIMITS.maxTitleLength + ' characters.',
+              },
+              brief: {
+                type: 'string',
+                description: 'Optional work item brief, at most ' + PLAN_LIMITS.maxBriefLength + ' characters.',
+              },
+              acceptanceCriteria: {
+                type: 'array',
+                description: 'At least one non-empty acceptance criterion; at most ' + PLAN_LIMITS.maxAcceptanceCriteria + ' entries.',
+                items: { type: 'string' },
+              },
+              requiredRole: {
+                type: 'string',
+                description: 'Optional role id from the project role catalog.',
+              },
+              requiredCapabilities: {
+                type: 'array',
+                description: 'Optional capabilities from the project role catalog; at most ' + PLAN_LIMITS.maxRequiredCapabilities + ' entries.',
+                items: { type: 'string' },
+              },
+              taskType: {
+                type: 'string',
+                description: 'Optional task type used by constraint scope matching, at most ' + PLAN_LIMITS.maxTaskTypeLength + ' characters.',
+              },
+              dependencies: {
+                type: 'array',
+                description: 'Optional dependency keys or existing work item ids; at most ' + PLAN_LIMITS.maxDependencies + ' entries.',
+                items: { type: 'string' },
+              },
+              risk: {
+                type: 'string',
+                enum: ['low', 'medium', 'high'],
+                description: 'Optional risk level; defaults to medium.',
+              },
+            },
+            required: ['key', 'title', 'acceptanceCriteria'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['planRunId', 'objectiveId', 'items'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object' },
+      render: (_args, value) => jsonOutput(value),
+    },
+    async execute(args, exec) {
+      const sessionId = requireAgentSessionId(exec)
+      return await core.agentPlanSubmit(sessionId, {
+        planRunId: args?.planRunId,
+        objectiveId: args?.objectiveId,
+        items: args?.items,
+      })
+    },
+  }
+}
+
 export class SeatToolManager {
   constructor({ ctx, core, logger = null }) {
     if (ctx === null || typeof ctx !== 'object') throw new TypeError('SeatToolManager 需要插件上下文。')
@@ -309,6 +403,7 @@ export class SeatToolManager {
     try {
       disposers.push(tools.register(createMatrixWorkTool(this.core)))
       disposers.push(tools.register(createMatrixReviewTool(this.core)))
+      disposers.push(tools.register(createMatrixPlanTool(this.core)))
       if (typeof tools.guard === 'function') {
         disposers.push(tools.guard(execution => this.core.toolGuardDenial(agent.id, execution)))
       }
