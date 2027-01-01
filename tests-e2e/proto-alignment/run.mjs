@@ -536,6 +536,62 @@ async function seedPlanProject(api) {
   }
 }
 
+async function seedOwnerUiProject(api) {
+  const name = '编排编辑验证'
+  const created = await api.request('/projects', {
+    method: 'POST',
+    body: { name, rootPath: join(workDir, 'owner-ui-project') },
+  })
+  const projectId = created.project.id
+  await api.command('policy.update', 'proto-ui-policy', {
+    assignment: { mode: 'manual' },
+  }, projectId)
+  const title = '角色与依赖编辑验证'
+  const objective = await api.command('objective.create', 'proto-ui-objective', {
+    title,
+    brief: '验证角色目录维护与工作项依赖编辑',
+    risk: 'low',
+  }, projectId)
+  const base = {
+    objectiveId: objective.data.objectiveId,
+    brief: '',
+    acceptanceCriteria: ['编辑后流程事实可重放'],
+    requiredRole: null,
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  }
+  const aTitle = '依赖编辑前置'
+  const bTitle = '依赖编辑待改'
+  const cTitle = '依赖编辑替代'
+  const a = await api.command('workItem.create', 'proto-ui-item-a', {
+    ...base,
+    title: aTitle,
+  }, projectId)
+  const b = await api.command('workItem.create', 'proto-ui-item-b', {
+    ...base,
+    title: bTitle,
+    dependencies: [a.data.workItemId],
+  }, projectId)
+  const c = await api.command('workItem.create', 'proto-ui-item-c', {
+    ...base,
+    title: cTitle,
+  }, projectId)
+  return {
+    projectId,
+    name,
+    objectiveId: objective.data.objectiveId,
+    title,
+    itemAId: a.data.workItemId,
+    itemBId: b.data.workItemId,
+    itemCId: c.data.workItemId,
+    itemATitle: aTitle,
+    itemBTitle: bTitle,
+    itemCTitle: cTitle,
+  }
+}
+
 async function main() {
   evidence = {
     startedAt: new Date().toISOString(),
@@ -612,6 +668,8 @@ async function main() {
     && (autoRotation.secondItem?.assigneeSeatId ?? null) === null, autoRotation)
   const planProject = await seedPlanProject(api)
   evidence.stages.planProject = planProject
+  const ownerUiProject = await seedOwnerUiProject(api)
+  evidence.stages.ownerUiProject = ownerUiProject
   const boot = await api.request('/core/bootstrap')
   evidence.stages.seededState = {
     objectives: Object.values(boot.snapshot.objectives ?? {}).map(objective => objective.title),
@@ -923,6 +981,140 @@ async function main() {
     check('规划失败后可重试并生成新的计划运行', retriedRuns.length >= 2, {
       runs: retriedRuns.map(run => ({ id: run.id, state: run.state, attemptNo: run.attemptNo })),
     })
+
+    await projectSelect.selectOption(ownerUiProject.projectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, ownerUiProject.projectId, { timeout: 30000 })
+    await page.getByRole('tab', { name: '设置', exact: true }).click()
+    await page.locator('.smn-settings-nav-item').filter({ hasText: '策略与自动化' }).click()
+    await page.waitForSelector('.smn-role-catalog', { timeout: 30000 })
+    await page.waitForFunction(name => (
+      document.querySelector('.smn-settings-nav-sub')?.textContent?.includes(name)
+    ), ownerUiProject.name, { timeout: 30000 })
+    const roleIdInputs = page.locator('.smn-role-row input[aria-label="角色 ID"]')
+    await roleIdInputs.first().waitFor({ state: 'visible', timeout: 30000 })
+    const originalRoleValues = await roleIdInputs.evaluateAll(inputs => inputs.map(input => input.value))
+    const backendIndex = originalRoleValues.indexOf('backend')
+    const backendCapabilitiesBefore = backendIndex >= 0
+      ? await page.locator('.smn-role-row').nth(backendIndex).locator('input[aria-label="角色能力"]').inputValue()
+      : ''
+    if (backendIndex < 0 || backendCapabilitiesBefore.length === 0) {
+      throw new Error('角色与能力目录编辑器缺少默认 backend 角色')
+    }
+    check('设置-策略页显示角色与能力目录编辑器', originalRoleValues.length >= 6
+      && backendIndex >= 0
+      && backendCapabilitiesBefore.length > 0, { roles: originalRoleValues })
+    const backendCapabilitiesWithDoc = backendCapabilitiesBefore.includes('documentation')
+      ? backendCapabilitiesBefore
+      : backendCapabilitiesBefore + ', documentation'
+    await page.locator('.smn-role-catalog').getByRole('button', { name: '添加角色', exact: true }).click()
+    const addedRoleRow = page.locator('.smn-role-row').last()
+    await addedRoleRow.locator('input[aria-label="角色 ID"]').fill('auditor')
+    await addedRoleRow.locator('input[aria-label="角色能力"]').fill('review, testing, documentation')
+    await page.locator('.smn-role-row').nth(backendIndex).locator('input[aria-label="角色能力"]').fill(backendCapabilitiesWithDoc)
+    await screenshot(page, 'proto-role-catalog-editor.png')
+    await page.locator('.smn-role-catalog').getByRole('button', { name: '保存角色目录', exact: true }).click()
+    const savedRoleCatalog = await waitFor('角色与能力目录保存', async () => {
+      const current = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+      const catalog = current.project?.roleCatalog ?? current.snapshot?.project?.roleCatalog ?? []
+      const auditor = catalog.find(role => role.id === 'auditor')
+      const backend = catalog.find(role => role.id === 'backend')
+      if (!auditor || !auditor.capabilities.includes('documentation')) return null
+      if (!backend || !backend.capabilities.includes('documentation')) return null
+      return catalog
+    }, 30000, 300)
+    await page.waitForFunction(() => (
+      Array.from(document.querySelectorAll('.smn-role-row input[aria-label="角色 ID"]'))
+        .some(input => input.value === 'auditor')
+    ), null, { timeout: 30000 })
+    check('角色目录可添加角色并编辑既有角色能力', savedRoleCatalog.some(role => role.id === 'auditor')
+      && savedRoleCatalog.some(role => role.id === 'backend' && role.capabilities.includes('documentation')), {
+      roles: savedRoleCatalog.map(role => role.id),
+    })
+    const roleValuesAfterAdd = await page.locator('.smn-role-row input[aria-label="角色 ID"]')
+      .evaluateAll(inputs => inputs.map(input => input.value))
+    const backendIndexAfterAdd = roleValuesAfterAdd.indexOf('backend')
+    await page.locator('.smn-role-row').nth(backendIndexAfterAdd)
+      .locator('input[aria-label="角色能力"]').fill(backendCapabilitiesBefore)
+    await page.locator('.smn-role-catalog').getByRole('button', { name: '移除角色 auditor', exact: true }).click()
+    await page.locator('.smn-role-catalog').getByRole('button', { name: '保存角色目录', exact: true }).click()
+    const restoredRoleCatalog = await waitFor('角色目录移除并恢复', async () => {
+      const current = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+      const catalog = current.project?.roleCatalog ?? current.snapshot?.project?.roleCatalog ?? []
+      if (catalog.some(role => role.id === 'auditor')) return null
+      const backend = catalog.find(role => role.id === 'backend')
+      if (backend?.capabilities.includes('documentation')) return null
+      return catalog
+    }, 30000, 300)
+    await page.waitForFunction(() => (
+      !Array.from(document.querySelectorAll('.smn-role-row input[aria-label="角色 ID"]'))
+        .some(input => input.value === 'auditor')
+    ), null, { timeout: 30000 })
+    check('角色目录可移除未引用角色并恢复既有能力', restoredRoleCatalog.length === originalRoleValues.length
+      && restoredRoleCatalog.every(role => role.id !== 'auditor'), {
+      roles: restoredRoleCatalog.map(role => role.id),
+    })
+
+    await page.getByRole('tab', { name: '目标', exact: true }).click()
+    await page.waitForSelector('.smn-v3-goal-list, .smn-v3-flow', { timeout: 30000 })
+    await page.waitForFunction(title => (
+      Array.from(document.querySelectorAll('.smn-v3-goal-row-title')).some(node => node.textContent === title)
+      || document.querySelector('.smn-v3-target-title')?.textContent === title
+    ), ownerUiProject.title, { timeout: 30000 })
+    if (await page.locator('.smn-v3-goal-row-title').filter({ hasText: ownerUiProject.title }).count() > 0) {
+      await page.locator('.smn-v3-goal-row-title').filter({ hasText: ownerUiProject.title }).first().click()
+    }
+    await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+    await page.locator('.smn-v3-flow-node').filter({ hasText: ownerUiProject.itemBTitle }).first().click()
+    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-item-deps', { timeout: 30000 })
+    const depSectionBefore = page.locator('.smn-v3-item-deps')
+    const editDepsButton = depSectionBefore.getByRole('button', { name: '编辑依赖', exact: true })
+    check('工作项详情显示依赖并允许尚未开始的工作项编辑', (await depSectionBefore.innerText()).includes(ownerUiProject.itemATitle)
+      && await editDepsButton.count() === 1, { itemId: ownerUiProject.itemBId })
+    await editDepsButton.click()
+    await page.waitForSelector('.smn-v3-deps-editor', { timeout: 30000 })
+    const depsEditor = page.locator('.smn-v3-deps-editor')
+    await depsEditor.getByRole('button', { name: '移除前置：' + ownerUiProject.itemATitle, exact: true }).click()
+    await depsEditor.getByLabel('添加前置工作项').selectOption(ownerUiProject.itemCId)
+    await depsEditor.getByRole('button', { name: '添加', exact: true }).click()
+    const selectedDepsText = await depsEditor.locator('.smn-v3-deps-selected').innerText()
+    check('依赖编辑可选择替代前置并移除旧依赖', selectedDepsText.includes(ownerUiProject.itemCTitle)
+      && !selectedDepsText.includes(ownerUiProject.itemATitle), { itemBId: ownerUiProject.itemBId })
+    await screenshot(page, 'proto-dependency-editor.png')
+    await depsEditor.getByRole('button', { name: '保存依赖', exact: true }).click()
+    const updatedDependencyItem = await waitFor('工作项依赖保存', async () => {
+      const current = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+      const item = current.snapshot.workItems?.[ownerUiProject.itemBId]
+      if (!item) return null
+      return item.dependencies?.length === 1 && item.dependencies[0] === ownerUiProject.itemCId ? item : null
+    }, 30000, 300)
+    await page.waitForFunction(() => (
+      document.querySelector('.smn-v3-item-deps')
+      && !document.querySelector('.smn-v3-deps-editor')
+    ), null, { timeout: 30000 })
+    await page.waitForFunction(() => (
+      Array.from(document.querySelectorAll('.smn-notice'))
+        .some(node => node.textContent?.includes('工作项依赖已保存'))
+    ), null, { timeout: 30000 })
+    const depTextAfter = await page.locator('.smn-v3-item-deps').innerText()
+    check('工作项详情保存依赖后重新计算并保留审计事件', updatedDependencyItem.state === 'open'
+      && depTextAfter.includes(ownerUiProject.itemCTitle)
+      && !depTextAfter.includes(ownerUiProject.itemATitle), {
+      itemId: ownerUiProject.itemBId,
+      dependencies: updatedDependencyItem.dependencies,
+      state: updatedDependencyItem.state,
+    })
+    const dependencyTimeline = await api.request(
+      '/core/diagnostics?itemId=' + encodeURIComponent(ownerUiProject.itemBId) + '&limit=40',
+      { projectId: ownerUiProject.projectId },
+    )
+    const dependencyEventVisible = (dependencyTimeline.timeline ?? [])
+      .some(entry => entry.type === 'workItem.dependenciesUpdated' || entry.title === '工作项依赖已更新')
+    check('依赖编辑写入工作项审计时间线', dependencyEventVisible, {
+      itemId: ownerUiProject.itemBId,
+      timeline: (dependencyTimeline.timeline ?? []).slice(0, 6).map(entry => ({ type: entry.type, title: entry.title })),
+    })
+
     await projectSelect.selectOption(seeded.defaultProjectId)
     await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, seeded.defaultProjectId, { timeout: 30000 })
     await page.getByRole('tab', { name: '工作台', exact: true }).click()

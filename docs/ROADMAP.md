@@ -95,7 +95,7 @@
 
 - [x] **P0 任务 1：协调者自动拆解** —— 新增计划 Run、`plan.requested`/`plan.rejected`、`plan.retry`、`matrix_plan`、计划工作单投递、目标页规划状态与失败重试 UI。`objective.create` 在存在具备 `plan` 能力的协调者席位、目标无工作项、无已接受计划且无历史计划 Run 时自动创建计划 Run；Host 校验失败返回 issues，最多 3 次拒绝，失败后由 owner 重试。真实 DSH M1-8 `coordinator-plan` 场景 11 项通过（模型实际调用 `matrix_work read` + `matrix_plan`），完整 M1-8 6 个场景 156 项通过；原型对齐 28/28（规划失败与重试 UI）；`pnpm test` 198 项通过、`pnpm run check` 通过。限制：活动计划 Run 暂无超时/取消入口；失败不自动重试；计划项不支持 `requiresApproval`；计划项需显式填写 `key` 与验收标准。证据见 [VERIFICATION-M1-8.md](VERIFICATION-M1-8.md) 与 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
 - [x] **P0 任务 2：席位生命周期** —— 新增 `seat.create`/`seat.unbind` owner 命令与 `seat.unbound` 事件；Team 页可新建普通 DSH 会话并立即绑定、空闲席位二次确认解绑（保留 `state=removed` 记录、会话与历史任务），会话选择器标出并禁用跨项目已绑定/冲突会话；`seat.create`/`seat.rotate` 使用创建日志、已提交 operation 幂等预检和失败归档补偿，启动时清理孤儿会话；真实 DSH M1-8 新增 `seat-lifecycle` 8 项（新建会话安装三个矩阵工具、解绑后工具注销且会话保留）与 `orphan-cleanup` 5 项（重启后真实归档遗留未绑定会话），完整 M1-8 8 个场景 169 项通过；原型对齐 33/33（新建、解绑确认、跨项目标识；0 pageerror/console error）；`pnpm test` 204 项、`pnpm run check` 通过。限制：新建会话使用项目目录与 DSH 默认预设，标题/预设与 `autoCreateSeats` 真实 DSH 路径留给后续会话策略任务；解绑要求无活动 Run/未完成工作项，不归档旧会话，已解绑席位 ID 不可复用；归档不可用/失败时保留日志并在重启或同 `operationId` 重试时再尝试。证据见 [VERIFICATION-SEAT-LIFECYCLE.md](VERIFICATION-SEAT-LIFECYCLE.md)、[VERIFICATION-M1-8.md](VERIFICATION-M1-8.md) 与 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
-- [ ] **P1 任务 3：** 工作项依赖编辑与角色-能力目录维护的 owner 界面。
+- [x] **P1 任务 3：** 工作项依赖编辑与角色-能力目录维护的 owner 界面 —— 新增 owner 命令 `workItem.dependencies`、事件 `workItem.dependenciesUpdated` 与诊断标题；仅未开始执行（无 Run）的待依赖、待分派或执行前门禁工作项可调整依赖，保存时校验字段、数量、唯一性、存在性与自依赖，并对整个依赖图做环检测（`dependency_cycle` → HTTP 409），随后重新计算 `open/dependency`、`ready/assignment` 或 `waiting_human/gate` 并清空分派/评审席位；角色目录沿用 `project.update` 的安全校验，在设置-策略页新增角色与能力目录卡片，支持增删角色、编辑能力、保留名称/重复/数量校验与直接引用提示；工作项详情页新增依赖编辑、候选选择与移除。`pnpm test` 207 项通过（新增领域、CoreService 与 HTTP 映射测试），真实 DSH 原型对齐 40/40（新增 7 项角色/依赖 UI 检查，0 pageerror、0 console error），M1-8 回归 8 个场景 169 项通过。限制：依赖编辑仅限尚未开始执行的工作项，无拖拽/批量编辑；被席位、约束或未完成工作项直接引用的角色不能移除，需先处理引用；未创建新 Release，生产 profile 未改动。证据见 [VERIFICATION-OWNER-UI.md](VERIFICATION-OWNER-UI.md) 与 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
 - [ ] **P1 任务 4：** SLA 二次升级——活动/等待审批会话催办后的升级路径。
 - [ ] **P1 任务 5：** claim 分派模式。
 - [ ] **P1 任务 6：** 会话策略补齐——`autoCreateSeats` 真实 DSH、显式阶段、新会话标题/预设与失败清理。
@@ -110,11 +110,11 @@
 - [ ] **P2 任务 15：** 真实 DSH 验证补齐——自动席位、约束负向、预算唤醒/高水位、工具路由与 `restart-required`。
 - [ ] **发布任务 16：** 发布新 Release 并更新生产 profile（需 owner 明确授权；当前仍未创建新 Release、未改动生产 profile）。
 
-任务 1–2 完成后，插件面板旧目标仍为 40/40 完成；新目标为 2/16 完成，剩余 14 项保持待办。旧目标的历史说明文字无法通过当前生产插件 API 改写，后续以新目标和 Timeline 为准。
+任务 1–3 完成后，插件面板旧目标仍为 40/40 完成；新目标为 3/16 完成，剩余 13 项保持待办。旧目标的历史说明文字无法通过当前生产插件 API 改写，后续以新目标和 Timeline 为准。
 
 ## 对应关系
 
 - 插件面板里的开发目标与任务使用同一份清单；首版已发布为 v0.1.0/v0.1.1，M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1、M2-2、M2-3、M2-4、M2-5、M2-6 与 M2-7、M3-1、M3-2、M3-3、M3-4、M3-5、M3-6 已在仓库 `main` 完成但尚未发布为新的 Release；M2 策略与体验阶段已全部完成，M3 规模与生产化阶段已全部完成（M3-6 发布/回滚演练与 GitHub 更新链路回归完成；未创建新 Release）。
-- 后续补齐目标“完整方案未达标项补齐”在插件面板和 Timeline 同步跟踪；任务 1（协调者自动拆解）与任务 2（席位生命周期）已完成，任务 3–15 与发布任务 16 待办。
+- 后续补齐目标“完整方案未达标项补齐”在插件面板和 Timeline 同步跟踪；任务 1（协调者自动拆解）、任务 2（席位生命周期）与任务 3（工作项依赖编辑与角色-能力目录维护）已完成，任务 4–15 与发布任务 16 待办。
 - DSH 的长期目标与 Timeline 按里程碑跟踪同一批工作；任何任务完成时，需要同步更新插件数据、Timeline 和本文档。
 - 设计依据：`架构设计文档-会话矩阵插件.md` 与 `会话矩阵插件-完整方案.md`（本地设计文档，不包含在本代码仓库中）。

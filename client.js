@@ -99,6 +99,12 @@ window.__ModuleLoader__.load({
       return [...new Set(String(value ?? '').split(/[,，\n]+/).map(item => item.trim()).filter(Boolean))]
     }
 
+    let roleRowSequence = 0
+    function nextRoleRowKey() {
+      roleRowSequence += 1
+      return 'role_row_' + roleRowSequence
+    }
+
     function formatClock(value) {
       const date = new Date(value)
       if (Number.isNaN(date.getTime())) return ''
@@ -438,6 +444,15 @@ window.__ModuleLoader__.load({
         return { label: '重试等待', tone: 'warn' }
       }
       return WORK_STATE[item.state] ?? { label: item.state, tone: 'neutral' }
+    }
+
+    function workItemDependenciesEditable(item) {
+      if (!item || (Array.isArray(item.runIds) && item.runIds.length > 0)) return false
+      if (item.state === 'open' && item.waitingOn?.kind === 'dependency') return true
+      if (item.state === 'ready' && item.waitingOn?.kind === 'assignment') return true
+      return item.state === 'waiting_human'
+        && item.waitingOn?.kind === 'gate'
+        && item.waitingOn?.reason === 'execution'
     }
 
     function useMediaQuery(query) {
@@ -948,6 +963,11 @@ window.__ModuleLoader__.load({
       .smn-policy-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-brand-primary); }
       .smn-policy-check input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .smn-policy-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-role-list { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; }
+      .smn-role-catalog { margin-top: 16px; }
+      .smn-role-row { display: grid; grid-template-columns: minmax(120px, .7fr) minmax(0, 1.5fr) auto; gap: 10px; align-items: end; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-role-row:first-child { border-top: 0; padding-top: 0; }
+      .smn-role-usage { grid-column: 1 / -1; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-policy-save-hint { flex: 1 1 320px; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-budget { margin-top: 16px; }
       .smn-budget-alert { padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l1)); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 5%, var(--dsw-alias-bg-layer-1)); }
@@ -1183,6 +1203,8 @@ window.__ModuleLoader__.load({
         .smn-wb-inbox { padding: 16px; border-radius: 12px; }
         .smn-wb-inbox-actions { width: 100%; }
         .smn-policy-actions .smn-btn { width: 100%; }
+        .smn-role-row { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+        .smn-role-row .smn-btn { width: 100%; }
         .smn-goal-head { flex-wrap: wrap; gap: 8px; }
         .smn-task { flex-wrap: wrap; gap: 8px; }
         .smn-task-title { flex-basis: calc(100% - 80px); }
@@ -1394,6 +1416,14 @@ window.__ModuleLoader__.load({
       .smn-v3-item-acceptance h4, .smn-v3-item-deps h4 { margin: 0 0 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; }
       .smn-v3-item-acceptance ul { margin: 0; padding-left: 18px; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.55; }
       .smn-v3-item-deps .smn-v3-drawer-item { border-top: 0; padding: 6px 0; }
+      .smn-v3-item-deps-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .smn-v3-item-deps-head h4 { margin: 0; }
+      .smn-v3-item-deps-empty { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-deps-editor { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); }
+      .smn-v3-deps-selected { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+      .smn-v3-deps-selected-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.45; }
+      .smn-v3-deps-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+      .smn-v3-deps-picker .smn-select { min-height: 36px; font-size: 12px; }
       .smn-v3-history-list { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
       .smn-v3-history-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; }
       .smn-v3-history-row .smn-wb-dot { margin-top: 5px; }
@@ -1428,6 +1458,8 @@ window.__ModuleLoader__.load({
         .smn-v3-drawer { width: 100%; border-left: 0; }
         .smn-inbox-drawer-backdrop { align-items: flex-end; }
         .smn-v3-team-bind-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-v3-deps-picker { grid-template-columns: minmax(0, 1fr); }
+        .smn-v3-deps-picker .smn-btn { width: 100%; }
         .smn-team-drawer-backdrop { align-items: flex-end; }
         .smn-team-drawer { height: auto; max-height: 88vh; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 16px 16px 0 0; }
         .smn-inbox-drawer { height: auto; max-height: 88vh; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 16px 16px 0 0; }
@@ -3389,6 +3421,152 @@ window.__ModuleLoader__.load({
             }, '保存预算'))))
     }
 
+    function roleRowsFromCatalog(catalog) {
+      const roles = Array.isArray(catalog) ? catalog : []
+      return roles.map(role => ({
+        key: nextRoleRowKey(),
+        id: typeof role?.id === 'string' ? role.id : '',
+        capabilities: Array.isArray(role?.capabilities) ? role.capabilities.join(', ') : '',
+      }))
+    }
+
+    function RoleCatalogPanel({ project, seats = [], constraints = [], workItems = [], busy, onUpdateRoles }) {
+      const catalog = Array.isArray(project?.roleCatalog) ? project.roleCatalog : []
+      const catalogKey = String(project?.id ?? '') + ':' + JSON.stringify(catalog)
+      const [rows, setRows] = useState(() => roleRowsFromCatalog(catalog))
+      useEffect(() => {
+        setRows(roleRowsFromCatalog(catalog))
+      }, [catalogKey])
+
+      const normalized = rows.map(row => ({
+        key: row.key,
+        id: row.id.trim(),
+        capabilities: parseList(row.capabilities),
+      }))
+      const ids = normalized.map(row => row.id)
+      let invalidReason = ''
+      if (rows.length === 0) invalidReason = '至少需要保留一个角色。'
+      else if (rows.length > 32) invalidReason = '角色最多 32 个。'
+      else if (normalized.some(row => !row.id)) invalidReason = '每个角色都需要角色 ID。'
+      else if (normalized.some(row => row.id.length > 80)) invalidReason = '角色 ID 不能超过 80 个字符。'
+      else if (new Set(ids).size !== ids.length) invalidReason = '角色 ID 不能重复。'
+      else if (normalized.some(row => ['__proto__', 'prototype', 'constructor'].includes(row.id))) {
+        invalidReason = '角色 ID 不能使用保留名称。'
+      } else if (normalized.some(row => row.capabilities.length === 0)) invalidReason = '每个角色至少需要一项能力。'
+      else if (normalized.some(row => row.capabilities.length > 20)) invalidReason = '每个角色最多 20 项能力。'
+      else if (normalized.some(row => row.capabilities.some(capability => capability.length > 80))) {
+        invalidReason = '能力名称不能超过 80 个字符。'
+      }
+      const valid = invalidReason === ''
+      const builtin = ['execute', 'review', 'plan']
+      const missingBuiltin = builtin.filter(capability => (
+        !normalized.some(row => row.capabilities.includes(capability))
+      ))
+      const activeSeats = seats.filter(seat => seat.state !== 'removed')
+      const unfinishedItems = workItems.filter(item => !MOBILE_FINISHED_STATES.has(item.state))
+
+      function updateRow(key, field, value) {
+        setRows(current => current.map(row => (row.key === key ? { ...row, [field]: value } : row)))
+      }
+
+      function addRow() {
+        if (rows.length >= 32) return
+        setRows(current => [...current, { key: nextRoleRowKey(), id: '', capabilities: '' }])
+      }
+
+      function removeRow(key) {
+        if (rows.length <= 1) return
+        setRows(current => current.filter(row => row.key !== key))
+      }
+
+      function usageText(roleId) {
+        if (!roleId) return ''
+        const seatCount = activeSeats.filter(seat => (seat.roles ?? []).includes(roleId)).length
+        const constraintCount = constraints.filter(constraint => (
+          (constraint.scope?.roles ?? []).includes(roleId)
+        )).length
+        const itemCount = unfinishedItems.filter(item => item.requiredRole === roleId).length
+        return [
+          seatCount > 0 ? '席位 ' + seatCount : '',
+          constraintCount > 0 ? '约束 ' + constraintCount : '',
+          itemCount > 0 ? '未完成工作项 ' + itemCount : '',
+        ].filter(Boolean).join(' · ')
+      }
+
+      async function save(event) {
+        event.preventDefault()
+        if (!valid || busy || !onUpdateRoles) return
+        await onUpdateRoles(normalized.map(row => ({ id: row.id, capabilities: row.capabilities })))
+      }
+
+      return h('section', { className: 'smn-wb-panel smn-role-catalog', 'aria-label': '角色与能力目录' },
+        h('div', { className: 'smn-wb-panel-head' },
+          h('div', { className: 'smn-policy-copy' },
+            h('h3', { className: 'smn-wb-panel-title' }, '角色与能力目录'),
+            h('p', { className: 'smn-muted' }, '角色决定席位与工作项的匹配；能力用于 requiredCapabilities、评审与协调者选择。')),
+          h('span', { className: 'smn-wb-panel-meta' }, normalized.length + ' 个角色')),
+        h('form', { className: 'smn-policy-form', onSubmit: save },
+          h('div', { className: 'smn-role-list' },
+            rows.map(row => {
+              const usage = usageText(row.id.trim())
+              const blocked = usage.length > 0
+              return h('div', { className: 'smn-role-row', key: row.key, 'data-role-row': true },
+                h('label', { className: 'smn-policy-field' },
+                  h('span', { className: 'smn-policy-label' }, '角色 ID'),
+                  h('input', {
+                    className: 'smn-input',
+                    value: row.id,
+                    maxLength: 80,
+                    disabled: busy,
+                    'aria-label': '角色 ID',
+                    onChange: event => updateRow(row.key, 'id', event.target.value),
+                  })),
+                h('label', { className: 'smn-policy-field' },
+                  h('span', { className: 'smn-policy-label' }, '能力（逗号分隔）'),
+                  h('input', {
+                    className: 'smn-input',
+                    value: row.capabilities,
+                    maxLength: 2000,
+                    disabled: busy,
+                    'aria-label': '角色能力',
+                    onChange: event => updateRow(row.key, 'capabilities', event.target.value),
+                  })),
+                h('button', {
+                  type: 'button',
+                  className: 'smn-btn quiet',
+                  disabled: busy || rows.length <= 1 || blocked,
+                  title: blocked ? '该角色仍被直接引用，需先处理引用' : undefined,
+                  'aria-label': '移除角色 ' + (row.id.trim() || '未命名'),
+                  onClick: () => removeRow(row.key),
+                }, '移除'),
+                usage
+                  ? h('p', { className: 'smn-role-usage' }, '直接引用：' + usage + '。移除前需先处理这些引用。')
+                  : null)
+            })),
+          h('div', { className: 'smn-v3-card-actions' },
+            h('button', {
+              type: 'button',
+              className: 'smn-btn',
+              disabled: busy || rows.length >= 32,
+              onClick: addRow,
+            }, '添加角色')),
+          h('p', {
+            className: 'smn-policy-hint' + (invalidReason ? ' smn-project-error' : ''),
+            role: invalidReason ? 'alert' : undefined,
+          },
+            invalidReason || (missingBuiltin.length > 0
+              ? '当前目录缺少 ' + missingBuiltin.join(', ') + ' 能力；相应的工作项、评审或协调者席位可能无法分派。'
+              : '至少建议保留具备 execute、review、plan 能力的角色；已有业务引用时，保存会做安全校验。')),
+          h('div', { className: 'smn-policy-actions' },
+            h('p', { className: 'smn-policy-save-hint' },
+              '保存会更新项目角色目录；移除仍被席位、约束或未完成工作项直接引用的角色会被拒绝。'),
+            h('button', {
+              className: 'smn-btn',
+              type: 'submit',
+              disabled: busy || !valid || !onUpdateRoles,
+            }, '保存角色目录'))))
+    }
+
     function ConstraintPanel({ project, constraints, busy, onCreateConstraint, onUpdateConstraint, onDeleteConstraint, embedded = false }) {
       const [form, setForm] = useState(() => constraintFormFrom(null))
       const [editingId, setEditingId] = useState(null)
@@ -4285,7 +4463,15 @@ window.__ModuleLoader__.load({
         h('p', { className: 'smn-sheet-note' }, '审批、重试与取消等处理在“工作台”视图的异常收件箱完成。')))
     }
 
-    function WorkItemDetailPage({ itemId, core, activity, loading = false, error = '', onBack, onOpenItem }) {
+    function WorkItemDetailPage({ itemId, core, activity, loading = false, error = '', notice = '', busy = false, onBack, onOpenItem, onUpdateDependencies }) {
+      const [editingDeps, setEditingDeps] = useState(false)
+      const [depDraft, setDepDraft] = useState([])
+      const [depPick, setDepPick] = useState('')
+      useEffect(() => {
+        setEditingDeps(false)
+        setDepDraft([])
+        setDepPick('')
+      }, [itemId])
       const snapshot = core?.snapshot ?? {}
       const item = snapshot.workItems?.[itemId] ?? null
       const objective = item?.objectiveId ? snapshot.objectives?.[item.objectiveId] ?? null : null
@@ -4320,9 +4506,44 @@ window.__ModuleLoader__.load({
       const reviewer = item.reviewerSeatId ? seatsById.get(item.reviewerSeatId) : null
       const dependencies = (item.dependencies ?? []).map(id => workItemsById.get(id) ?? { id, title: id, state: 'open' })
       const capabilities = item.requiredCapabilities ?? []
+      const canEditDependencies = workItemDependenciesEditable(item)
+      const dependencyCandidates = allItems
+        .filter(candidate => candidate.id !== item.id)
+        .filter(candidate => !depDraft.includes(candidate.id))
+        .filter(candidate => candidate.state !== 'cancelled' && candidate.state !== 'superseded')
+        .sort((left, right) => (
+          String(left.title ?? '').localeCompare(String(right.title ?? ''))
+          || String(left.id).localeCompare(String(right.id))
+        ))
       const openExceptionText = exceptions.length
         ? exceptions.map(exception => EXCEPTION_KIND[exception.kind]?.label ?? exception.kind).join(' · ')
         : null
+      function openDepsEditor() {
+        if (!canEditDependencies || busy) return
+        setDepDraft([...(item.dependencies ?? [])])
+        setDepPick('')
+        setEditingDeps(true)
+      }
+      function cancelDepsEdit() {
+        if (busy) return
+        setEditingDeps(false)
+        setDepDraft([])
+        setDepPick('')
+      }
+      function addDependency() {
+        if (busy || !depPick) return
+        setDepDraft(current => (current.includes(depPick) ? current : [...current, depPick]))
+        setDepPick('')
+      }
+      function removeDependency(dependencyId) {
+        if (busy) return
+        setDepDraft(current => current.filter(id => id !== dependencyId))
+      }
+      async function saveDependencies() {
+        if (busy || !onUpdateDependencies) return
+        const ok = await onUpdateDependencies(item.id, depDraft)
+        if (ok) setEditingDeps(false)
+      }
       const metaRows = [
         ['目标', objective?.title ?? null],
         ['当前等待', waitingOnText(item)],
@@ -4348,6 +4569,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
               state.label))),
         error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,
+        notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
         h('section', { className: 'smn-v3-card' },
           h('div', { className: 'smn-v3-card-head' },
             h('div', {},
@@ -4364,20 +4586,86 @@ window.__ModuleLoader__.load({
                 h('h4', null, '验收标准'),
                 h('ul', null, item.acceptanceCriteria.map((criterion, index) => h('li', { key: index }, criterion))))
             : null,
-          dependencies.length
-            ? h('div', { className: 'smn-v3-item-deps' },
-                h('h4', null, '依赖'),
-                dependencies.map(dependency => h('button', {
-                  key: dependency.id,
-                  type: 'button',
-                  className: 'smn-v3-drawer-item',
-                  onClick: () => { if (dependency.id !== item.id && typeof onOpenItem === 'function') onOpenItem(dependency.id) },
-                },
-                h('span', { className: 'smn-v3-drawer-item-tag' }, dependency.id === item.id ? '当前' : '前置'),
-                h('span', { className: 'smn-v3-drawer-item-main' },
-                  h('span', { className: 'smn-v3-drawer-item-title' }, dependency.title),
-                  h('span', { className: 'smn-v3-drawer-item-meta' }, workItemDisplayState(dependency).label)))))
-            : null),
+          h('div', { className: 'smn-v3-item-deps' },
+            h('div', { className: 'smn-v3-item-deps-head' },
+              h('h4', null, '依赖'),
+              canEditDependencies && !editingDeps
+                ? h('button', {
+                    type: 'button',
+                    className: 'smn-btn quiet',
+                    disabled: busy,
+                    onClick: openDepsEditor,
+                  }, '编辑依赖')
+                : null),
+            editingDeps
+              ? h('div', { className: 'smn-v3-deps-editor', role: 'group', 'aria-label': '编辑工作项依赖' },
+                  h('p', { className: 'smn-v3-item-deps-empty' },
+                    '仅尚未开始执行的工作项可以调整依赖；保存会校验依赖环并重新计算就绪状态。'),
+                  depDraft.length === 0
+                    ? h('p', { className: 'smn-v3-item-deps-empty' }, '尚未选择前置工作项。')
+                    : h('ul', { className: 'smn-v3-deps-selected' }, depDraft.map(dependencyId => {
+                        const dependency = workItemsById.get(dependencyId)
+                        const dependencyTitle = dependency?.title ?? dependencyId
+                        return h('li', { key: dependencyId, className: 'smn-v3-deps-selected-row' },
+                          h('span', null, dependencyTitle),
+                          h('button', {
+                            type: 'button',
+                            className: 'smn-btn quiet',
+                            disabled: busy,
+                            'aria-label': '移除前置：' + dependencyTitle,
+                            onClick: () => removeDependency(dependencyId),
+                          }, '移除'))
+                      })),
+                  h('div', { className: 'smn-v3-deps-picker' },
+                    h('label', { className: 'smn-project-field' },
+                      h('span', { className: 'smn-project-field-label' }, '添加前置工作项'),
+                      h('select', {
+                        className: 'smn-select',
+                        value: depPick,
+                        disabled: busy || dependencyCandidates.length === 0,
+                        'aria-label': '添加前置工作项',
+                        onChange: event => setDepPick(event.target.value),
+                      },
+                      h('option', { value: '' }, dependencyCandidates.length === 0 ? '没有可添加的工作项' : '选择要添加的工作项'),
+                      dependencyCandidates.map(candidate => h('option', { key: candidate.id, value: candidate.id },
+                        (candidate.title ?? candidate.id) + ' · ' + workItemDisplayState(candidate).label)))),
+                    h('button', {
+                      type: 'button',
+                      className: 'smn-btn',
+                      disabled: busy || !depPick,
+                      onClick: addDependency,
+                    }, '添加')),
+                  h('div', { className: 'smn-v3-card-actions' },
+                    h('button', {
+                      type: 'button',
+                      className: 'smn-btn',
+                      disabled: busy || !onUpdateDependencies,
+                      onClick: () => { void saveDependencies() },
+                    }, '保存依赖'),
+                    h('button', {
+                      type: 'button',
+                      className: 'smn-btn quiet',
+                      disabled: busy,
+                      onClick: cancelDepsEdit,
+                    }, '取消')),
+                  h('p', { className: 'smn-v3-item-deps-empty' },
+                    '取消/取代的工作项不会出现在添加列表中；依赖环会在保存时被拒绝。'))
+              : dependencies.length > 0
+                ? dependencies.map(dependency => h('button', {
+                    key: dependency.id,
+                    type: 'button',
+                    className: 'smn-v3-drawer-item',
+                    onClick: () => { if (dependency.id !== item.id && typeof onOpenItem === 'function') onOpenItem(dependency.id) },
+                  },
+                  h('span', { className: 'smn-v3-drawer-item-tag' }, dependency.id === item.id ? '当前' : '前置'),
+                  h('span', { className: 'smn-v3-drawer-item-main' },
+                    h('span', { className: 'smn-v3-drawer-item-title' }, dependency.title),
+                    h('span', { className: 'smn-v3-drawer-item-meta' }, workItemDisplayState(dependency).label))))
+                : h('p', { className: 'smn-v3-item-deps-empty' }, '暂无依赖。'),
+            !canEditDependencies && !editingDeps
+              ? h('p', { className: 'smn-v3-item-deps-empty' },
+                  '仅未开始执行的待依赖、待分派或执行前门禁工作项可以调整依赖。')
+              : null)),
         h('div', { className: 'smn-v3-detail-grid' },
           h('section', { className: 'smn-v3-card', 'aria-label': '执行与评审' },
             h('div', { className: 'smn-v3-card-head' },
@@ -4979,7 +5267,7 @@ window.__ModuleLoader__.load({
         label: '策略与自动化',
         heading: '策略与自动化',
         icon: 'sliders',
-        desc: '决定流程如何自动推进。保存后影响之后的分派与运行；在途运行沿用创建时的策略。',
+        desc: '策略、预算与角色能力目录决定流程如何自动推进。保存后影响之后的分派与运行；在途运行沿用创建时的策略。',
       },
       {
         id: 'rules',
@@ -5007,6 +5295,7 @@ window.__ModuleLoader__.load({
       onUpdatePolicy,
       onSetSchedule,
       onSaveBudget,
+      onUpdateRoles,
       onCreateConstraint,
       onUpdateConstraint,
       onDeleteConstraint,
@@ -5032,6 +5321,7 @@ window.__ModuleLoader__.load({
       const constraints = snapshot.project?.constraints ?? []
       const allSeats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
       const seats = allSeats.filter(seat => seat.state !== 'removed')
+      const workItems = Object.values(snapshot.workItems ?? {})
       const controlsBusy = busy || loading
       const policyPanel = h(PolicyPanel, {
         policy: snapshot.policy ?? {},
@@ -5046,6 +5336,14 @@ window.__ModuleLoader__.load({
         seats,
         busy: controlsBusy,
         onSaveBudget,
+      })
+      const roleCatalogPanel = h(RoleCatalogPanel, {
+        project,
+        seats,
+        constraints,
+        workItems,
+        busy: controlsBusy,
+        onUpdateRoles,
       })
       const constraintPanel = h(ConstraintPanel, {
         project,
@@ -5106,7 +5404,7 @@ window.__ModuleLoader__.load({
               className: 'smn-settings-view',
               hidden: view !== 'strategy',
               'aria-label': '策略与自动化',
-            }, policyPanel, budgetPanel),
+            }, policyPanel, budgetPanel, roleCatalogPanel),
             h('section', {
               id: 'smn-settings-panel-rules',
               className: 'smn-settings-view',
@@ -5391,6 +5689,8 @@ window.__ModuleLoader__.load({
 
       async function openItemDetail(id) {
         if (!id) return
+        setCoreError('')
+        setCoreNotice('')
         setDetailItemId(id)
         setDetailError('')
         setDetailLoading(true)
@@ -5469,6 +5769,16 @@ window.__ModuleLoader__.load({
           const reloads = [loadCore({ focusItemId }), loadSessions()]
           if (tab === 'goals') reloads.push(loadGoalsCore({ quiet: true }))
           const [coreOk] = await Promise.all(reloads)
+          if (detailItemId) {
+            try {
+              const detail = await request('/core/bootstrap')
+              setDetailCore(detail)
+              if (detail?.version) setVersion(detail.version)
+              setDetailError('')
+            } catch {
+              setDetailError('操作已提交，但工作项详情刷新失败；请返回后重新打开。')
+            }
+          }
           setCoreNotice(successMessage)
           if (!coreOk) setCoreError('操作已提交，但工作台刷新失败。请稍后点击刷新。')
           return true
@@ -5542,6 +5852,13 @@ window.__ModuleLoader__.load({
         }, '工作项已添加。', { focusResultField: 'workItemId' })
       }
 
+      async function updateWorkItemDependencies(itemId, dependencies) {
+        return submitCore('workItem.dependencies', {
+          id: itemId,
+          dependencies,
+        }, '工作项依赖已保存。')
+      }
+
       async function retryPlan(objectiveId) {
         return submitCore('plan.retry', { objectiveId }, '已请求协调者重新规划。')
       }
@@ -5581,6 +5898,10 @@ window.__ModuleLoader__.load({
 
       async function updatePolicy(patch, notice = '策略已保存。') {
         return submitCore('policy.update', patch, notice)
+      }
+
+      async function updateRoles(roles) {
+        return submitCore('project.update', { roles }, '角色与能力目录已保存。')
       }
 
       async function saveBudget(patch) {
@@ -5907,9 +6228,12 @@ window.__ModuleLoader__.load({
             core: detailCore ?? (tab === 'goals' ? goalsCore : core),
             activity,
             loading: detailLoading && !detailCore,
-            error: detailError,
+            error: detailError || coreError,
+            notice: coreNotice,
+            busy: coreBusy || detailLoading,
             onBack: closeItemDetail,
             onOpenItem: id => { if (id && id !== detailItemId) void openItemDetail(id) },
+            onUpdateDependencies: updateWorkItemDependencies,
           })
         : null
       return h('div', { className: 'smn-root' },
@@ -6124,6 +6448,7 @@ window.__ModuleLoader__.load({
                     onUpdatePolicy: updatePolicy,
                     onSetSchedule: setSchedule,
                     onSaveBudget: saveBudget,
+                    onUpdateRoles: updateRoles,
                     onCreateConstraint: createConstraint,
                     onUpdateConstraint: updateConstraint,
                     onDeleteConstraint: deleteConstraint,

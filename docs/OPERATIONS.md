@@ -62,6 +62,7 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 - **每班次/每日**：检查各项目 `schedule`、异常收件箱、`outbox.failed`、`timers.overdue`、`dataVersion.mode`；查看 `hub.sessionDirectory.conflicts`；确认 DSH 进程存活。
 - **每周**：检查日志文件大小并轮转；检查保留策略是否仍符合事件量；运行 `diagnostics.reconcile`（必要时）与 `retention.refresh`（需要立即压缩时）；对 `DSH_HOME/sessions` 与 `storages` 做完整备份。
 - **变更前/升级前**：暂停相关项目或确认在途运行可控；按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 备份并记录 revision/lastSeq、策略与暂停状态；按 [RELEASE.md](RELEASE.md) 的发布/回滚流程执行。
+- **角色目录与依赖变更**：角色目录在设置-策略页维护；被活动席位、约束或未完成工作项直接引用的角色不能移除，需先处理引用。工作项依赖只能在尚未开始执行（无 Run）的工作项上编辑；保存会重新计算就绪/门禁状态，若返回 `409 dependency_cycle`，按提示移除环中的一条依赖后重试。修改后可在工作项详情与诊断时间线查看“工作项依赖已更新”，并用 `workItem.dependencies` 的 owner 回执核对。
 - **长期归档**：事件保留默认 30 天 / 20000 条；超限事件折叠为基线快照与摘要。运行指标和 Actor/日志缓冲是派生统计，重启归零，不作为审计账本；审计以事件与迁移记录为准。
 
 ## 5. 常见故障处理

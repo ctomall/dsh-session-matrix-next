@@ -457,3 +457,30 @@ test('core error responses map seat capacity and role errors', async () => {
   assert.equal(role.status, 400)
   assert.equal(role.json().error.code, 'role_not_found')
 })
+
+test('dependency cycle conflicts map to HTTP 409 with a stable error code', async () => {
+  const http = createHttp({
+    async bootstrap() {
+      return {}
+    },
+    async listSessions() {
+      return { items: [] }
+    },
+    async submitCommand() {
+      const error = new Error('依赖关系存在环：item_a → item_b → item_a')
+      error.code = 'dependency_cycle'
+      error.details = { cycle: ['item_a', 'item_b', 'item_a'] }
+      throw error
+    },
+  })
+  const response = new MockResponse()
+  await http.handle(postRequest('/core/commands', {
+    type: 'workItem.dependencies',
+    operationId: 'op_dep_cycle',
+    expectedRevision: 1,
+    payload: { id: 'item_a', dependencies: ['item_b'] },
+  }), response, owner)
+  assert.equal(response.status, 409)
+  assert.equal(response.json().error.code, 'dependency_cycle')
+  assert.deepEqual(response.json().error.details.cycle, ['item_a', 'item_b', 'item_a'])
+})

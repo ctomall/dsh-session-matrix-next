@@ -498,3 +498,97 @@ test('budget sampling is internal-only and bootstrap exposes derived budget stat
   assert.equal(current.budget.day, view.budget.day)
   await engine.close()
 })
+
+test('CoreService edits owner work item dependencies and rejects dependency cycles', async () => {
+  const storageDomain = new FakeStorageDomain()
+  const engine = new CoreService({
+    storageDomain,
+    sessions: new FakeSessionAdapter(),
+    projectId: 'project_dependency_ui',
+    projectName: 'Dependency UI project',
+    rootPath: '/tmp/dependency-ui',
+  })
+  await engine.open()
+  try {
+    const initial = await engine.bootstrap()
+    const objective = await engine.submitCommand({
+      type: 'objective.create',
+      operationId: 'op_dep_objective',
+      expectedRevision: initial.revision,
+      payload: { title: 'Dependency edit goal', brief: '', risk: 'low' },
+    })
+    const itemPayload = {
+      objectiveId: objective.data.objectiveId,
+      brief: '',
+      acceptanceCriteria: ['acceptance'],
+      requiredRole: null,
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'low',
+      requiresApproval: false,
+    }
+    const a = await engine.submitCommand({
+      type: 'workItem.create',
+      operationId: 'op_dep_item_a',
+      expectedRevision: objective.revision,
+      payload: { ...itemPayload, title: 'Dependency A' },
+    })
+    const b = await engine.submitCommand({
+      type: 'workItem.create',
+      operationId: 'op_dep_item_b',
+      expectedRevision: a.revision,
+      payload: { ...itemPayload, title: 'Dependency B', dependencies: [a.data.workItemId] },
+    })
+    const c = await engine.submitCommand({
+      type: 'workItem.create',
+      operationId: 'op_dep_item_c',
+      expectedRevision: b.revision,
+      payload: { ...itemPayload, title: 'Dependency C' },
+    })
+    let view = await engine.bootstrap()
+    assert.equal(view.snapshot.workItems[b.data.workItemId].state, 'open')
+    await assert.rejects(
+      () => engine.submitCommand({
+        type: 'workItem.dependencies',
+        operationId: 'op_dep_cycle',
+        expectedRevision: c.revision,
+        payload: {
+          id: a.data.workItemId,
+          dependencies: [b.data.workItemId],
+        },
+      }),
+      error => error.code === 'dependency_cycle',
+    )
+
+    const updated = await engine.submitCommand({
+      type: 'workItem.dependencies',
+      operationId: 'op_dep_update',
+      expectedRevision: c.revision,
+      payload: {
+        id: b.data.workItemId,
+        dependencies: [c.data.workItemId],
+      },
+    })
+    assert.equal(updated.data.workItemId, b.data.workItemId)
+    assert.deepEqual(updated.data.dependencies, [c.data.workItemId])
+    view = await engine.bootstrap()
+    assert.deepEqual(view.snapshot.workItems[b.data.workItemId].dependencies, [c.data.workItemId])
+    assert.equal(view.snapshot.workItems[b.data.workItemId].state, 'open')
+    assert.equal(view.snapshot.workItems[b.data.workItemId].waitingOn.kind, 'dependency')
+
+    const cleared = await engine.submitCommand({
+      type: 'workItem.dependencies',
+      operationId: 'op_dep_clear',
+      expectedRevision: updated.revision,
+      payload: { id: b.data.workItemId, dependencies: [] },
+    })
+    view = await engine.bootstrap()
+    assert.equal(view.snapshot.workItems[b.data.workItemId].state, 'ready')
+    assert.equal(view.snapshot.workItems[b.data.workItemId].waitingOn.kind, 'assignment')
+
+    view = await engine.bootstrap()
+    assert.deepEqual(view.snapshot.workItems[a.data.workItemId].dependencies, [])
+  } finally {
+    await engine.close()
+  }
+})

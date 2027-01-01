@@ -18,6 +18,7 @@ const EVENT_TITLES = Object.freeze({
   'seat.rotated': '席位已换新会话',
   'seat.unbound': '席位已解绑',
   'workItem.created': '工作项已创建',
+  'workItem.dependenciesUpdated': '工作项依赖已更新',
   'workItem.ready': '工作项已就绪',
   'workItem.gateRequired': '等待人工门禁',
   'workItem.assigned': '工作项已分派',
@@ -245,6 +246,10 @@ function summarizeEvent(snapshot, event) {
     case 'workItem.unblocked':
     case 'workItem.superseded':
       return title
+    case 'workItem.dependenciesUpdated': {
+      const count = Array.isArray(payload.dependencies) ? payload.dependencies.length : 0
+      return [title, '依赖 ' + count + ' 项'].filter(Boolean).join(' · ')
+    }
     case 'workItem.assigned': {
       const run = runFor(snapshot, payload.runId)
       const label = seatLabel(snapshot, payload.seatId)

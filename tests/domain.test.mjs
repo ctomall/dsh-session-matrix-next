@@ -363,6 +363,78 @@ test('dependencies gate readiness and later unlock dependents', () => {
   assert.equal(h.state.workItems.item_c.state, 'ready')
 })
 
+test('owner dependency edits recompute readiness, reject cycles and only apply to unstarted items', () => {
+  const h = new Harness()
+  addItem(h, 'item_a')
+  addItem(h, 'item_c')
+  addItem(h, 'item_b', { dependencies: ['item_a'] })
+  addItem(h, 'item_gate', { requiresApproval: true })
+
+  assert.equal(h.state.workItems.item_b.state, 'open')
+  assert.equal(h.state.workItems.item_gate.state, 'waiting_human')
+  assert.equal(h.state.workItems.item_gate.waitingOn.kind, 'gate')
+  const versionBefore = h.state.workItems.item_b.version
+
+  h.apply('workItem.dependenciesUpdated', { id: 'item_b', dependencies: ['item_c'] })
+  assert.deepEqual(h.state.workItems.item_b.dependencies, ['item_c'])
+  assert.equal(h.state.workItems.item_b.state, 'open')
+  assert.equal(h.state.workItems.item_b.waitingOn.kind, 'dependency')
+  assert.equal(h.state.workItems.item_b.version, versionBefore + 1)
+
+  h.apply('workItem.dependenciesUpdated', { id: 'item_b', dependencies: [] })
+  assert.equal(h.state.workItems.item_b.state, 'ready')
+  assert.equal(h.state.workItems.item_b.waitingOn.kind, 'assignment')
+  assert.equal(h.state.workItems.item_b.assigneeSeatId, null)
+
+  h.apply('workItem.dependenciesUpdated', { id: 'item_b', dependencies: ['item_a'] })
+  assert.equal(h.state.workItems.item_b.state, 'open')
+
+  h.apply('workItem.dependenciesUpdated', { id: 'item_gate', dependencies: ['item_a'] })
+  assert.equal(h.state.workItems.item_gate.state, 'open')
+  assert.equal(h.state.workItems.item_gate.waitingOn.kind, 'dependency')
+  h.apply('workItem.dependenciesUpdated', { id: 'item_gate', dependencies: [] })
+  assert.equal(h.state.workItems.item_gate.state, 'waiting_human')
+  assert.deepEqual(h.state.workItems.item_gate.waitingOn, { kind: 'gate', reason: 'execution' })
+
+  throwsCode(
+    () => h.apply('workItem.dependenciesUpdated', { id: 'item_b', dependencies: ['item_b'] }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => h.apply('workItem.dependenciesUpdated', { id: 'item_b', dependencies: ['item_a', 'item_a'] }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => h.apply('workItem.dependenciesUpdated', { id: 'item_b', dependencies: ['missing'] }),
+    'not_found',
+  )
+
+  addItem(h, 'item_cycle_a')
+  addItem(h, 'item_cycle_b', { dependencies: ['item_cycle_a'] })
+  throwsCode(
+    () => h.apply('workItem.dependenciesUpdated', {
+      id: 'item_cycle_a',
+      dependencies: ['item_cycle_b'],
+    }),
+    'dependency_cycle',
+  )
+  assert.equal(h.state.workItems.item_cycle_a.dependencies.length, 0)
+
+  addItem(h, 'item_assigned')
+  h.apply('workItem.assigned', { id: 'item_assigned', runId: 'run_assigned', seatId: 'seat_exec' })
+  throwsCode(
+    () => h.apply('workItem.dependenciesUpdated', { id: 'item_assigned', dependencies: ['item_a'] }),
+    'invalid_transition',
+  )
+
+  addItem(h, 'item_terminal')
+  h.apply('workItem.cancelled', { id: 'item_terminal', reason: 'test' })
+  throwsCode(
+    () => h.apply('workItem.dependenciesUpdated', { id: 'item_terminal', dependencies: [] }),
+    'invalid_transition',
+  )
+})
+
 test('dependency unlock planning follows all prerequisites and later unlock levels', () => {
   const h = new Harness()
   addItem(h, 'dep_a')

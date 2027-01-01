@@ -230,6 +230,22 @@ const COMMANDS = {
       return { payload: { ...payload, id }, result: { workItemId: id } }
     },
   },
+  'workItem.dependencies': {
+    eventType: 'workItem.dependenciesUpdated',
+    prepare(payload) {
+      const input = requireObject(payload, 'workItem.dependencies 参数')
+      return {
+        payload: {
+          id: input.id ?? null,
+          dependencies: input.dependencies ?? null,
+        },
+        result: {
+          workItemId: input.id ?? null,
+          dependencies: Array.isArray(input.dependencies) ? [...input.dependencies] : [],
+        },
+      }
+    },
+  },
   'workItem.assign': {
     eventType: 'workItem.assigned',
     prepare(payload) {

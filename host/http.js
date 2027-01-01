@@ -9,6 +9,7 @@ const CORE_CONFLICT_CODES = new Set([
   'operation_conflict',
   'invalid_transition',
   'dependencies_unmet',
+  'dependency_cycle',
   'active_run_exists',
   'duplicate',
   'duplicate_project',

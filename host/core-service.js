@@ -39,6 +39,7 @@ export const OWNER_COMMAND_TYPES = new Set([
   'seat.rotate',
   'seat.unbind',
   'workItem.create',
+  'workItem.dependencies',
   'workItem.ready',
   'workItem.assign',
   'workItem.gateResolve',

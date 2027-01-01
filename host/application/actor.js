@@ -397,6 +397,7 @@ function eventLogFields(projectId, event, aggregate, operationId, commandType) {
     case 'workItem.unblocked':
     case 'workItem.cancelled':
     case 'workItem.superseded':
+    case 'workItem.dependenciesUpdated':
       workItemId = payload.workItemId ?? payload.id ?? null
       break
     case 'workItem.assigned':

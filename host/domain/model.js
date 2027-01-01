@@ -1425,6 +1425,15 @@ function dependenciesSatisfied(state, item) {
   return item.dependencies.every(dependencyId => state.workItems[dependencyId]?.state === 'done')
 }
 
+function workItemDependenciesEditable(item) {
+  if (!isPlainObject(item) || !Array.isArray(item.runIds) || item.runIds.length > 0) return false
+  if (item.state === 'open' && item.waitingOn?.kind === 'dependency') return true
+  if (item.state === 'ready' && item.waitingOn?.kind === 'assignment') return true
+  return item.state === 'waiting_human'
+    && item.waitingOn?.kind === 'gate'
+    && item.waitingOn?.reason === 'execution'
+}
+
 function planIssue(path, code, message, extra = {}) {
   return { path, code, message, ...extra }
 }
@@ -3401,6 +3410,71 @@ function applyPreparedEvent(draft, event) {
         createdAt: event.at,
         updatedAt: event.at,
       }
+      break
+    }
+
+    case 'workItem.dependenciesUpdated': {
+      for (const field of Object.keys(payload)) {
+        assert(
+          field === 'id' || field === 'dependencies',
+          'invalid_payload',
+          'workItem.dependenciesUpdated 包含不支持的字段：' + field,
+        )
+      }
+      const item = requireWorkItem(draft, payload.id)
+      assert(
+        workItemDependenciesEditable(item),
+        'invalid_transition',
+        '只有尚未开始执行的工作项可以调整依赖。',
+      )
+      assert(Array.isArray(payload.dependencies), 'invalid_payload', '工作项依赖必须是字符串数组。')
+      const dependencies = payload.dependencies
+      assert(
+        dependencies.length <= PLAN_LIMITS.maxDependencies,
+        'invalid_payload',
+        '工作项依赖最多允许 ' + PLAN_LIMITS.maxDependencies + ' 条。',
+      )
+      assertUniqueStrings(dependencies, '依赖')
+      for (const dependencyId of dependencies) {
+        assert(
+          dependencyId.length <= PLAN_LIMITS.maxDependencyLength,
+          'invalid_payload',
+          '依赖引用不能超过 ' + PLAN_LIMITS.maxDependencyLength + ' 个字符。',
+        )
+        assert(dependencyId !== item.id, 'invalid_payload', '工作项不能依赖自己。')
+        assert(draft.workItems[dependencyId] !== undefined, 'not_found', '依赖的工作项不存在：' + dependencyId)
+      }
+      const adjacency = new Map()
+      for (const [id, entry] of Object.entries(draft.workItems)) {
+        adjacency.set(id, new Set(id === item.id ? dependencies : (entry.dependencies ?? [])))
+      }
+      const cycles = findDependencyCycles(adjacency)
+      if (cycles.length > 0) {
+        throw new DomainError(
+          'dependency_cycle',
+          '依赖关系存在环：' + cycles[0].join(' → '),
+          { cycle: cycles[0] },
+        )
+      }
+      const dependenciesDone = dependencies.every(dependencyId => (
+        draft.workItems[dependencyId]?.state === 'done'
+      ))
+      let nextState = 'ready'
+      let nextWaitingOn = { kind: 'assignment' }
+      if (!dependenciesDone) {
+        nextState = 'open'
+        nextWaitingOn = { kind: 'dependency' }
+      } else if (executionGatePending(draft, item)) {
+        nextState = 'waiting_human'
+        nextWaitingOn = { kind: 'gate', reason: 'execution' }
+      }
+      touchWorkItem(item, event.at, {
+        dependencies: [...dependencies],
+        state: nextState,
+        waitingOn: nextWaitingOn,
+        assigneeSeatId: null,
+        reviewerSeatId: null,
+      })
       break
     }
 
