@@ -439,6 +439,9 @@ async function measureLayout(page) {
         removeButtonWidth: removeButton ? Math.round(removeButton.getBoundingClientRect().width) : null,
         firstCardWidth: roleRows[0] ? Math.round(roleRows[0].getBoundingClientRect().width) : null,
         roleIdInputVisible: isVisible(roleIdInput),
+        roleIdValues: qa('.smn-role-catalog input[aria-label="角色 ID"]').map(input => input.value),
+        capabilityValues: qa('.smn-role-catalog input[aria-label="角色能力"]').map(input => input.value),
+        idTagCount: qa('.smn-role-id-tag').length,
       },
       heights: {
         policy: box(policy)?.height ?? null,
@@ -629,6 +632,22 @@ async function main() {
     firstTwoSameRow: true,
     removeButtonNotFullWidth: true,
     cardCount: 6,
+  })
+  addCheck('1440 宽角色目录以中文显示角色 ID 与能力', {
+    roleIdValues: desktop.roles.roleIdValues,
+    capabilityValues: desktop.roles.capabilityValues,
+    idTagCount: desktop.roles.idTagCount,
+  }, {
+    roleIdValues: ['后端', '前端', '测试', '评审', '协调者', '成员'],
+    capabilityValues: [
+      '执行, 实现, 后端, 测试',
+      '执行, 实现, 前端, 测试',
+      '执行, 质量保障, 测试',
+      '评审, 测试',
+      '规划, 协调',
+      '执行, 实现',
+    ],
+    idTagCount: 0,
   })
   addCheck('1440 宽预算用量为带列头的席位表格', {
     tableExists: desktop.budget.tableExists,

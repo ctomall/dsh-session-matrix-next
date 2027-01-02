@@ -51,6 +51,37 @@ window.__ModuleLoader__.load({
       coordinator: '协调者',
       member: '成员',
     })
+    const ROLE_IDS_BY_LABEL = Object.freeze(
+      Object.fromEntries(Object.entries(ROLE_LABELS).map(([id, label]) => [label, id])),
+    )
+    const CAPABILITY_LABELS = Object.freeze({
+      execute: '执行',
+      implementation: '实现',
+      backend: '后端',
+      frontend: '前端',
+      testing: '测试',
+      qa: '质量保障',
+      review: '评审',
+      plan: '规划',
+      coordination: '协调',
+      documentation: '文档',
+      docs: '文档资料',
+      build: '构建',
+      design: '设计',
+      deploy: '部署',
+      release: '发布',
+      audit: '审计',
+      security: '安全',
+      research: '调研',
+      analysis: '分析',
+      migration: '迁移',
+      refactor: '重构',
+      feature: '功能',
+      fix: '修复',
+    })
+    const CAPABILITY_IDS_BY_LABEL = Object.freeze(
+      Object.fromEntries(Object.entries(CAPABILITY_LABELS).map(([id, label]) => [label, id])),
+    )
 
     function roleLabel(roleId) {
       if (typeof roleId !== 'string') return String(roleId ?? '')
@@ -59,6 +90,25 @@ window.__ModuleLoader__.load({
 
     function roleLabelsText(roles, separator = ', ') {
       return (Array.isArray(roles) ? roles : []).map(roleLabel).join(separator)
+    }
+
+    function capabilityLabel(capability) {
+      if (typeof capability !== 'string') return String(capability ?? '')
+      return Object.hasOwn(CAPABILITY_LABELS, capability) ? CAPABILITY_LABELS[capability] : capability
+    }
+
+    function capabilityLabelsText(capabilities, separator = ', ') {
+      return (Array.isArray(capabilities) ? capabilities : []).map(capabilityLabel).join(separator)
+    }
+
+    function roleIdFromInput(value) {
+      const text = String(value ?? '').trim()
+      return Object.hasOwn(ROLE_IDS_BY_LABEL, text) ? ROLE_IDS_BY_LABEL[text] : text
+    }
+
+    function capabilityIdFromInput(value) {
+      const text = String(value ?? '').trim()
+      return Object.hasOwn(CAPABILITY_IDS_BY_LABEL, text) ? CAPABILITY_IDS_BY_LABEL[text] : text
     }
 
     const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
@@ -130,6 +180,14 @@ window.__ModuleLoader__.load({
 
     function parseList(value) {
       return [...new Set(String(value ?? '').split(/[,，\n]+/).map(item => item.trim()).filter(Boolean))]
+    }
+
+    function roleListFromInput(value) {
+      return [...new Set(parseList(value).map(roleIdFromInput))]
+    }
+
+    function capabilityListFromInput(value) {
+      return parseList(value).map(capabilityIdFromInput)
     }
 
     function normalizeFlowTransform(value = {}) {
@@ -352,7 +410,7 @@ window.__ModuleLoader__.load({
         type: constraint?.type ?? 'guideline',
         title: constraint?.title ?? '',
         description: constraint?.description ?? '',
-        rolesText: (constraint?.scope?.roles ?? []).join(', '),
+        rolesText: roleLabelsText(constraint?.scope?.roles ?? []),
         pathsText: (constraint?.scope?.paths ?? []).join(', '),
         actionsText: (constraint?.scope?.actions ?? []).join(', '),
         taskTypesText: (constraint?.scope?.taskTypes ?? []).join(', '),
@@ -370,7 +428,7 @@ window.__ModuleLoader__.load({
     }
 
     function constraintScopeFromForm(form) {
-      const scope = { roles: parseList(form.rolesText) }
+      const scope = { roles: roleListFromInput(form.rolesText) }
       const taskTypes = parseList(form.taskTypesText)
       const paths = parseList(form.pathsText)
       const actions = parseList(form.actionsText)
@@ -1572,7 +1630,6 @@ window.__ModuleLoader__.load({
       .smn-role-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
       .smn-role-row-name strong { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; line-height: 1.4; }
       .smn-role-row-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-      .smn-role-id-tag { padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.4; }
       .smn-role-usage { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-role-usage-empty { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
       .smn-role-actions-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
@@ -2296,7 +2353,7 @@ window.__ModuleLoader__.load({
             item.requiredRole ? h('span', null, '角色 ' + roleLabel(item.requiredRole)) : null,
             item.phase ? h('span', null, '阶段 ' + item.phase) : null,
             item.taskType ? h('span', null, '类型 ' + item.taskType) : null,
-            requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
+            requiredCapabilities.length ? h('span', null, '能力 ' + capabilityLabelsText(requiredCapabilities)) : null,
             acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
             dependencies.length ? h('span', { className: 'smn-wb-item-acceptance', title: dependencies.join(' · ') }, '依赖：' + dependencies.join(' · ')) : null,
             objectiveTitle ? h('span', { className: 'smn-wb-item-acceptance', title: objectiveTitle }, '目标：' + objectiveTitle) : null,
@@ -2436,14 +2493,14 @@ window.__ModuleLoader__.load({
     function SeatPanel({ seats, sessions, sessionsLoading, sessionsError, busy, onBindSeat, onUpdateSeat, onRefresh }) {
       const [sessionId, setSessionId] = useState('')
       const [label, setLabel] = useState('')
-      const [rolesText, setRolesText] = useState('member')
+      const [rolesText, setRolesText] = useState('成员')
       const [editSeatId, setEditSeatId] = useState('')
       const [editCapacity, setEditCapacity] = useState('1')
       const items = sessions?.items ?? []
       const sessionById = new Map(items.map(session => [session.sessionId, session]))
       const boundSessionIds = new Set(seats.map(seat => seat.sessionId))
       const candidates = items.filter(session => !session.parentSessionId && !session.origin && !boundSessionIds.has(session.sessionId))
-      const roles = [...new Set(rolesText.split(/[,，\n]+/).map(role => role.trim()).filter(Boolean))]
+      const roles = roleListFromInput(rolesText)
 
       async function submit(event) {
         event.preventDefault()
@@ -2453,7 +2510,7 @@ window.__ModuleLoader__.load({
         if (ok) {
           setSessionId('')
           setLabel('')
-          setRolesText('member')
+          setRolesText('成员')
         }
       }
 
@@ -2532,7 +2589,7 @@ window.__ModuleLoader__.load({
               value: rolesText,
               maxLength: 200,
               disabled: busy,
-              placeholder: '角色，例如 backend, review',
+              placeholder: '角色，例如 后端, 评审',
               'aria-label': '席位角色',
               onChange: event => setRolesText(event.target.value),
             })),
@@ -3062,7 +3119,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'smn-v3-card-head' },
               h('div', {},
                 h('h2', { className: 'smn-v3-section-title', style: { margin: 0, fontSize: '16px' } }, '目标'),
-                h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '绑定具备 plan 能力的协调者席位后，新目标会自动拆解并分派；没有协调者时仍可手动添加工作项。')),
+                h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } }, '绑定具备规划能力的协调者席位后，新目标会自动拆解并分派；没有协调者时仍可手动添加工作项。')),
               h('button', { type: 'button', className: 'smn-btn primary', onClick: () => { setShowCreate(true); if (typeof onCreateOpenChange === 'function') onCreateOpenChange(true) } }, '新目标')),
             createVisible ? h('form', { className: 'smn-v3-form-card', onSubmit: submitObjective },
               h('div', { className: 'smn-v3-form-grid' },
@@ -3139,7 +3196,7 @@ window.__ModuleLoader__.load({
         } else if (!hasCoordinatorSeat) {
           planStatusKind = 'no-coordinator'
           planTitle = '等待协调者席位'
-          planHint = '在团队页绑定具备 plan 能力的协调者会话后会自动拆解；也可以手动添加工作项。'
+          planHint = '在团队页绑定具备规划能力的协调者会话后会自动拆解；也可以手动添加工作项。'
         } else {
           planStatusKind = 'waiting'
           planTitle = '等待协调者规划'
@@ -3288,7 +3345,7 @@ window.__ModuleLoader__.load({
       const [pickerSearch, setPickerSearch] = useState('')
       const [selectedSessionId, setSelectedSessionId] = useState('')
       const [seatLabel, setSeatLabel] = useState('')
-      const [rolesText, setRolesText] = useState('member')
+      const [rolesText, setRolesText] = useState('成员')
       const [selectedSeatId, setSelectedSeatId] = useState(null)
       const [editRolesText, setEditRolesText] = useState('')
       const [editCapacity, setEditCapacity] = useState('1')
@@ -3296,7 +3353,7 @@ window.__ModuleLoader__.load({
       const [unbindConfirm, setUnbindConfirm] = useState(false)
       const [createOpen, setCreateOpen] = useState(false)
       const [createLabel, setCreateLabel] = useState('')
-      const [createRolesText, setCreateRolesText] = useState('member')
+      const [createRolesText, setCreateRolesText] = useState('成员')
       const [createTitle, setCreateTitle] = useState('')
       const [createPreset, setCreatePreset] = useState('')
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
@@ -3378,12 +3435,12 @@ window.__ModuleLoader__.load({
 
       async function bindSeat(event) {
         event.preventDefault()
-        if (!selectedSessionId || !seatLabel.trim() || parseList(rolesText).length === 0 || busy) return
-        const ok = await onBindSeat({ sessionId: selectedSessionId, label: seatLabel.trim(), roles: parseList(rolesText) })
+        if (!selectedSessionId || !seatLabel.trim() || roleListFromInput(rolesText).length === 0 || busy) return
+        const ok = await onBindSeat({ sessionId: selectedSessionId, label: seatLabel.trim(), roles: roleListFromInput(rolesText) })
         if (ok) {
           setSelectedSessionId('')
           setSeatLabel('')
-          setRolesText('member')
+          setRolesText('成员')
         }
       }
 
@@ -3397,7 +3454,7 @@ window.__ModuleLoader__.load({
 
       function openSeat(seat) {
         setSelectedSeatId(seat.id)
-        setEditRolesText((seat.roles ?? []).join(', '))
+        setEditRolesText(roleLabelsText(seat.roles ?? []))
         setEditCapacity(String(seat.capacity?.maxRuns ?? 1))
         setRotateConfirm(false)
         setUnbindConfirm(false)
@@ -3406,7 +3463,7 @@ window.__ModuleLoader__.load({
       async function saveSeat(event) {
         event.preventDefault()
         if (!selectedSeat) return
-        const roles = parseList(editRolesText)
+        const roles = roleListFromInput(editRolesText)
         const maxRuns = Number(editCapacity)
         if (roles.length === 0 || !Number.isSafeInteger(maxRuns) || maxRuns < 1 || busy) return
         const ok = await onUpdateSeat({ seatId: selectedSeat.id, roles, maxRuns })
@@ -3431,7 +3488,7 @@ window.__ModuleLoader__.load({
 
       function openCreate() {
         setCreateLabel('')
-        setCreateRolesText('member')
+        setCreateRolesText('成员')
         setCreateTitle('')
         setCreatePreset('')
         setCreateOpen(true)
@@ -3440,7 +3497,7 @@ window.__ModuleLoader__.load({
       async function createSeat(event) {
         event.preventDefault()
         const label = createLabel.trim()
-        const roles = parseList(createRolesText)
+        const roles = roleListFromInput(createRolesText)
         if (!label || roles.length === 0 || busy) return
         const ok = await onCreateSeat({
           label,
@@ -3451,7 +3508,7 @@ window.__ModuleLoader__.load({
         if (ok) {
           setCreateOpen(false)
           setCreateLabel('')
-          setCreateRolesText('member')
+          setCreateRolesText('成员')
           setCreateTitle('')
           setCreatePreset('')
         }
@@ -3491,9 +3548,9 @@ window.__ModuleLoader__.load({
                 h('input', { className: 'smn-input', value: seatLabel, maxLength: 80, disabled: busy, placeholder: '例如：后端 1', 'aria-label': '席位名称', onChange: event => setSeatLabel(event.target.value) })),
               h('label', { className: 'smn-project-field' },
                 h('span', { className: 'smn-project-field-label' }, '角色（逗号分隔）'),
-                h('input', { className: 'smn-input', value: rolesText, maxLength: 200, disabled: busy, placeholder: 'backend, review', 'aria-label': '席位角色', onChange: event => setRolesText(event.target.value) })),
+                h('input', { className: 'smn-input', value: rolesText, maxLength: 200, disabled: busy, placeholder: '后端, 评审', 'aria-label': '席位角色', onChange: event => setRolesText(event.target.value) })),
               h('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-end' } },
-                h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !selectedSessionId || !seatLabel.trim() || parseList(rolesText).length === 0 }, '绑定席位'))),
+                h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !selectedSessionId || !seatLabel.trim() || roleListFromInput(rolesText).length === 0 }, '绑定席位'))),
             sessionsLoading ? h('p', { className: 'smn-v3-empty' }, '正在读取 DSH 会话…') : null,
             !sessionsLoading && !sessionsError && candidates.length === 0
               ? h('p', { className: 'smn-v3-empty' }, '当前没有可绑定的普通 DSH 会话。')
@@ -3587,7 +3644,7 @@ window.__ModuleLoader__.load({
                       h('input', { className: 'smn-input', value: createLabel, maxLength: 80, disabled: busy, placeholder: '例如：后端 3', 'aria-label': '新会话席位名称', onChange: event => setCreateLabel(event.target.value) })),
                     h('label', { className: 'smn-project-field' },
                       h('span', { className: 'smn-project-field-label' }, '角色（逗号分隔）'),
-                      h('input', { className: 'smn-input', value: createRolesText, maxLength: 200, disabled: busy, placeholder: 'backend, review', 'aria-label': '新会话席位角色', onChange: event => setCreateRolesText(event.target.value) })),
+                      h('input', { className: 'smn-input', value: createRolesText, maxLength: 200, disabled: busy, placeholder: '后端, 评审', 'aria-label': '新会话席位角色', onChange: event => setCreateRolesText(event.target.value) })),
                     h('label', { className: 'smn-project-field' },
                       h('span', { className: 'smn-project-field-label' }, '会话标题（可选）'),
                       h('input', { className: 'smn-input', value: createTitle, maxLength: 80, disabled: busy, placeholder: '留空时使用席位名称', 'aria-label': '新会话标题', onChange: event => setCreateTitle(event.target.value) })),
@@ -3606,7 +3663,7 @@ window.__ModuleLoader__.load({
                         value: preset.id,
                         disabled: typeof preset.broken === 'string' && preset.broken.length > 0,
                       }, preset.name + (preset.isDefault ? '（默认）' : '') + (preset.broken ? '（不可用）' : ''))))),
-                    h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !createLabel.trim() || parseList(createRolesText).length === 0 }, '创建并绑定'))),
+                    h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !createLabel.trim() || roleListFromInput(createRolesText).length === 0 }, '创建并绑定'))),
                 h('p', { className: 'smn-v3-empty' }, '新会话创建在项目工作区；标题默认取席位名称；预设留空时按角色同名自动匹配，无同名预设时回退到项目策略预设，再回退到 DSH 默认。创建后可在席位详情中继续调整角色和容量。'))))
           : null,
         selectedSeat
@@ -3645,7 +3702,7 @@ window.__ModuleLoader__.load({
                     h('label', { className: 'smn-project-field' },
                       h('span', { className: 'smn-project-field-label' }, '并发容量'),
                       h('input', { className: 'smn-input', type: 'number', min: 1, max: 100, value: editCapacity, disabled: busy, 'aria-label': '编辑席位并发容量', onChange: event => setEditCapacity(event.target.value) })),
-                    h('button', { className: 'smn-btn', type: 'submit', disabled: busy || parseList(editRolesText).length === 0 || !Number.isSafeInteger(Number(editCapacity)) || Number(editCapacity) < 1 }, '保存席位'))),
+                    h('button', { className: 'smn-btn', type: 'submit', disabled: busy || roleListFromInput(editRolesText).length === 0 || !Number.isSafeInteger(Number(editCapacity)) || Number(editCapacity) < 1 }, '保存席位'))),
                 selectedSeatRuns.length > 0
                   ? h('div', { className: 'smn-v3-drawer-section' },
                       h('div', { className: 'smn-v3-drawer-section-head' }, h('span', null, '当前运行'), h('span', null, String(selectedSeatRuns.length))),
@@ -4427,8 +4484,8 @@ window.__ModuleLoader__.load({
       const roles = Array.isArray(catalog) ? catalog : []
       return roles.map(role => ({
         key: nextRoleRowKey(),
-        id: typeof role?.id === 'string' ? role.id : '',
-        capabilities: Array.isArray(role?.capabilities) ? role.capabilities.join(', ') : '',
+        id: typeof role?.id === 'string' ? roleLabel(role.id) : '',
+        capabilities: capabilityLabelsText(Array.isArray(role?.capabilities) ? role.capabilities : []),
       }))
     }
 
@@ -4442,8 +4499,8 @@ window.__ModuleLoader__.load({
 
       const normalized = rows.map(row => ({
         key: row.key,
-        id: row.id.trim(),
-        capabilities: parseList(row.capabilities),
+        id: roleIdFromInput(row.id),
+        capabilities: capabilityListFromInput(row.capabilities),
       }))
       const ids = normalized.map(row => row.id)
       let invalidReason = ''
@@ -4456,6 +4513,9 @@ window.__ModuleLoader__.load({
         invalidReason = '角色 ID 不能使用保留名称。'
       } else if (normalized.some(row => row.capabilities.length === 0)) invalidReason = '每个角色至少需要一项能力。'
       else if (normalized.some(row => row.capabilities.length > 20)) invalidReason = '每个角色最多 20 项能力。'
+      else if (normalized.some(row => new Set(row.capabilities).size !== row.capabilities.length)) {
+        invalidReason = '同一角色的能力不能重复。'
+      }
       else if (normalized.some(row => row.capabilities.some(capability => capability.length > 80))) {
         invalidReason = '能力名称不能超过 80 个字符。'
       }
@@ -4505,26 +4565,24 @@ window.__ModuleLoader__.load({
         h('div', { className: 'smn-wb-panel-head' },
           h('div', { className: 'smn-policy-copy' },
             h('h3', { className: 'smn-wb-panel-title' }, '角色与能力目录'),
-            h('p', { className: 'smn-muted' }, '角色决定席位与工作项的匹配。内置角色显示中文名称；角色 ID 与能力名称保留为内部标识，用于 DSH 预设与既有数据。')),
+            h('p', { className: 'smn-muted' }, '角色决定席位与工作项的匹配。角色 ID 与能力名称以中文显示；保存时映射为内部标识，用于 DSH 预设与既有数据。')),
           h('span', { className: 'smn-wb-panel-meta' }, normalized.length + ' 个角色')),
         h('form', { className: 'smn-policy-form', onSubmit: save },
           h('div', { className: 'smn-role-list' },
             rows.map(row => {
-              const usage = usageText(row.id.trim())
+              const roleId = roleIdFromInput(row.id)
+              const usage = usageText(roleId)
               const blocked = usage.length > 0
               return h('div', { className: 'smn-role-row', key: row.key, 'data-role-row': true },
                 h('div', { className: 'smn-role-row-head' },
                   h('div', { className: 'smn-role-row-name' },
-                    h('strong', null, roleLabel(row.id.trim()) || '新角色'),
-                    row.id.trim() && row.id.trim() !== roleLabel(row.id.trim())
-                      ? h('span', { className: 'smn-role-id-tag' }, row.id.trim())
-                      : null),
+                    h('strong', null, roleLabel(roleId) || '新角色')),
                   h('button', {
                     type: 'button',
                     className: 'smn-btn quiet',
                     disabled: busy || rows.length <= 1 || blocked,
                     title: blocked ? '该角色仍被直接引用，需先处理引用' : undefined,
-                    'aria-label': '移除角色 ' + (roleLabel(row.id.trim()) || '未命名'),
+                    'aria-label': '移除角色 ' + (roleLabel(roleId) || '未命名'),
                     onClick: () => removeRow(row.key),
                   }, '移除')),
                 h('div', { className: 'smn-role-row-fields' },
@@ -4535,6 +4593,7 @@ window.__ModuleLoader__.load({
                       value: row.id,
                       maxLength: 80,
                       disabled: busy,
+                      placeholder: '例如：后端',
                       'aria-label': '角色 ID',
                       onChange: event => updateRow(row.key, 'id', event.target.value),
                     })),
@@ -4545,6 +4604,7 @@ window.__ModuleLoader__.load({
                       value: row.capabilities,
                       maxLength: 2000,
                       disabled: busy,
+                      placeholder: '例如：执行, 实现, 测试',
                       'aria-label': '角色能力',
                       onChange: event => updateRow(row.key, 'capabilities', event.target.value),
                     }))),
@@ -4558,7 +4618,7 @@ window.__ModuleLoader__.load({
               role: invalidReason ? 'alert' : undefined,
             },
               invalidReason || (missingBuiltin.length > 0
-                ? '当前目录缺少 ' + missingBuiltin.join(', ') + ' 能力；相应的工作项、评审或协调者席位可能无法分派。'
+                ? '当前目录缺少 ' + capabilityLabelsText(missingBuiltin) + ' 能力；相应的工作项、评审或协调者席位可能无法分派。'
                 : '保存会更新项目角色目录；仍被席位、约束或未完成工作项直接引用的角色不能移除。')),
             h('div', { className: 'smn-role-actions-buttons' },
               h('button', {
@@ -5740,7 +5800,7 @@ window.__ModuleLoader__.load({
           row('任务类型', item.taskType ?? null),
           row('涉及路径', Array.isArray(item.paths) && item.paths.length ? item.paths.join(' · ') : null),
           row('涉及动作', Array.isArray(item.actions) && item.actions.length ? item.actions.join(' · ') : null),
-          row('能力要求', capabilities.length ? capabilities.join(', ') : null),
+          row('能力要求', capabilities.length ? capabilityLabelsText(capabilities) : null),
           row('执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)),
           row('评审席位', reviewer?.label ?? (item.state === 'review' ? '等待选择评审席位' : null)),
           row('运行', runText),
@@ -5924,7 +5984,7 @@ window.__ModuleLoader__.load({
         ['任务类型', item.taskType ?? null],
         ['涉及路径', Array.isArray(item.paths) && item.paths.length ? item.paths.join(' · ') : null],
         ['涉及动作', Array.isArray(item.actions) && item.actions.length ? item.actions.join(' · ') : null],
-        ['能力要求', capabilities.length ? capabilities.join(', ') : null],
+        ['能力要求', capabilities.length ? capabilityLabelsText(capabilities) : null],
         ['执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)],
         ['评审席位', reviewer?.label ?? (item.state === 'review' ? '等待选择评审席位' : null)],
         ['评审轮次', item.reviewCycles > 0 ? item.reviewCycles + ' 轮' + (latestVerdict ? ' · ' + (latestVerdict.verdict === 'pass' ? '通过' : '驳回') : '') : null],
@@ -8925,7 +8985,7 @@ window.__ModuleLoader__.load({
           : [{ id: data.project?.id ?? '', name: data.project?.name ?? '默认项目' }]
         const selectedRole = roles.find(role => role.id === roleId) ?? null
         const roleHint = selectedRole
-          ? '能力：' + (selectedRole.capabilities?.length ? selectedRole.capabilities.join(' · ') : '—')
+          ? '能力：' + (selectedRole.capabilities?.length ? capabilityLabelsText(selectedRole.capabilities, ' · ') : '—')
           : '角色决定此会话可接收的工作。'
         const disabled = joinBusy || loading || roleId.length === 0 || seatName.trim().length === 0
         return h('div', { className: 'smn-session-join' },

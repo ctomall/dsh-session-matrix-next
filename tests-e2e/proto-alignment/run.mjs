@@ -1273,19 +1273,24 @@ async function main() {
     await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
     await page.locator('.smn-v3-team-row').first().click()
     await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    const editSeatRoleValue = await page.locator('.smn-team-drawer').getByLabel('编辑席位角色').inputValue()
     check('席位行打开席位详情抽屉并可编辑角色/容量', await page.locator('.smn-team-drawer').getByText('完整会话 ID').count() === 1
       && await page.locator('.smn-team-drawer').getByLabel('编辑席位角色').count() === 1
-      && await page.locator('.smn-team-drawer').getByRole('button', { name: '保存席位', exact: true }).count() === 1)
+      && await page.locator('.smn-team-drawer').getByRole('button', { name: '保存席位', exact: true }).count() === 1
+      && ['后端', '前端', '测试', '评审', '协调者', '成员'].some(label => editSeatRoleValue.includes(label))
+      && !/(backend|frontend|qa|review|coordinator|member)/.test(editSeatRoleValue), { editSeatRoleValue })
     await screenshot(page, 'proto-team-seat-detail.png')
     await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
     await page.locator('.smn-v3-team-page').getByRole('button', { name: '新建会话', exact: true }).click()
     await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    const createSeatRoleDefault = await page.locator('.smn-team-drawer').getByLabel('新会话席位角色').inputValue()
     check('新建会话抽屉显示创建并绑定表单', await page.locator('.smn-team-drawer')
       .getByRole('button', { name: '创建并绑定', exact: true }).count() === 1
       && await page.locator('.smn-team-drawer').getByLabel('新会话标题').count() === 1
-      && await page.locator('.smn-team-drawer').getByLabel('新会话 DSH 预设').count() === 1)
+      && await page.locator('.smn-team-drawer').getByLabel('新会话 DSH 预设').count() === 1
+      && createSeatRoleDefault === '成员', { createSeatRoleDefault })
     await page.locator('.smn-team-drawer').getByLabel('新会话席位名称').fill('新建会话席')
-    await page.locator('.smn-team-drawer').getByLabel('新会话席位角色').fill('qa')
+    await page.locator('.smn-team-drawer').getByLabel('新会话席位角色').fill('测试')
     await page.locator('.smn-team-drawer').getByLabel('新会话标题').fill('原型新建会话')
     await screenshot(page, 'proto-team-create-session.png')
     await page.locator('.smn-team-drawer').getByRole('button', { name: '创建并绑定', exact: true }).click()
@@ -1305,6 +1310,7 @@ async function main() {
         .some(node => node.textContent === label)
     ), '新建会话席', { timeout: 30000 })
     check('团队页可新建普通 DSH 会话并立即绑定为席位', createdSeat.seat.state === 'bound'
+      && createdSeat.seat.roles.includes('qa')
       && createdSeat.session.matrixBinding?.status === 'bound'
       && createdSeat.session.matrixBinding?.seatId === createdSeat.seat.id
       && createdSeat.session.archived === false
@@ -1410,7 +1416,7 @@ async function main() {
       && await constraintDrawer.getByLabel('约束作用域路径').isVisible()
     check('非 deny 约束抽屉同样提供动作与路径作用域', guidelineScopeFieldsVisible)
     await constraintDrawer.getByLabel('约束标题').fill('部署规范（验证）')
-    await constraintDrawer.getByLabel('约束作用域角色').fill('backend')
+    await constraintDrawer.getByLabel('约束作用域角色').fill('后端')
     await constraintDrawer.getByLabel('约束作用域任务类型').fill('deploy')
     await constraintDrawer.getByLabel('规范文档路径').fill('AGENTS.md')
     await constraintDrawer.getByLabel('规范文档哈希').fill(ownerUiProject.ownerDocHash)
@@ -1420,6 +1426,7 @@ async function main() {
       && denyPreview.includes('路径 secrets/*')
       && denyPreview.includes('任务类型 deploy')
       && denyPreview.includes('DSH 工具守卫')
+      && guidePreview.includes('角色 后端')
       && guidePreview.includes('文档预览：AGENTS.md')
       && guidePreview.includes('文档哈希：' + ownerUiProject.ownerDocHash)
       && guidePreview.includes('仅提示/评审'), { denyPreview, guidePreview })
@@ -1567,7 +1574,9 @@ async function main() {
     const roleIdInputs = page.locator('.smn-role-row input[aria-label="角色 ID"]')
     await roleIdInputs.first().waitFor({ state: 'visible', timeout: 30000 })
     const originalRoleValues = await roleIdInputs.evaluateAll(inputs => inputs.map(input => input.value))
-    const backendIndex = originalRoleValues.indexOf('backend')
+    const originalCapabilityValues = await page.locator('.smn-role-row input[aria-label="角色能力"]')
+      .evaluateAll(inputs => inputs.map(input => input.value))
+    const backendIndex = originalRoleValues.indexOf('后端')
     const backendCapabilitiesBefore = backendIndex >= 0
       ? await page.locator('.smn-role-row').nth(backendIndex).locator('input[aria-label="角色能力"]').inputValue()
       : ''
@@ -1581,13 +1590,22 @@ async function main() {
       && backendIndex >= 0
       && backendCapabilitiesBefore.length > 0
       && hasChineseRoleNames, { roles: originalRoleValues, roleNameTexts })
-    const backendCapabilitiesWithDoc = backendCapabilitiesBefore.includes('documentation')
+    const expectedRoleIdValues = ['后端', '前端', '测试', '评审', '协调者', '成员']
+    check('角色目录以中文显示角色 ID 与能力，保存值仍为内部标识', originalRoleValues.length >= 6
+      && expectedRoleIdValues.every(label => originalRoleValues.includes(label))
+      && originalRoleValues.every(value => !/[a-z]/i.test(value))
+      && originalCapabilityValues.length >= 6
+      && originalCapabilityValues.every(value => value.length > 0 && !/[a-z]/i.test(value)), {
+      roles: originalRoleValues,
+      capabilities: originalCapabilityValues,
+    })
+    const backendCapabilitiesWithDoc = backendCapabilitiesBefore.includes('文档')
       ? backendCapabilitiesBefore
-      : backendCapabilitiesBefore + ', documentation'
+      : backendCapabilitiesBefore + ', 文档'
     await page.locator('.smn-role-catalog').getByRole('button', { name: '添加角色', exact: true }).click()
     const addedRoleRow = page.locator('.smn-role-row').last()
     await addedRoleRow.locator('input[aria-label="角色 ID"]').fill('auditor')
-    await addedRoleRow.locator('input[aria-label="角色能力"]').fill('review, testing, documentation')
+    await addedRoleRow.locator('input[aria-label="角色能力"]').fill('评审, 测试, 文档')
     await page.locator('.smn-role-row').nth(backendIndex).locator('input[aria-label="角色能力"]').fill(backendCapabilitiesWithDoc)
     await screenshot(page, 'proto-role-catalog-editor.png')
     await page.locator('.smn-role-catalog').getByRole('button', { name: '保存角色目录', exact: true }).click()
@@ -1604,13 +1622,14 @@ async function main() {
       Array.from(document.querySelectorAll('.smn-role-row input[aria-label="角色 ID"]'))
         .some(input => input.value === 'auditor')
     ), null, { timeout: 30000 })
-    check('角色目录可添加角色并编辑既有角色能力', savedRoleCatalog.some(role => role.id === 'auditor')
+    check('角色目录可添加角色并编辑既有角色能力', savedRoleCatalog.some(role => role.id === 'auditor'
+      && role.capabilities.includes('review') && role.capabilities.includes('testing') && role.capabilities.includes('documentation'))
       && savedRoleCatalog.some(role => role.id === 'backend' && role.capabilities.includes('documentation')), {
       roles: savedRoleCatalog.map(role => role.id),
     })
     const roleValuesAfterAdd = await page.locator('.smn-role-row input[aria-label="角色 ID"]')
       .evaluateAll(inputs => inputs.map(input => input.value))
-    const backendIndexAfterAdd = roleValuesAfterAdd.indexOf('backend')
+    const backendIndexAfterAdd = roleValuesAfterAdd.indexOf('后端')
     await page.locator('.smn-role-row').nth(backendIndexAfterAdd)
       .locator('input[aria-label="角色能力"]').fill(backendCapabilitiesBefore)
     await page.locator('.smn-role-catalog').getByRole('button', { name: '移除角色 auditor', exact: true }).click()

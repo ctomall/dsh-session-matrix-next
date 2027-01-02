@@ -1,7 +1,7 @@
 {
   "task": "strategy-layout",
-  "startedAt": "2027-01-02T09:40:03.922Z",
-  "generatedAt": "2027-01-02T09:40:32.515Z",
+  "startedAt": "2027-01-02T10:13:35.051Z",
+  "generatedAt": "2027-01-02T10:14:03.852Z",
   "environment": {
     "node": "v24.24.0",
     "dsh": "0.4.0-alpha.1",
@@ -11,7 +11,7 @@
     "isolation": "temporary DSH_HOME and project directory; loopback HTTP only; no launch token or cookie is written to evidence",
     "command": "node tests-e2e/strategy-layout/run.mjs"
   },
-  "projectId": "project_e4d14d9073744ca4bc10",
+  "projectId": "project_92302e9946f94971bb24",
   "layouts": {
     "desktop1440": {
       "viewport": {
@@ -120,7 +120,24 @@
         "headCount": 6,
         "removeButtonWidth": 52,
         "firstCardWidth": 415,
-        "roleIdInputVisible": true
+        "roleIdInputVisible": true,
+        "roleIdValues": [
+          "后端",
+          "前端",
+          "测试",
+          "评审",
+          "协调者",
+          "成员"
+        ],
+        "capabilityValues": [
+          "执行, 实现, 后端, 测试",
+          "执行, 实现, 前端, 测试",
+          "执行, 质量保障, 测试",
+          "评审, 测试",
+          "规划, 协调",
+          "执行, 实现"
+        ],
+        "idTagCount": 0
       },
       "heights": {
         "policy": 972,
@@ -237,7 +254,24 @@
         "headCount": 6,
         "removeButtonWidth": 52,
         "firstCardWidth": 297,
-        "roleIdInputVisible": true
+        "roleIdInputVisible": true,
+        "roleIdValues": [
+          "后端",
+          "前端",
+          "测试",
+          "评审",
+          "协调者",
+          "成员"
+        ],
+        "capabilityValues": [
+          "执行, 实现, 后端, 测试",
+          "执行, 实现, 前端, 测试",
+          "执行, 质量保障, 测试",
+          "评审, 测试",
+          "规划, 协调",
+          "执行, 实现"
+        ],
+        "idTagCount": 0
       },
       "heights": {
         "policy": 1260,
@@ -354,7 +388,24 @@
         "headCount": 6,
         "removeButtonWidth": 52,
         "firstCardWidth": 574,
-        "roleIdInputVisible": true
+        "roleIdInputVisible": true,
+        "roleIdValues": [
+          "后端",
+          "前端",
+          "测试",
+          "评审",
+          "协调者",
+          "成员"
+        ],
+        "capabilityValues": [
+          "执行, 实现, 后端, 测试",
+          "执行, 实现, 前端, 测试",
+          "执行, 质量保障, 测试",
+          "评审, 测试",
+          "规划, 协调",
+          "执行, 实现"
+        ],
+        "idTagCount": 0
       },
       "heights": {
         "policy": 1383,
@@ -471,7 +522,24 @@
         "headCount": 6,
         "removeButtonWidth": 52,
         "firstCardWidth": 324,
-        "roleIdInputVisible": true
+        "roleIdInputVisible": true,
+        "roleIdValues": [
+          "后端",
+          "前端",
+          "测试",
+          "评审",
+          "协调者",
+          "成员"
+        ],
+        "capabilityValues": [
+          "执行, 实现, 后端, 测试",
+          "执行, 实现, 前端, 测试",
+          "执行, 质量保障, 测试",
+          "评审, 测试",
+          "规划, 协调",
+          "执行, 实现"
+        ],
+        "idTagCount": 0
       },
       "heights": {
         "policy": 1847,
@@ -588,7 +656,24 @@
         "headCount": 6,
         "removeButtonWidth": 52,
         "firstCardWidth": 415,
-        "roleIdInputVisible": true
+        "roleIdInputVisible": true,
+        "roleIdValues": [
+          "后端",
+          "前端",
+          "测试",
+          "评审",
+          "协调者",
+          "成员"
+        ],
+        "capabilityValues": [
+          "执行, 实现, 后端, 测试",
+          "执行, 实现, 前端, 测试",
+          "执行, 质量保障, 测试",
+          "评审, 测试",
+          "规划, 协调",
+          "执行, 实现"
+        ],
+        "idTagCount": 0
       },
       "heights": {
         "policy": 972,
@@ -714,6 +799,48 @@
         "firstTwoSameRow": true,
         "removeButtonNotFullWidth": true,
         "cardCount": 6
+      }
+    },
+    {
+      "name": "1440 宽角色目录以中文显示角色 ID 与能力",
+      "passed": true,
+      "actual": {
+        "roleIdValues": [
+          "后端",
+          "前端",
+          "测试",
+          "评审",
+          "协调者",
+          "成员"
+        ],
+        "capabilityValues": [
+          "执行, 实现, 后端, 测试",
+          "执行, 实现, 前端, 测试",
+          "执行, 质量保障, 测试",
+          "评审, 测试",
+          "规划, 协调",
+          "执行, 实现"
+        ],
+        "idTagCount": 0
+      },
+      "expected": {
+        "roleIdValues": [
+          "后端",
+          "前端",
+          "测试",
+          "评审",
+          "协调者",
+          "成员"
+        ],
+        "capabilityValues": [
+          "执行, 实现, 后端, 测试",
+          "执行, 实现, 前端, 测试",
+          "执行, 质量保障, 测试",
+          "评审, 测试",
+          "规划, 协调",
+          "执行, 实现"
+        ],
+        "idTagCount": 0
       }
     },
     {
@@ -1197,10 +1324,10 @@
   ],
   "pageErrors": [],
   "consoleErrors": [],
-  "finishedAt": "2027-01-02T09:40:32.515Z",
+  "finishedAt": "2027-01-02T10:14:03.852Z",
   "summary": {
-    "total": 16,
-    "passed": 16,
+    "total": 17,
+    "passed": 17,
     "failed": 0
   }
 }
