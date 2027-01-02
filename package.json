@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-matrix-next",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Session Matrix Next: coordinate goals, work items, DSH session seats, and in-DSH GitHub updates.",
   "repository": {
