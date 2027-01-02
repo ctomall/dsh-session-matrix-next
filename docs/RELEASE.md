@@ -1,6 +1,6 @@
 # 发布、升级与回滚手册（M3-6）
 
-本手册记录 `dsh-session-matrix-next` 的公开 Release 发布流程、固定 commit 升级/回滚流程，以及在**不创建 Release** 时如何演练候选版本。M3-6 的演练遵守“不创建新 Release、不改动生产 profile”的约束，发布部分为 dry-run；公开版本仍为 v0.1.1。
+本手册记录 `dsh-session-matrix-next` 的公开 Release 发布流程、固定 commit 升级/回滚流程，以及在**不创建 Release** 时如何演练候选版本。M3-6 的历史演练遵守“不创建新 Release、不改动生产 profile”的约束，发布部分为 dry-run；任务 16 已获明确授权，正式发布 **v0.2.0**（发布 commit `3580ef3…`）并将生产 profile 通过真实 OTA 更新到该 commit，公开最新版本现为 **v0.2.0**（见 [VERIFICATION-RELEASE-V0.2.0.md](VERIFICATION-RELEASE-V0.2.0.md)）。
 
 ## 1. 版本与更新机制
 
@@ -16,7 +16,7 @@ dsh plugin --profile <profile> add \
 
 ## 2. 正式发布（获得授权时才执行）
 
-> 以下步骤会创建公开 GitHub Release。M3-6 演练**没有**执行本节；执行前必须确认用户明确授权发布。不要在不准备发布时把更高的 `package.json` 版本推送到 `main`，否则工作流会自动创建 Release。
+> 以下步骤会创建公开 GitHub Release。M3-6 历史演练**没有**执行本节；任务 16 在 owner 明确授权后按本节发布了 v0.2.0。执行前必须确认用户明确授权发布。不要在不准备发布时把更高的 `package.json` 版本推送到 `main`，否则工作流会自动创建 Release。
 
 1. **准备版本**：确认功能、文档与验证记录已提交；将 `package.json` 的 `version` 提升到高于当前最新 Release 的版本（例如 v0.1.2），同步 `CHANGELOG.md`、`README.md`、`docs/ROADMAP.md` 与相关验证文档。
 2. **本地验证**：运行 `pnpm test`、`pnpm run check` 与对应里程碑的真实 DSH 演练；记录通过项与限制。使用隔离 `DSH_HOME`/profile，不修改生产 profile。

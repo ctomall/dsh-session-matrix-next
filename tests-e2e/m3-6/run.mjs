@@ -17,7 +17,8 @@ const PLUGIN_NAME = 'dsh-session-matrix-next'
 const REPO = 'ctomall/dsh-session-matrix-next'
 const V010 = '3d0322f7ca950b453f037090f84697bf49ebb413'
 const V011 = 'b595db8a80981c7fe5c4c2a88912f752a4d7d41b'
-const CANDIDATE_VERSION = '0.1.2-m36.1'
+const V020 = '3580ef345bf31d608322381dd38add1ec50d3fb6'
+const CANDIDATE_VERSION = '0.2.1-m36.1'
 const CANDIDATE_BRANCH = 'm36-release-candidate'
 const PLAYWRIGHT_BASE = process.env.SMN_M36_PLAYWRIGHT_BASE || '/data/.dsh/profiles/web/node_modules/'
 const CHROMIUM = process.env.PLAYWRIGHT_CHROMIUM || '/home/llama/.cache/ms-playwright/chromium-1260/chrome-linux64/chrome'
@@ -548,7 +549,7 @@ function readReleaseList() {
 
 async function releaseChecks(manifest) {
   const checks = {}
-  const existing = gh(['release', 'view', 'v0.1.1', '--repo', REPO, '--json', 'tagName,isDraft,isPrerelease,url'])
+  const existing = gh(['release', 'view', 'v0.2.0', '--repo', REPO, '--json', 'tagName,isDraft,isPrerelease,url'])
   checks.existingRelease = {
     exitCode: existing.status,
     json: existing.status === 0 ? JSON.parse(existing.stdout) : null,
@@ -619,6 +620,7 @@ async function main() {
     mainCommit,
     releaseV010: V010,
     releaseV011: V011,
+    releaseV020: V020,
     candidateVersion: CANDIDATE_VERSION,
     candidateBranch: CANDIDATE_BRANCH,
     isolation: 'temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no launch tokens or cookies are written to evidence',
@@ -630,8 +632,8 @@ async function main() {
   const tagsBefore = await readTagList()
   evidence.releasesBefore = releasesBefore
   evidence.tagsBefore = tagsBefore
-  check('演练前公开 Release 仍为 v0.1.0/v0.1.1', releasesBefore.map(item => item.tagName).sort().join(',') === 'v0.1.0,v0.1.1'
-    && tagsBefore.join(',') === 'v0.1.0,v0.1.1', { releases: releasesBefore, tags: tagsBefore })
+  check('演练前公开 Release 仍为 v0.1.0/v0.1.1/v0.2.0', releasesBefore.map(item => item.tagName).sort().join(',') === 'v0.1.0,v0.1.1,v0.2.0'
+    && tagsBefore.join(',') === 'v0.1.0,v0.1.1,v0.2.0', { releases: releasesBefore, tags: tagsBefore })
 
   const candidate = createCandidateCommit()
   evidence.candidate = candidate
@@ -654,7 +656,7 @@ async function main() {
   const profileInstall0 = prepareProfile()
   check('从 GitHub 固定 commit 安装 v0.1.0', profileInstall0.dependency === 'github:' + REPO + '#' + V010, profileInstall0)
 
-  // Stage 1: public Release v0.1.0 -> real GitHub manifest -> v0.1.1.
+  // Stage 1: public Release v0.1.0 -> real GitHub manifest -> v0.2.0.
   let { token } = await startDsh()
   let cookie = await connectOwner(token)
   const apiHolder = { api: new OwnerApi(origin, cookie), token }
@@ -662,7 +664,7 @@ async function main() {
   let boot = await api.request('/bootstrap')
   check('固定 commit 安装后加载 v0.1.0', boot.version === '0.1.0', { version: boot.version })
   const update010 = await api.request('/update?force=1')
-  check('真实 GitHub latest.json 报告 v0.1.1 可升级且来源为 Git', update010.latest?.version === '0.1.1'
+  check('真实 GitHub latest.json 报告 v0.2.0 可升级且来源为 Git', update010.latest?.version === '0.2.0'
     && update010.available === true
     && update010.updateSupported === true
     && update010.error === null, update010)
@@ -687,36 +689,36 @@ async function main() {
     evidence.screenshots.push('release-m3-6-update-available.png')
     let result
     try {
-      result = await triggerUpdateViaUi(oldPage, api, '0.1.1', 'v0.1.0-v0.1.1')
+      result = await triggerUpdateViaUi(oldPage, api, '0.2.0', 'v0.1.0-v0.2.0')
     } catch (error) {
       evidence.pageErrors.push('ui update trigger failed: ' + String(error?.message ?? error))
-      result = { trigger: 'api-fallback', triggerName: 'v0.1.0-v0.1.1', ...(await (async () => {
+      result = { trigger: 'api-fallback', triggerName: 'v0.1.0-v0.2.0', ...(await (async () => {
         await api.request('/update/apply', { method: 'POST' })
-        return await waitForUpdateDone(api, '0.1.1')
+        return await waitForUpdateDone(api, '0.2.0')
       })()) }
     }
     evidence.stages.updateFromRelease = result
     if (result.status === 'restart-required') {
       api = await reconnectAfterRestart(apiHolder)
-      await waitForPluginVersion(api, '0.1.1')
+      await waitForPluginVersion(api, '0.2.0')
     } else {
-      await waitForPluginVersion(api, '0.1.1')
+      await waitForPluginVersion(api, '0.2.0')
     }
     await oldPage.close()
   } else {
     await api.request('/update/apply', { method: 'POST' })
-    const result = await waitForUpdateDone(api, '0.1.1')
-    evidence.stages.updateFromRelease = { trigger: 'api', triggerName: 'v0.1.0-v0.1.1', ...result }
+    const result = await waitForUpdateDone(api, '0.2.0')
+    evidence.stages.updateFromRelease = { trigger: 'api', triggerName: 'v0.1.0-v0.2.0', ...result }
     if (result.status === 'restart-required') {
       api = await reconnectAfterRestart(apiHolder)
-      await waitForPluginVersion(api, '0.1.1')
+      await waitForPluginVersion(api, '0.2.0')
     }
   }
   boot = await api.request('/bootstrap')
   const legacyGoalTitles = Object.values(boot.state?.goals ?? {}).map(goal => goal.title)
   const legacyTaskTitles = Object.values(boot.state?.tasks ?? {}).map(task => task.title)
-  check('真实 GitHub 一键升级到 v0.1.1 且固定 commit、目标与任务保留', boot.version === '0.1.1'
-    && profileDependency()?.includes(V011) === true
+  check('真实 GitHub 一键升级到 v0.2.0 且固定 commit、目标与任务保留', boot.version === '0.2.0'
+    && profileDependency()?.includes(V020) === true
     && legacyGoalTitles.includes('M3-6 升级保留目标')
     && legacyTaskTitles.includes('M3-6 升级保留任务'), {
     version: boot.version,
@@ -743,7 +745,7 @@ async function main() {
   boot = await api.request('/bootstrap')
   const projectsMain = await api.request('/projects')
   const diagnosticsMain = await api.request('/core/diagnostics')
-  check('当前 main 固定 commit 加载：多项目接口与数据版本 v3 存在', boot.version === '0.1.1'
+  check('当前 main 固定 commit 加载：多项目接口与数据版本 v3 存在', boot.version === '0.2.0'
     && Array.isArray(projectsMain.projects)
     && projectsMain.projects.length >= 1
     && diagnosticsMain.dataVersion?.aggregateSchemaVersion === 3
@@ -771,7 +773,7 @@ async function main() {
     objectiveTitles: Object.values(bootProject.snapshot.objectives).map(objective => objective.title),
   })
   const updateMain = await api.request('/update?force=1')
-  check('main 固定 commit 对真实 GitHub 清单显示已是最新（v0.1.1）', updateMain.latest?.version === '0.1.1'
+  check('main 固定 commit 对真实 GitHub 清单显示已是最新（v0.2.0）', updateMain.latest?.version === '0.2.0'
     && updateMain.available === false
     && updateMain.updateSupported === true, updateMain)
   evidence.stages.mainInstall = {
@@ -816,7 +818,7 @@ async function main() {
     await modernPage.getByRole('button', { name: '一键升级', exact: true }).waitFor({ state: 'visible', timeout: 30000 })
     await modernPage.screenshot({ path: join(shotDir, 'release-m3-6-current-update-available.png') })
     evidence.screenshots.push('release-m3-6-current-update-available.png')
-    uiResult = await triggerUpdateViaUi(modernPage, api, CANDIDATE_VERSION, 'v0.1.1-candidate')
+    uiResult = await triggerUpdateViaUi(modernPage, api, CANDIDATE_VERSION, 'v0.2.0-candidate')
     evidence.stages.updateToCandidate = uiResult
     if (uiResult.status === 'restart-required') {
       api = await reconnectAfterRestart(apiHolder, { SESSION_MATRIX_NEXT_UPDATE_URL: manifestUrl })
@@ -909,7 +911,7 @@ async function main() {
   const diagnosticsRecovered = await api.request('/core/diagnostics')
   const legacyRecovered = await api.request('/bootstrap')
   const recoveredProject = projectsRecovered.projects.find(project => project.id === projectId)
-  check('重装当前 main 后项目、目标、旧目标/任务与数据版本保持', bootRecovered.version === '0.1.1'
+  check('重装当前 main 后项目、目标、旧目标/任务与数据版本保持', bootRecovered.version === '0.2.0'
     && recoveredProject?.name === 'M3-6 回滚保留项目'
     && Object.values(bootRecovered.snapshot.objectives).some(objective => objective.title === 'M3-6 回滚保留目标')
     && Object.values(legacyRecovered.state?.goals ?? {}).some(goal => goal.title === 'M3-6 升级保留目标')
@@ -951,7 +953,7 @@ async function main() {
     hub: diagnosticsRecovered.hub,
   }
   const updateRecovered = await api.request('/update?force=1')
-  check('重装当前 main 后真实 GitHub 清单仍为 v0.1.1（无新 Release）', updateRecovered.latest?.version === '0.1.1'
+  check('重装当前 main 后真实 GitHub 清单仍为 v0.2.0（无新 Release）', updateRecovered.latest?.version === '0.2.0'
     && updateRecovered.available === false
     && updateRecovered.updateSupported === true, updateRecovered)
   await stopDsh()
@@ -959,13 +961,13 @@ async function main() {
   // Stage 6: release rehearsal checks without creating a Release.
   const releaseChecksResult = await releaseChecks(dryRunManifest)
   evidence.releaseChecks = releaseChecksResult
-  check('发布演练：v0.1.1 Release 存在、候选 tag 不存在（未执行 release create）', releaseChecksResult.existingRelease.exitCode === 0
+  check('发布演练：v0.2.0 Release 存在、候选 tag 不存在（未执行 release create）', releaseChecksResult.existingRelease.exitCode === 0
     && releaseChecksResult.candidateReleaseAbsent.exitCode !== 0, {
     existing: releaseChecksResult.existingRelease,
     candidate: releaseChecksResult.candidateReleaseAbsent,
   })
-  check('发布演练：仓库仍只有 v0.1.0/v0.1.1 两个 Release 与 tag', releaseChecksResult.releaseTags.join(',') === 'v0.1.0,v0.1.1'
-    && releaseChecksResult.tags.join(',') === 'v0.1.0,v0.1.1', {
+  check('发布演练：仓库仍只有 v0.1.0/v0.1.1/v0.2.0 三个 Release 与 tag', releaseChecksResult.releaseTags.join(',') === 'v0.1.0,v0.1.1,v0.2.0'
+    && releaseChecksResult.tags.join(',') === 'v0.1.0,v0.1.1,v0.2.0', {
     releases: releaseChecksResult.releaseTags,
     tags: releaseChecksResult.tags,
   })
