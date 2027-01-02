@@ -1207,6 +1207,9 @@ window.__ModuleLoader__.load({
       .smn-sheet-label { color: var(--dsw-alias-label-secondary); }
       .smn-sheet-value { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
       .smn-sheet-note { margin: 12px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+      .smn-sheet-decision { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-sheet-decision-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; line-height: 1.4; }
+      .smn-sheet-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
       .smn-wb-inbox-confirm { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); }
       .smn-wb-inbox-confirm .smn-wb-hint { flex: 1 1 180px; }
       .smn-wb-item:focus { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 8px; }
@@ -4853,7 +4856,16 @@ window.__ModuleLoader__.load({
       verdicts,
       openExceptions,
       onClose,
+      onResolveException,
+      onOpenItem,
+      busy = false,
+      error = '',
+      notice = '',
     }) {
+      const [pendingDecision, setPendingDecision] = useState(null)
+      useEffect(() => {
+        setPendingDecision(null)
+      }, [item.id])
       useEffect(() => {
         function onKeyDown(event) {
           if (event.key === 'Escape') onClose()
@@ -4884,8 +4896,27 @@ window.__ModuleLoader__.load({
         ? item.reviewCycles + ' 轮' + (latestVerdict ? ' · ' + (latestVerdict.verdict === 'pass' ? '通过' : '驳回') : '')
         : null
       const exceptionText = itemExceptions.length
-        ? itemExceptions.map(exception => EXCEPTION_KIND[exception.kind]?.label ?? exception.kind).join(' · ') + '（请在收件箱处理）'
+        ? itemExceptions.map(exception => EXCEPTION_KIND[exception.kind]?.label ?? exception.kind).join(' · ') + '（可在下方处理）'
         : null
+      const pendingException = pendingDecision
+        ? itemExceptions.find(exception => exception.id === pendingDecision.exceptionId) ?? null
+        : null
+
+      async function decide(exception, option) {
+        if (busy || typeof onResolveException !== 'function') return
+        if (option === 'reject' || option === 'cancel') {
+          setPendingDecision({ exceptionId: exception.id, option })
+          return
+        }
+        const ok = await onResolveException(exception, option)
+        if (ok !== false) setPendingDecision(null)
+      }
+
+      async function confirmDecision(exception, option) {
+        if (busy || typeof onResolveException !== 'function') return
+        const ok = await onResolveException(exception, option)
+        if (ok !== false) setPendingDecision(null)
+      }
 
       function row(label, value) {
         if (value === null || value === undefined || value === '') return null
@@ -4931,7 +4962,63 @@ window.__ModuleLoader__.load({
           row('验收标准', (item.acceptanceCriteria ?? []).join(' · ')),
           row('依赖', dependencies.length ? dependencies.join(' · ') : null),
           row('相关异常', exceptionText)),
-        h('p', { className: 'smn-sheet-note' }, '审批、重试与取消等处理在“工作台”视图的异常收件箱完成。')))
+        error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,
+        notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
+        h('section', { className: 'smn-sheet-decision', 'aria-label': '待你决定', 'data-sheet-decision': itemExceptions.length },
+          h('h3', { className: 'smn-sheet-decision-title' }, '待你决定'),
+          itemExceptions.length === 0
+            ? h('p', { className: 'smn-sheet-note' }, '当前没有待你处理的异常；可查看完整详情。')
+            : itemExceptions.map(exception => {
+                const kind = EXCEPTION_KIND[exception.kind] ?? { label: exception.kind, hint: exception.reason }
+                const summary = exceptionSummary(exception, workItemsById, runsById)
+                const pendingOption = pendingException && pendingException.id === exception.id
+                  ? pendingDecision.option
+                  : null
+                return h('div', {
+                  key: exception.id,
+                  className: 'smn-v3-decision-row',
+                  'data-sheet-exception': exception.kind,
+                },
+                h('div', { className: 'smn-v3-decision-main' },
+                  h('div', { className: 'smn-v3-decision-title' }, kind.label),
+                  h('p', { className: 'smn-v3-decision-meta' },
+                    [summary, kind.hint && kind.hint !== summary ? kind.hint : null].filter(Boolean).join(' · '))),
+                h('div', { className: 'smn-v3-card-actions' },
+                  (exception.options ?? []).map(option => h('button', {
+                    key: option,
+                    type: 'button',
+                    className: 'smn-btn' + (option === 'cancel' ? ' quiet' : ''),
+                    disabled: busy || typeof onResolveException !== 'function',
+                    onClick: () => { void decide(exception, option) },
+                  }, EXCEPTION_OPTION[option] ?? option))),
+                pendingOption
+                  ? h('div', { className: 'smn-v3-decision-confirm', role: 'group', 'aria-label': '确认操作' },
+                      h('span', { className: 'smn-wb-hint' }, '确认' + (EXCEPTION_OPTION[pendingOption] ?? pendingOption) + '？'),
+                      h('button', {
+                        type: 'button',
+                        className: 'smn-btn',
+                        disabled: busy,
+                        onClick: () => { void confirmDecision(exception, pendingOption) },
+                      }, '确认' + (EXCEPTION_OPTION[pendingOption] ?? pendingOption)),
+                      h('button', {
+                        type: 'button',
+                        className: 'smn-btn quiet',
+                        disabled: busy,
+                        onClick: () => setPendingDecision(null),
+                      }, '返回'))
+                  : null)
+              })),
+        h('div', { className: 'smn-sheet-actions' },
+          h('button', {
+            type: 'button',
+            className: 'smn-btn',
+            disabled: busy || typeof onOpenItem !== 'function',
+            onClick: () => {
+              if (typeof onOpenItem !== 'function') return
+              onClose()
+              onOpenItem(item.id)
+            },
+          }, '查看完整详情'))))
     }
 
     function WorkItemDetailPage({
@@ -5603,6 +5690,10 @@ window.__ModuleLoader__.load({
       const [workFilter, setWorkFilter] = useState('active')
       const [search, setSearch] = useState('')
       const [refreshNonce, setRefreshNonce] = useState(0)
+      const [mobileDetailId, setMobileDetailId] = useState(null)
+      useEffect(() => {
+        setMobileDetailId(null)
+      }, [core?.project?.id])
       useEffect(() => {
         if (!focusItemId || !core) return undefined
         const target = core?.snapshot?.workItems?.[focusItemId]
@@ -5611,7 +5702,7 @@ window.__ModuleLoader__.load({
           return undefined
         }
         if (mobile) {
-          if (typeof onOpenItem === 'function') onOpenItem(focusItemId)
+          setMobileDetailId(focusItemId)
           if (typeof onFocusHandled === 'function') onFocusHandled()
           return undefined
         }
@@ -5701,6 +5792,7 @@ window.__ModuleLoader__.load({
       const assistCount = (stateTotals.blocked ?? 0) + (stateTotals.waiting_human ?? 0)
       const executingCount = (stateTotals.assigned ?? 0) + (stateTotals.running ?? 0)
       const objectiveTitleById = new Map(objectives.map(objective => [objective.id, objective.title]))
+      const mobileDetailItem = mobile && mobileDetailId ? workItemsById.get(mobileDetailId) ?? null : null
       const timeline = Array.isArray(activity?.timeline) ? activity.timeline : []
       const autoView = autoEngineClientView(core?.autoEngine, timeline)
       const chartBuckets = autoView.buckets
@@ -5776,7 +5868,13 @@ window.__ModuleLoader__.load({
             }, loadingMore ? '正在加载…' : '加载更多工作项'),
             h('span', { className: 'smn-wb-more-meta' }, '已显示 ' + loadedTotal + ' / ' + workItemTotal + ' 个工作项'))
         : null
-      const openDetail = id => { if (typeof onOpenItem === 'function') onOpenItem(id) }
+      const openDetail = id => {
+        if (mobile) {
+          setMobileDetailId(id)
+          return
+        }
+        if (typeof onOpenItem === 'function') onOpenItem(id)
+      }
       const inboxPanel = h(InboxPanel, {
         exceptions: openExceptions,
         workItemsById,
@@ -5929,6 +6027,24 @@ window.__ModuleLoader__.load({
               distributionCard,
               engineCard,
               seatsCard))),
+        mobileDetailItem
+          ? h(MobileDetailSheet, {
+              key: mobileDetailItem.id,
+              item: mobileDetailItem,
+              objective: objectives.find(objective => objective.id === mobileDetailItem.objectiveId) ?? null,
+              seatsById,
+              workItemsById,
+              runsById,
+              verdicts,
+              openExceptions,
+              onClose: () => setMobileDetailId(null),
+              onResolveException,
+              onOpenItem,
+              busy: controlsBusy,
+              error,
+              notice,
+            })
+          : null,
         )
     }
 
@@ -7313,6 +7429,7 @@ window.__ModuleLoader__.load({
     }
 
     function SessionWorkView({ sessionId, onOpenWorkbench }) {
+      const SESSION_WORK_REFRESH_MS = 5000
       const [data, setData] = useState(null)
       const [loading, setLoading] = useState(true)
       const [error, setError] = useState('')
@@ -7323,6 +7440,25 @@ window.__ModuleLoader__.load({
       const [seatName, setSeatName] = useState('')
       const [projects, setProjects] = useState([])
       const [projectId, setProjectId] = useState('')
+      const [lastUpdatedAt, setLastUpdatedAt] = useState(null)
+      const sessionIdRef = useRef(sessionId)
+      sessionIdRef.current = sessionId
+      const projectIdRef = useRef(projectId)
+      projectIdRef.current = projectId
+      const loadingRef = useRef(loading)
+      loadingRef.current = loading
+      const joinBusyRef = useRef(joinBusy)
+      joinBusyRef.current = joinBusy
+      const mountedRef = useRef(true)
+      const requestSeqRef = useRef(0)
+      const fetchSessionWorkRef = useRef(null)
+
+      useEffect(() => {
+        mountedRef.current = true
+        return () => {
+          mountedRef.current = false
+        }
+      }, [])
 
       useEffect(() => {
         let cancelled = false
@@ -7334,6 +7470,7 @@ window.__ModuleLoader__.load({
         setRoleId('')
         setSeatName('')
         setProjectId('')
+        setLastUpdatedAt(null)
         setLoading(true)
         async function initial() {
           const projectData = await request('/projects', {}, { skipProject: true }).catch(() => null)
@@ -7349,6 +7486,7 @@ window.__ModuleLoader__.load({
               setSeatName(fresh.defaults?.label ?? '')
             }
             setError('')
+            setLastUpdatedAt(new Date().toISOString())
           } catch (failed) {
             if (!cancelled && failed?.name !== 'AbortError') {
               setError(friendlyFailure(failed, '无法读取当前会话的工作，请检查 DSH 连接后重试。'))
@@ -7364,10 +7502,20 @@ window.__ModuleLoader__.load({
         }
       }, [sessionId])
 
-      async function refresh() {
-        setLoading(true)
+      async function fetchSessionWork({ quiet = false } = {}) {
+        const targetSession = sessionId
+        const targetProject = projectId
+        const seq = requestSeqRef.current + 1
+        requestSeqRef.current = seq
+        if (!quiet) setLoading(true)
         try {
-          const fresh = await loadSessionWork(sessionId, undefined, projectId || undefined)
+          const fresh = await loadSessionWork(targetSession, undefined, targetProject || undefined)
+          if (
+            !mountedRef.current
+            || seq !== requestSeqRef.current
+            || sessionIdRef.current !== targetSession
+            || projectIdRef.current !== targetProject
+          ) return null
           setData(fresh)
           if (!fresh.bound) {
             setProjectId(current => current || fresh.project?.id || '')
@@ -7375,17 +7523,50 @@ window.__ModuleLoader__.load({
             setSeatName(current => current || fresh.defaults?.label || '')
           }
           setError('')
+          setLastUpdatedAt(new Date().toISOString())
           return fresh
         } catch (failed) {
-          setError(friendlyFailure(failed, '无法读取当前会话的工作，请检查 DSH 连接后重试。'))
+          if (
+            mountedRef.current
+            && seq === requestSeqRef.current
+            && sessionIdRef.current === targetSession
+            && projectIdRef.current === targetProject
+          ) {
+            setError(friendlyFailure(failed, '无法读取当前会话的工作，请检查 DSH 连接后重试。'))
+          }
           return null
         } finally {
-          setLoading(false)
+          if (!quiet && mountedRef.current && seq === requestSeqRef.current) setLoading(false)
         }
       }
+      fetchSessionWorkRef.current = fetchSessionWork
+
+      async function refresh() {
+        return await fetchSessionWork()
+      }
+
+      useEffect(() => {
+        let active = true
+        function autoRefresh() {
+          if (!active || typeof document === 'undefined' || document.hidden) return
+          if (loadingRef.current || joinBusyRef.current) return
+          void fetchSessionWorkRef.current?.({ quiet: true })
+        }
+        const timer = window.setInterval(autoRefresh, SESSION_WORK_REFRESH_MS)
+        const onVisibility = () => {
+          if (!document.hidden) autoRefresh()
+        }
+        document.addEventListener('visibilitychange', onVisibility)
+        return () => {
+          active = false
+          window.clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisibility)
+        }
+      }, [sessionId])
 
       async function selectProject(nextProjectId) {
         if (!nextProjectId || nextProjectId === projectId || joinBusy || loading) return
+        requestSeqRef.current += 1
         const previous = projectId
         setProjectId(nextProjectId)
         setData(null)
@@ -7400,6 +7581,7 @@ window.__ModuleLoader__.load({
             setSeatName(fresh.defaults?.label ?? '')
           }
           setError('')
+          setLastUpdatedAt(new Date().toISOString())
         } catch (failed) {
           setProjectId(previous)
           setError(friendlyFailure(failed, '无法读取所选项目的工作，请检查 DSH 连接后重试。'))
@@ -7614,12 +7796,15 @@ window.__ModuleLoader__.load({
 
       const stateName = data ? (data.bound ? 'bound' : 'unbound') : error ? 'error' : 'loading'
       const projectName = data?.project?.name ?? '默认项目'
+      const updatedText = lastUpdatedAt ? ' · 更新于 ' + formatClock(lastUpdatedAt) : ''
       const metaText = data
-        ? (data.bound ? '只读查看当前会话的席位与工作' : '当前会话尚未加入项目')
+        ? (data.bound ? '只读查看当前会话的席位与工作' : '当前会话尚未加入项目') + ' · 自动刷新' + updatedText
         : (error ? '只读视图暂时不可用，请重试' : '正在读取当前会话的工作')
       return h('div', {
         className: 'smn-root smn-session',
         'data-session-state': stateName,
+        'data-auto-refresh-ms': String(SESSION_WORK_REFRESH_MS),
+        'data-last-updated': lastUpdatedAt ?? '',
       },
       h('style', null, CSS),
       h('section', { className: 'smn-session-card', 'aria-label': '会话工作视图' },

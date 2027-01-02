@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
+const PROBE_ENTRY = join(HERE, 'probe', 'index.js')
 const DSH_BIN = process.env.DSH_BIN || '/data/dsh/bin/dsh'
 const PROFILE = 'next-proto'
 const PLUGIN_NAME = 'dsh-session-matrix-next'
@@ -27,8 +28,11 @@ let workDir = null
 let homeDir = null
 let logDir = null
 let shotDir = null
+let probePatchPath = null
+let probeSessionFile = null
 let dshPort = null
 let origin = null
+let modelServer = null
 let dsh = null
 let browser = null
 let evidence = null
@@ -126,11 +130,19 @@ function startDsh() {
       const errStream = createWriteStream(join(logDir, 'dsh.err.log'))
       const child = spawn(DSH_BIN, [
         '--profile', PROFILE,
+        '--patch', probePatchPath,
         '--no-open',
         '--host', '127.0.0.1',
         '--port', String(dshPort),
       ], {
-        env: { ...process.env, DSH_HOME: homeDir, SMN_LOG_FILE: join(logDir, 'plugin.log') },
+        env: {
+          ...process.env,
+          DSH_HOME: homeDir,
+          SMN_LOG_FILE: join(logDir, 'plugin.log'),
+          SMN_PROTO_WORKDIR: workDir,
+          SMN_PROTO_SESSION_FILE: probeSessionFile,
+          SCRIPTED_API_KEY: 'scripted-key',
+        },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       let stdout = ''
@@ -174,6 +186,14 @@ async function stopDsh() {
     await Promise.race([current.exit, sleep(5000)])
   }
   await waitPortFree(dshPort, 15000).catch(() => {})
+}
+
+async function stopModelServer() {
+  if (!modelServer) return
+  const current = modelServer
+  modelServer = null
+  try { current.kill('SIGTERM') } catch {}
+  await Promise.race([new Promise(resolve => current.once('close', resolve)), sleep(3000)])
 }
 
 async function connectOwner(token) {
@@ -424,7 +444,7 @@ async function seedSecondProject(api) {
     brief: '第二个项目，用于所有项目聚合验证',
     risk: 'low',
   }, projectId)
-  await api.command('workItem.create', 'proto2-item', {
+  const item = await api.command('workItem.create', 'proto2-item', {
     objectiveId: objective.data.objectiveId,
     title: '备份恢复演练',
     brief: '',
@@ -435,7 +455,7 @@ async function seedSecondProject(api) {
     risk: 'low',
     requiresApproval: false,
   }, projectId)
-  return { projectId, name, objectiveId: objective.data.objectiveId, itemTitle: '备份恢复演练' }
+  return { projectId, name, objectiveId: objective.data.objectiveId, itemId: item.data.workItemId, itemTitle: '备份恢复演练' }
 }
 
 async function verifyAutomaticRotation(api) {
@@ -668,11 +688,49 @@ async function main() {
   mkdirSync(homeDir, { recursive: true })
   mkdirSync(logDir, { recursive: true })
   mkdirSync(shotDir, { recursive: true })
+  probePatchPath = join(workDir, 'probe.patch.yml')
+  probeSessionFile = join(workDir, 'probe-session.json')
   dshPort = await freePort()
   origin = 'http://127.0.0.1:' + dshPort
   evidence.environment = { node: process.version, dsh: DSH_BIN, profile: PROFILE, source: 'link:' + REPO_ROOT, origin, isolation: 'temporary DSH_HOME; no production profile changes' }
   console.log('[proto] workdir ' + workDir)
   prepareProfile()
+  const modelPort = await freePort()
+  modelServer = spawn(process.execPath, [join(REPO_ROOT, 'tests-e2e/m1-8/model-server.mjs')], {
+    env: {
+      ...process.env,
+      SMN_M18_MODEL_PORT: String(modelPort),
+      SMN_M18_MODEL_LOG_DIR: join(logDir, 'model'),
+    },
+    stdio: 'ignore',
+  })
+  await waitFor('scripted model server', async () => portListening(modelPort), 15000, 200)
+  writeFileSync(
+    probePatchPath,
+    `- id: agent-default-model
+  config:
+    provider: scripted
+    model: scripted-model
+- id: llm-pi-ai
+  config:
+    providers:
+      scripted:
+        displayName: Scripted Model
+        apiKeyEnv: SCRIPTED_API_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:${modelPort}/v1
+        models:
+          - id: scripted-model
+            name: Scripted Model
+            contextWindow: 128000
+            maxTokens: 4096
+            input: [text]
+- insert:
+    - id: smn-proto-probe
+      name: ${JSON.stringify(PROBE_ENTRY)}
+`,
+  )
+  evidence.environment.scriptedModel = { port: modelPort, provider: 'scripted', model: 'scripted-model', loopback: true }
   const token = await startDsh()
   const cookie = await connectOwner(token)
   const api = new OwnerApi(origin, cookie)
@@ -1587,6 +1645,58 @@ async function main() {
       && mobileWorkbench.kpis === 6
       && !mobileWorkbench.railVisible, mobileWorkbench)
     await screenshot(page, 'proto-workbench-mobile.png')
+    await projectSelect.selectOption(secondProject.projectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, secondProject.projectId, { timeout: 30000 })
+    const secondBootBeforeSheet = await api.request('/core/bootstrap', { projectId: secondProject.projectId })
+    const sheetException = Object.values(secondBootBeforeSheet.snapshot.exceptions ?? {})
+      .find(exception => exception.state === 'open' && exception.workItemId === secondProject.itemId && exception.kind === 'gate_rejected')
+    const mobileSecondRow = page.locator('[data-work-item-id="' + secondProject.itemId + '"] .smn-mobile-row')
+    await mobileSecondRow.waitFor({ state: 'visible', timeout: 30000 })
+    await mobileSecondRow.click()
+    await page.waitForSelector('.smn-sheet[role="dialog"]', { timeout: 30000 })
+    const mobileSheet = page.locator('.smn-sheet')
+    const sheetButtons = mobileSheet.locator('[data-sheet-decision] .smn-v3-card-actions .smn-btn')
+    const sheetButtonHeights = await sheetButtons.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height))
+    const sheetRetry = mobileSheet.getByRole('button', { name: '重试', exact: true })
+    check('移动端详情抽屉可直接处理开放异常并提供完整详情入口', Boolean(sheetException)
+      && await mobileSheet.locator('[data-sheet-decision]').getAttribute('data-sheet-decision') !== '0'
+      && await sheetRetry.count() === 1
+      && await mobileSheet.getByRole('button', { name: '取消工作项', exact: true }).count() === 1
+      && await mobileSheet.getByRole('button', { name: '查看完整详情', exact: true }).count() === 1
+      && sheetButtonHeights.length >= 2
+      && sheetButtonHeights.every(height => height >= 44), {
+      sheetException: sheetException?.id ?? null,
+      sheetButtonHeights,
+    })
+    await sheetRetry.click()
+    await page.waitForFunction(() => {
+      const sheet = document.querySelector('.smn-sheet')
+      return Boolean(sheet && (sheet.textContent ?? '').includes('已处理：门禁被拒绝 → 重试'))
+    }, null, { timeout: 30000 })
+    const sheetAfterRetry = await waitFor('移动端抽屉重试后异常与工作项刷新', async () => {
+      if (!sheetException) return null
+      const current = await api.request('/core/bootstrap', { projectId: secondProject.projectId })
+      const resolved = current.snapshot.exceptions?.[sheetException.id]
+      return resolved && resolved.state !== 'open'
+        ? { exception: resolved, item: current.snapshot.workItems?.[secondProject.itemId] ?? null }
+        : null
+    }, 30000, 250)
+    check('移动端抽屉提交决策后保持打开并刷新异常状态', await page.locator('.smn-sheet[role="dialog"]').count() === 1
+      && sheetAfterRetry.exception.decision?.value === 'retry'
+      && (await mobileSheet.locator('.smn-notice').innerText()).includes('已处理：门禁被拒绝 → 重试'), {
+      exception: { id: sheetAfterRetry.exception.id, state: sheetAfterRetry.exception.state, decision: sheetAfterRetry.exception.decision ?? null },
+      itemState: sheetAfterRetry.item?.state ?? null,
+      sheetText: (await mobileSheet.innerText()).slice(0, 400),
+    })
+    await mobileSheet.getByRole('button', { name: '查看完整详情', exact: true }).click()
+    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+    const mobileDetailTitle = await page.locator('.smn-v3-item-page .smn-v3-target-title').textContent()
+    check('移动端抽屉可进入完整工作项详情页', mobileDetailTitle === secondProject.itemTitle, { mobileDetailTitle })
+    await page.getByRole('tab', { name: '工作台', exact: true }).click()
+    await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
+    await projectSelect.selectOption(seeded.defaultProjectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, seeded.defaultProjectId, { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
     await page.getByRole('tab', { name: '目标', exact: true }).click()
     await page.waitForSelector('.smn-v3-goal-list, .smn-v3-flow', { timeout: 30000 })
     if (await page.locator('.smn-v3-goal-list').count() > 0) {
@@ -1603,6 +1713,82 @@ async function main() {
     await page.locator('.smn-v3-flow').scrollIntoViewIfNeeded()
     await page.waitForTimeout(400)
     await screenshot(page, 'proto-target-mobile-flow.png')
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await page.waitForTimeout(500)
+    const probeSession = await waitFor('原型会话工作视图 session 就绪', () => {
+      if (!existsSync(probeSessionFile)) return null
+      const data = JSON.parse(readFileSync(probeSessionFile, 'utf8'))
+      if (data.error) throw new Error('proto session probe failed: ' + data.error)
+      return data
+    }, 30000, 250)
+    evidence.stages.probeSession = probeSession
+    const workspaceName = probeSession.workspaceTitle || (workDir.split('/').filter(Boolean).pop() ?? '')
+    const sessionSearchButton = page.getByRole('button', { name: '搜索会话', exact: true })
+    let sessionOpened = false
+    if (await sessionSearchButton.count() > 0) {
+      await sessionSearchButton.click()
+      const sessionSearchInput = page.locator('input[placeholder*="搜索会话"], input[aria-label*="搜索会话"]').first()
+      await sessionSearchInput.waitFor({ state: 'visible', timeout: 10000 })
+      await sessionSearchInput.fill(probeSession.title)
+      const searchResult = page.locator('[role="treeitem"][class*="searchResultRow"]').filter({ hasText: probeSession.title }).first()
+      try {
+        await searchResult.waitFor({ state: 'visible', timeout: 15000 })
+        await searchResult.click()
+        sessionOpened = true
+      } catch {}
+    }
+    if (!sessionOpened) {
+      const probeWorkspaceRow = page.locator('[role="treeitem"][class*="projectRow"]').filter({ hasText: workspaceName }).first()
+      await probeWorkspaceRow.waitFor({ state: 'visible', timeout: 30000 })
+      await probeWorkspaceRow.click()
+      await page.waitForTimeout(800)
+      const sessionRow = page.locator('[role="treeitem"][class*="sessionRow"]').filter({ hasText: probeSession.title }).first()
+      await sessionRow.waitFor({ state: 'visible', timeout: 30000 })
+      await sessionRow.click()
+    }
+    await page.waitForTimeout(800)
+    const sessionWorkTab = page.getByRole('tab', { name: '工作', exact: true })
+    await sessionWorkTab.waitFor({ state: 'visible', timeout: 30000 })
+    let sessionWorkRequests = 0
+    const sessionWorkListener = request => {
+      if (request.url().includes('/core/session-work')) sessionWorkRequests += 1
+    }
+    page.on('request', sessionWorkListener)
+    await sessionWorkTab.click()
+    await page.waitForSelector('.smn-root.smn-session[data-session-state="unbound"]', { timeout: 30000 })
+    await page.waitForFunction(() => {
+      const root = document.querySelector('.smn-root.smn-session')
+      return Boolean(root && root.getAttribute('data-last-updated'))
+    }, null, { timeout: 30000 })
+    const sessionWorkInitialRequests = sessionWorkRequests
+    const sessionWorkBeforeBind = await page.locator('.smn-root.smn-session').innerText()
+    const sessionWorkAutoAttr = await page.locator('.smn-root.smn-session').getAttribute('data-auto-refresh-ms')
+    await api.command('seat.bind', 'proto-session-view-bind', {
+      sessionId: probeSession.sessionId,
+      label: '会话视图验证席',
+      roles: ['qa'],
+      capacity: { maxRuns: 1 },
+    }, seeded.defaultProjectId)
+    await page.waitForSelector('.smn-root.smn-session[data-session-state="bound"]', { timeout: 30000 })
+    const sessionWorkBound = await page.locator('.smn-root.smn-session').innerText()
+    check('会话内“工作”视图自动刷新并显示外部席位绑定', sessionWorkBeforeBind.includes('此会话尚未加入项目')
+      && sessionWorkBound.includes('会话视图验证席')
+      && sessionWorkAutoAttr === '5000'
+      && sessionWorkRequests > sessionWorkInitialRequests, {
+      sessionWorkAutoAttr,
+      sessionWorkInitialRequests,
+      sessionWorkRequests,
+      visibleSeat: sessionWorkBound.includes('会话视图验证席'),
+    })
+    const conversationTab = page.getByRole('tab', { name: '对话', exact: true })
+    if (await conversationTab.count() > 0) await conversationTab.click()
+    const sessionWorkRequestsAtLeave = sessionWorkRequests
+    await page.waitForTimeout(6500)
+    check('离开会话工作视图后停止自动刷新', sessionWorkRequests === sessionWorkRequestsAtLeave, {
+      sessionWorkRequestsAtLeave,
+      sessionWorkRequests,
+    })
+    page.off('request', sessionWorkListener)
     await page.close()
     check('页面无 pageerror', evidence.pageErrors.length === 0, evidence.pageErrors)
     evidence.consoleErrors = evidence.consoleErrors.filter(Boolean)
@@ -1613,6 +1799,7 @@ async function main() {
 main().then(async () => {
   if (browser) await browser.close().catch(() => {})
   await stopDsh().catch(() => {})
+  await stopModelServer().catch(() => {})
   evidence.summary = {
     total: evidence.checks.length,
     passed: evidence.checks.filter(entry => entry.passed).length,
@@ -1630,6 +1817,7 @@ main().then(async () => {
   console.error('[proto] verification failed: ' + (error?.stack ?? error))
   if (browser) await browser.close().catch(() => {})
   await stopDsh().catch(() => {})
+  await stopModelServer().catch(() => {})
   if (evidence) {
     evidence.error = String(error?.stack ?? error)
     evidence.summary = {
