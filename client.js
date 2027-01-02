@@ -3467,7 +3467,7 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'smn-project-field-label' }, '会话标题（可选）'),
                       h('input', { className: 'smn-input', value: createTitle, maxLength: 80, disabled: busy, placeholder: '留空时使用席位名称', 'aria-label': '新会话标题', onChange: event => setCreateTitle(event.target.value) })),
                     h('label', { className: 'smn-project-field' },
-                      h('span', { className: 'smn-project-field-label' }, 'DSH 预设'),
+                      h('span', { className: 'smn-project-field-label' }, 'DSH 预设（可选）'),
                       h('select', {
                         className: 'smn-select',
                         value: createPreset,
@@ -3475,14 +3475,14 @@ window.__ModuleLoader__.load({
                         'aria-label': '新会话 DSH 预设',
                         onChange: event => setCreatePreset(event.target.value),
                       },
-                      h('option', { value: '' }, 'DSH 默认预设'),
+                      h('option', { value: '' }, '自动：按角色同名预设'),
                       agentPresets.map(preset => h('option', {
                         key: preset.id,
                         value: preset.id,
                         disabled: typeof preset.broken === 'string' && preset.broken.length > 0,
                       }, preset.name + (preset.isDefault ? '（默认）' : '') + (preset.broken ? '（不可用）' : ''))))),
                     h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !createLabel.trim() || parseList(createRolesText).length === 0 }, '创建并绑定'))),
-                h('p', { className: 'smn-v3-empty' }, '新会话使用项目工作区、指定标题与预设；标题默认取席位名称，预设留空使用 DSH 默认；创建后可在席位详情中继续调整角色和容量。'))))
+                h('p', { className: 'smn-v3-empty' }, '新会话创建在项目工作区；标题默认取席位名称；预设留空时按角色同名自动匹配，无同名预设时回退到项目策略预设，再回退到 DSH 默认。创建后可在席位详情中继续调整角色和容量。'))))
           : null,
         selectedSeat
           ? h('div', { className: 'smn-v3-drawer-backdrop smn-team-drawer-backdrop', onClick: closeOverlay },
@@ -4087,7 +4087,7 @@ window.__ModuleLoader__.load({
                   h('option', { value: 'perWorkItem' }, '按工作项（推荐）'),
                   h('option', { value: 'perPhase' }, '按阶段（按显式阶段轮换）'))),
                 h('label', { className: 'smn-policy-field' },
-                  h('span', { className: 'smn-policy-label' }, '新会话预设'),
+                  h('span', { className: 'smn-policy-label' }, '新会话兜底预设'),
                   h('select', {
                     className: 'smn-select',
                     value: form.agentPreset,
@@ -4105,7 +4105,7 @@ window.__ModuleLoader__.load({
                     ? h('option', { value: form.agentPreset }, form.agentPreset)
                     : null)),
                 numberField('sessionContextHighWater', '上下文高水位', 1, 100, '%')),
-              h('p', { className: 'smn-policy-hint' }, '自动新增席位只在角色缺人时创建普通顶层会话；自动轮换只在无活动 Run 的席位边界发生，在途 Run 不迁移、不重投；按阶段轮换读取工作项的显式阶段字段，未填写阶段的旧工作项沿用运行边界；上下文高水位达到阈值时也会在席位空闲后触发换新。新会话预设用于自动新增和自动轮换，留空使用 DSH 默认预设；手动新建和“换新会话继续”不受“允许替代会话”开关限制。'))),
+              h('p', { className: 'smn-policy-hint' }, '自动新增席位只在角色缺人时创建普通顶层会话；自动轮换只在无活动 Run 的席位边界发生，在途 Run 不迁移、不重投；按阶段轮换读取工作项的显式阶段字段，未填写阶段的旧工作项沿用运行边界；上下文高水位达到阈值时也会在席位空闲后触发换新。新会话先按角色同名匹配 DSH 预设（如 frontend → frontend），无同名预设时使用这里的兜底预设，仍为空则使用 DSH 默认预设；手动新建和“换新会话继续”不受“允许替代会话”开关限制。'))),
           h('div', { className: 'smn-policy-actions' },
             h('p', { className: 'smn-policy-save-hint' },
               paused

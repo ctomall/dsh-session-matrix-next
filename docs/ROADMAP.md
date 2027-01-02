@@ -4,7 +4,7 @@
 
 **目标说明：** 按架构设计文档第 9 章实施路线推进，分四阶段：M0 基座 → M1 自动闭环 → M2 策略与体验 → M3 规模与生产化。v0.1.0/v0.1.1 已交付 GitHub 固定 commit 安装、目标/任务最小功能与 DSH 内一键更新；**v0.2.0** 已作为完整方案版本发布并完成生产 profile OTA 更新。2026-12-31 已确认 v1 先按单 Host、单 owner 设计；自动创建普通会话默认关闭、项目级显式开启；协调者使用标准预设与当前默认模型；门禁保守；多 Host/多 owner 留待后续扩展，不纳入当前 M0–M3 验收。前端动效与界面打磨明确使用 `ui-motion` 与 `unslop` 两个技能（M2-7）。验收：领域不变量与幂等、提交崩溃恢复、真实 DSH 目标→完成自动闭环、门禁/约束/评审、390px 移动端、2000 工作项/1e5 事件与跨版本升级。
 
-**进度：** 已完成 32 / 32 项，并完成页面按 `原型图-v3`–`原型图-v6` 的补充对齐；后续补齐目标 16/16 全部完成。**最新公开 Release：** **v0.2.2**（新增会话输入区快速创建任务；v0.2.0 完整方案 + v0.2.1 页面铺满/滚动修复），生产 profile 已通过真实 OTA 更新到发布 commit `5f5d744…`。
+**进度：** 已完成 32 / 32 项，并完成页面按 `原型图-v3`–`原型图-v6` 的补充对齐；后续补齐目标 16/16 全部完成。**最新公开 Release：** **v0.2.2**（新增会话输入区快速创建任务；v0.2.0 完整方案 + v0.2.1 页面铺满/滚动修复），生产 profile 已通过真实 OTA 更新到发布 commit `5f5d744…`。**main 待发布修复：** 成员会话按角色同名预设自动选择并归入项目工作区。
 
 ## 已交付首版
 
@@ -111,6 +111,10 @@
 - [x] **发布任务 16：** 发布新 Release 并更新生产 profile（本次已获 owner 明确授权）。`package.json` 版本提升到 **0.2.0**，发布 commit `3580ef345bf31d608322381dd38add1ec50d3fb6`（`Release v0.2.0`）；GitHub 发布工作流 run `53253277496` success，公开 Release/tag 增加 `v0.2.0`（Latest），`latest.json` 返回 `version=0.2.0`、`commit=3580ef3…`、`publishedAt=2027-01-02T05:18:54Z`。通过生产面板真实更新接口执行 OTA（`GET /update?force=1` 显示 0.1.1→0.2.0 可升级，`POST /update/apply` 成功）；HMR 直接生效（生产 DSH PID `1345433` 未重启），重载期间面板路由短暂 401/404；重新认证后 `/bootstrap` 返回 `version=0.2.0`，`/update?force=1` 显示当前 0.2.0 且无可用更新；生产 profile `/data/.dsh/profiles/web/package.json` 依赖从 `b595db8…`（v0.1.1）更新为 `3580ef3…`（v0.2.0），sha256 从 `70c49d91…` 变为 `846ec3d0…`，mtime `2027-01-02 13:19:40 +0800`。发布后在面板将任务 16 标记完成：生产面板目标 16/16 完成、revision 72。发布验证记录见 [VERIFICATION-RELEASE-V0.2.0.md](VERIFICATION-RELEASE-V0.2.0.md)。发布后 M3-6 以 v0.1.0/v0.1.1/v0.2.0 新基线与候选 0.2.1-m36.1 复跑 23/23（真实 v0.1.0→v0.2.0 一键升级、关闭 HMR 的 restart-required 候选升级、回滚、重装与发布 dry-run）。随后 v0.2.1 修复插件页面宽屏未铺满与宿主裁切时无法滚动（发布 commit `13c033c…`，生产 profile 已 OTA 更新，见 [VERIFICATION-UI-SCROLL-V0.2.1.md](VERIFICATION-UI-SCROLL-V0.2.1.md)）。限制：生产环境未演练无 HMR/需重启切换（M3-6 隔离 profile 覆盖）；本次未单独备份生产 profile（回滚按 RELEASE.md 重装 v0.1.1 固定 commit）；发布后的文档/证据更新提交不改变 latest.json 固定的发布 commit。随后 v0.2.2（发布 commit `5f5d744…`）新增会话输入区快速创建任务，生产 profile 通过面板真实 OTA 从 v0.2.1 更新到该 commit，详见 [VERIFICATION-RELEASE-V0.2.2.md](VERIFICATION-RELEASE-V0.2.2.md)。
 
 任务 1–16 全部完成后，插件面板旧目标为 40/40 完成，新目标为 16/16 完成（revision 72）；旧目标的历史说明文字无法通过当前生产插件 API 改写，后续以新目标和 Timeline 为准。
+
+## 成员会话工作区与角色预设修复（2027-01-02，main 待发布）
+
+- [x] **成员会话预设与工作区** —— 新建、自动新增与轮换成员会话按“显式预设 > 角色同名可用预设 > 项目策略兜底 > DSH 默认”选择预设，并优先通过 DSH `workspaceId` 在项目对应的 DSH 工作区创建（与 `cwd` 互斥；工作区解析失败才回退 `cwd` 并记录警告）。项目运行时启动前迁移所有席位（含轮换历史与已解绑记录）中尚未归属任何工作区的会话；已属于其他工作区的会话保持不动；手动 `seat.bind` 绑定的未归属会话即时归入项目工作区。`pnpm test` **259 项通过**（新增 5 项适配器/Hub 测试），`pnpm run check` 通过；隔离真实 DSH 脚本 `tests-e2e/session-workspace-preset/run.mjs` **20/20** 通过（角色/策略/默认/显式预设、新建/轮换/自动新增工作区、绑定未归属会话、删除项目工作区后重启迁移当前/历史/已解绑/自动会话、其他工作区不动）；真实 DSH 回归 M1-8 **10 个场景 180 项**、real-dsh-gaps **10/10** 通过；原型对齐 **81/81**、quick-create **14/14** 回归通过。限制：`preset.id === role.id` 精确匹配，已有会话不回改预设；工作区服务或项目目录不可用时新会话仍可能未分组；迁移不是后台轮询；未创建新版 Release，生产 profile 未改动。证据见 [VERIFICATION-SESSION-WORKSPACE-PRESET.md](VERIFICATION-SESSION-WORKSPACE-PRESET.md)。
 
 ## 对应关系
 

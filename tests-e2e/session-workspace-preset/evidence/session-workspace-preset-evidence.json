@@ -1,0 +1,335 @@
+{
+  "task": "session-workspace-preset",
+  "startedAt": "2027-01-02T07:25:07.254Z",
+  "generatedAt": "2027-01-02T07:25:18.722Z",
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "0.4.0-alpha.1",
+    "platform": "linux",
+    "arch": "x64",
+    "profile": "next-session-workspace",
+    "scriptedModel": {
+      "provider": "scripted",
+      "model": "scripted-model",
+      "transport": "openai-completions",
+      "endpoint": "loopback"
+    },
+    "isolation": "temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no launch token or cookie is written to evidence",
+    "command": "node tests-e2e/session-workspace-preset/run.mjs"
+  },
+  "presets": {
+    "available": [
+      "standard",
+      "chat",
+      "ptc",
+      "minimal",
+      "cordis"
+    ],
+    "defaultPreset": "standard",
+    "rolePreset": "minimal",
+    "fallbackPreset": "cordis",
+    "fallbackRole": "backend"
+  },
+  "projects": {
+    "projectId": "project_d76bd0de2fff493aa090",
+    "autoProjectId": "project_4e6945e20d474c6892b1"
+  },
+  "checks": [
+    {
+      "name": "测试 profile 提供可区分的 DSH 预设和角色",
+      "passed": true,
+      "actual": {
+        "hasDefault": true,
+        "hasRolePreset": true,
+        "hasFallbackPreset": true,
+        "distinct": true,
+        "hasFallbackRole": true
+      },
+      "expected": {
+        "hasDefault": true,
+        "hasRolePreset": true,
+        "hasFallbackPreset": true,
+        "distinct": true,
+        "hasFallbackRole": true
+      }
+    },
+    {
+      "name": "seat.create 按角色同名预设自动选择，而不是项目策略预设",
+      "passed": true,
+      "actual": {
+        "preset": "minimal",
+        "cwd": "/tmp/smn-session-workspace-aVGK14/project"
+      },
+      "expected": {
+        "preset": "minimal",
+        "cwd": "/tmp/smn-session-workspace-aVGK14/project"
+      }
+    },
+    {
+      "name": "seat.create 自动创建并加入项目 DSH 工作区",
+      "passed": true,
+      "actual": {
+        "created": false,
+        "title": "成员工作区验证",
+        "path": "/tmp/smn-session-workspace-aVGK14/project",
+        "hasSession": true
+      },
+      "expected": {
+        "created": false,
+        "title": "成员工作区验证",
+        "path": "/tmp/smn-session-workspace-aVGK14/project",
+        "hasSession": true
+      }
+    },
+    {
+      "name": "角色无同名预设时回退到项目策略预设",
+      "passed": true,
+      "actual": "cordis",
+      "expected": "cordis"
+    },
+    {
+      "name": "角色和策略预设都为空时使用 DSH 默认预设",
+      "passed": true,
+      "actual": "standard",
+      "expected": "standard"
+    },
+    {
+      "name": "显式预设优先于角色同名预设",
+      "passed": true,
+      "actual": "cordis",
+      "expected": "cordis"
+    },
+    {
+      "name": "seat.rotate 继续按席位角色同名预设选择",
+      "passed": true,
+      "actual": {
+        "preset": "minimal",
+        "historyHasPrevious": true
+      },
+      "expected": {
+        "preset": "minimal",
+        "historyHasPrevious": true
+      }
+    },
+    {
+      "name": "seat.rotate 的新会话与历史会话都在项目工作区",
+      "passed": true,
+      "actual": {
+        "hasRotated": true,
+        "hasPrevious": true
+      },
+      "expected": {
+        "hasRotated": true,
+        "hasPrevious": true
+      }
+    },
+    {
+      "name": "绑定既有未归属会话时归入项目工作区",
+      "passed": true,
+      "actual": {
+        "hasManual": true
+      },
+      "expected": {
+        "hasManual": true
+      }
+    },
+    {
+      "name": "已属于其他工作区的成员会话保持不动",
+      "passed": true,
+      "actual": {
+        "otherStillOwns": true,
+        "projectDoesNotOwn": true
+      },
+      "expected": {
+        "otherStillOwns": true,
+        "projectDoesNotOwn": true
+      }
+    },
+    {
+      "name": "自动新增席位使用角色同名预设",
+      "passed": true,
+      "actual": {
+        "label": "自动 · minimal",
+        "roles": [
+          "minimal"
+        ],
+        "preset": "minimal"
+      },
+      "expected": {
+        "label": "自动 · minimal",
+        "roles": [
+          "minimal"
+        ],
+        "preset": "minimal"
+      }
+    },
+    {
+      "name": "自动新增席位加入对应项目工作区",
+      "passed": true,
+      "actual": {
+        "created": false,
+        "title": "自动成员工作区验证",
+        "path": "/tmp/smn-session-workspace-aVGK14/auto-project",
+        "hasSession": true
+      },
+      "expected": {
+        "created": false,
+        "title": "自动成员工作区验证",
+        "path": "/tmp/smn-session-workspace-aVGK14/auto-project",
+        "hasSession": true
+      }
+    },
+    {
+      "name": "重启前项目工作区包含全部当前与历史成员会话",
+      "passed": true,
+      "actual": {
+        "projectSessions": [
+          "11a10722-3b46-48b4-b0aa-dfd121260a10",
+          "37915c46-9e87-4061-a1e6-6d6996342adf",
+          "80cdf465-9ce4-4961-bcb8-b789a5abb3f8",
+          "b1759a0a-0b4a-4412-9a34-cc8e448cb9dd",
+          "f9f2833d-975c-480f-a59f-d880f600e91a",
+          "session-25598bfc-aee1-4889-ba13-2a2a1ed314f6",
+          "session-6c8cc089-7327-4fbe-aa12-2defa58b86ff"
+        ]
+      },
+      "expected": {
+        "projectSessions": [
+          "11a10722-3b46-48b4-b0aa-dfd121260a10",
+          "37915c46-9e87-4061-a1e6-6d6996342adf",
+          "80cdf465-9ce4-4961-bcb8-b789a5abb3f8",
+          "b1759a0a-0b4a-4412-9a34-cc8e448cb9dd",
+          "f9f2833d-975c-480f-a59f-d880f600e91a",
+          "session-25598bfc-aee1-4889-ba13-2a2a1ed314f6",
+          "session-6c8cc089-7327-4fbe-aa12-2defa58b86ff"
+        ]
+      }
+    },
+    {
+      "name": "重启前自动席位项目工作区包含全部成员会话",
+      "passed": true,
+      "actual": {
+        "autoSessions": [
+          "c4a60f4a-678f-474b-afa3-64c28a887b56"
+        ]
+      },
+      "expected": {
+        "autoSessions": [
+          "c4a60f4a-678f-474b-afa3-64c28a887b56"
+        ]
+      }
+    },
+    {
+      "name": "删除项目工作区以模拟历史未归属状态",
+      "passed": true,
+      "actual": {
+        "projectDeleted": true,
+        "autoDeleted": true,
+        "deleteResponses": [
+          "boolean",
+          "boolean"
+        ]
+      },
+      "expected": {
+        "projectDeleted": true,
+        "autoDeleted": true,
+        "deleteResponses": [
+          "boolean",
+          "boolean"
+        ]
+      }
+    },
+    {
+      "name": "重启后按项目目录自动创建带项目标题的工作区",
+      "passed": true,
+      "actual": {
+        "projectCreated": false,
+        "projectTitle": "成员工作区验证",
+        "projectPath": "/tmp/smn-session-workspace-aVGK14/project",
+        "autoCreated": false,
+        "autoTitle": "自动成员工作区验证",
+        "autoPath": "/tmp/smn-session-workspace-aVGK14/auto-project"
+      },
+      "expected": {
+        "projectCreated": false,
+        "projectTitle": "成员工作区验证",
+        "projectPath": "/tmp/smn-session-workspace-aVGK14/project",
+        "autoCreated": false,
+        "autoTitle": "自动成员工作区验证",
+        "autoPath": "/tmp/smn-session-workspace-aVGK14/auto-project"
+      }
+    },
+    {
+      "name": "重启后迁移当前与历史未归属成员会话到项目工作区",
+      "passed": true,
+      "actual": {
+        "projectSessions": [
+          "11a10722-3b46-48b4-b0aa-dfd121260a10",
+          "37915c46-9e87-4061-a1e6-6d6996342adf",
+          "80cdf465-9ce4-4961-bcb8-b789a5abb3f8",
+          "b1759a0a-0b4a-4412-9a34-cc8e448cb9dd",
+          "f9f2833d-975c-480f-a59f-d880f600e91a",
+          "session-25598bfc-aee1-4889-ba13-2a2a1ed314f6",
+          "session-6c8cc089-7327-4fbe-aa12-2defa58b86ff"
+        ]
+      },
+      "expected": {
+        "projectSessions": [
+          "11a10722-3b46-48b4-b0aa-dfd121260a10",
+          "37915c46-9e87-4061-a1e6-6d6996342adf",
+          "80cdf465-9ce4-4961-bcb8-b789a5abb3f8",
+          "b1759a0a-0b4a-4412-9a34-cc8e448cb9dd",
+          "f9f2833d-975c-480f-a59f-d880f600e91a",
+          "session-25598bfc-aee1-4889-ba13-2a2a1ed314f6",
+          "session-6c8cc089-7327-4fbe-aa12-2defa58b86ff"
+        ]
+      }
+    },
+    {
+      "name": "重启后迁移自动成员会话到对应项目工作区",
+      "passed": true,
+      "actual": {
+        "autoSessions": [
+          "c4a60f4a-678f-474b-afa3-64c28a887b56"
+        ]
+      },
+      "expected": {
+        "autoSessions": [
+          "c4a60f4a-678f-474b-afa3-64c28a887b56"
+        ]
+      }
+    },
+    {
+      "name": "重启后其他工作区会话保持不动",
+      "passed": true,
+      "actual": {
+        "otherStillOwns": true,
+        "projectDoesNotOwn": true
+      },
+      "expected": {
+        "otherStillOwns": true,
+        "projectDoesNotOwn": true
+      }
+    },
+    {
+      "name": "重启后席位历史与已移除席位记录仍在，预设保持不变",
+      "passed": true,
+      "actual": {
+        "historySeatPresent": true,
+        "removedSeatState": "removed",
+        "preset": "minimal"
+      },
+      "expected": {
+        "historySeatPresent": true,
+        "removedSeatState": "removed",
+        "preset": "minimal"
+      }
+    }
+  ],
+  "finishedAt": "2027-01-02T07:25:18.722Z",
+  "summary": {
+    "total": 20,
+    "passed": 20,
+    "failed": 0
+  }
+}

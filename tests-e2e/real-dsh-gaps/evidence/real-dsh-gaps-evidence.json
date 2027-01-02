@@ -1,8 +1,8 @@
 {
   "task": "real-dsh-gaps",
-  "startedAt": "2027-01-02T04:50:24.913Z",
-  "generatedAt": "2027-01-02T04:50:40.081Z",
-  "finishedAt": "2027-01-02T04:50:40.081Z",
+  "startedAt": "2027-01-02T07:26:09.994Z",
+  "generatedAt": "2027-01-02T07:26:25.585Z",
+  "finishedAt": "2027-01-02T07:26:25.585Z",
   "environment": {
     "node": "v24.24.0",
     "dsh": "0.4.0-alpha.1",
@@ -37,16 +37,16 @@
             "sessionIdPresent": true,
             "distinctFromReviewer": true,
             "sessionTitle": "自动 · backend",
-            "matrixBinding": "project_1733aeedb933407b8ec4",
-            "reviewerBinding": "project_1733aeedb933407b8ec4"
+            "matrixBinding": "project_8bfd79458ac34935b43d",
+            "reviewerBinding": "project_8bfd79458ac34935b43d"
           },
           "expected": {
             "seatState": "bound",
             "sessionIdPresent": true,
             "distinctFromReviewer": true,
             "sessionTitle": "自动 · backend",
-            "matrixBinding": "project_1733aeedb933407b8ec4",
-            "reviewerBinding": "project_1733aeedb933407b8ec4"
+            "matrixBinding": "project_8bfd79458ac34935b43d",
+            "reviewerBinding": "project_8bfd79458ac34935b43d"
           }
         },
         {
@@ -67,12 +67,12 @@
         }
       ],
       "data": {
-        "projectId": "project_1733aeedb933407b8ec4",
-        "autoSeatId": "seat_auto_6ee22d7ce7d34e4b9163",
-        "autoSessionId": "5057bf77-9e5a-4279-a897-72b6061c633b",
-        "reviewerSeatId": "seat_073df159ddcc4614b04d",
-        "reviewerSessionId": "d5e259f3-b908-495b-a41b-c3cc47d27c9f",
-        "itemId": "workItem_88324fc3c2a845a187d2"
+        "projectId": "project_8bfd79458ac34935b43d",
+        "autoSeatId": "seat_auto_b2d534bc9ce24b579bb1",
+        "autoSessionId": "8cd57749-8d8b-4ff3-adfc-fe140463bc48",
+        "reviewerSeatId": "seat_a5023659e49444cd8098",
+        "reviewerSessionId": "4610080b-4cc9-4ac8-b25c-e6c77ee1a503",
+        "itemId": "workItem_e47352f113ae40dab409"
       }
     },
     {
@@ -139,27 +139,27 @@
       ],
       "data": {
         "projectA": {
-          "id": "project_f09da4f893e64259b7fa",
-          "itemId": "workItem_26ca7e60876c48038d99",
-          "executeRunId": "run_6f8666f983da4ddcabb2",
-          "reviewSeatId": "seat_56fb134698774b528bb3",
-          "execSeatId": "seat_a21c621e881548fa898a"
+          "id": "project_03152aeb4e78499a88b5",
+          "itemId": "workItem_0e55317886aa4c76b6c6",
+          "executeRunId": "run_b90b81837e604676b423",
+          "reviewSeatId": "seat_5d3b4c682b2544e8b810",
+          "execSeatId": "seat_3d88dabb12cd4321b929"
         },
         "projectB": {
-          "id": "project_31ed52ce408a4c0db89d",
-          "itemId": "workItem_3307cb790ba14fb5a5f5",
-          "executeRunId": "run_2c2e673e72fc414aaaa5",
-          "reviewSeatId": "seat_869121562c7b4db48f05",
-          "execSeatId": "seat_69496d392f5e4d93965e"
+          "id": "project_6806c6b491c64ff6a07d",
+          "itemId": "workItem_154c6a6e234e4ce59c61",
+          "executeRunId": "run_cb01d0a62ac948679a19",
+          "reviewSeatId": "seat_27fc8cf0ac5642728745",
+          "execSeatId": "seat_4246c0145930491a8532"
         },
         "rejections": [
           {
-            "runId": "run_6f8666f983da4ddcabb2",
+            "runId": "run_b90b81837e604676b423",
             "callId": "call_8",
             "text": "Error: 完成汇报缺少约束「必须汇报验证成果」要求的检查项：scripted-e2e"
           },
           {
-            "runId": "run_2c2e673e72fc414aaaa5",
+            "runId": "run_cb01d0a62ac948679a19",
             "callId": "call_15",
             "text": "Error: 约束要求的成果文件不存在：e2e/*.md"
           }
@@ -185,11 +185,11 @@
         }
       ],
       "data": {
-        "projectId": "project_091902ca5b8e474c9e22",
-        "execSeatId": "seat_1b74ea7d4964426bbea9",
-        "itemId": "workItem_aa20ad246a0349f7962e",
+        "projectId": "project_468f9b1c872647a4918d",
+        "execSeatId": "seat_a6ab6b7d53da4ec2b97b",
+        "itemId": "workItem_8aa3ada44f3c4e1da1d6",
         "wakeups": 1,
-        "exceptionId": "exception_8c1b2e4411434f94bd62"
+        "exceptionId": "exception_3736e3f80aed4d70b69f"
       }
     },
     {
@@ -211,12 +211,12 @@
         }
       ],
       "data": {
-        "projectId": "project_d343c3c63d854266b94e",
-        "execSeatId": "seat_3b503b8d150d4c45be8f",
-        "itemId": "workItem_9e53b4b9fb4d46aca4fd",
+        "projectId": "project_85159854708d48fc9118",
+        "execSeatId": "seat_7cce0f12631445a8860b",
+        "itemId": "workItem_b3a5459475a348d3af2c",
         "pressureTokens": 2000,
         "contextWindow": 128000,
-        "exceptionId": "exception_04835442c5614b08bfbc"
+        "exceptionId": "exception_8ad0eef604cc4075aa85"
       }
     },
     {
@@ -230,7 +230,7 @@
           "actual": {
             "projects": [
               {
-                "projectId": "project_53647ee4bc984126a0b0",
+                "projectId": "project_4434072525e64ca5a779",
                 "itemState": "done",
                 "reviewCycles": 1,
                 "reportStatus": "done",
@@ -240,7 +240,7 @@
                 "otherProjectItemPresent": false
               },
               {
-                "projectId": "project_0430f8c38b9541239ab4",
+                "projectId": "project_80a6e161c8d94cf39193",
                 "itemState": "done",
                 "reviewCycles": 1,
                 "reportStatus": "done",
@@ -254,7 +254,7 @@
           "expected": {
             "projects": [
               {
-                "projectId": "project_53647ee4bc984126a0b0",
+                "projectId": "project_4434072525e64ca5a779",
                 "itemState": "done",
                 "reviewCycles": 1,
                 "reportStatus": "done",
@@ -264,7 +264,7 @@
                 "otherProjectItemPresent": false
               },
               {
-                "projectId": "project_0430f8c38b9541239ab4",
+                "projectId": "project_80a6e161c8d94cf39193",
                 "itemState": "done",
                 "reviewCycles": 1,
                 "reportStatus": "done",
@@ -282,32 +282,32 @@
           "actual": {
             "bindings": [
               {
-                "projectId": "project_53647ee4bc984126a0b0",
+                "projectId": "project_4434072525e64ca5a779",
                 "sessions": [
                   {
-                    "seatId": "seat_676e199f15dc4a68aa45",
-                    "sessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
-                    "binding": "project_53647ee4bc984126a0b0"
+                    "seatId": "seat_7071096f10e340269089",
+                    "sessionId": "8f4a74ad-3c0b-466b-a0b9-d10b792576ab",
+                    "binding": "project_4434072525e64ca5a779"
                   },
                   {
-                    "seatId": "seat_f64fb8c299404224b728",
-                    "sessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
-                    "binding": "project_53647ee4bc984126a0b0"
+                    "seatId": "seat_259a158fac8243f8af91",
+                    "sessionId": "1c836efa-ec5c-48b3-89fa-f47569a837fa",
+                    "binding": "project_4434072525e64ca5a779"
                   }
                 ]
               },
               {
-                "projectId": "project_0430f8c38b9541239ab4",
+                "projectId": "project_80a6e161c8d94cf39193",
                 "sessions": [
                   {
-                    "seatId": "seat_5e2c291814a34fa5b8a5",
-                    "sessionId": "60985eca-a596-4163-98b8-f5389721d069",
-                    "binding": "project_0430f8c38b9541239ab4"
+                    "seatId": "seat_d36b5c81188b4af2822d",
+                    "sessionId": "233dc2b6-c0f9-45fc-9524-920bcc658a4f",
+                    "binding": "project_80a6e161c8d94cf39193"
                   },
                   {
-                    "seatId": "seat_10363f6f73194fa7ae90",
-                    "sessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
-                    "binding": "project_0430f8c38b9541239ab4"
+                    "seatId": "seat_bcfd39f7c4c64558a4fe",
+                    "sessionId": "5f6b2f1f-69e3-4ae4-98bc-a6faccd0c200",
+                    "binding": "project_80a6e161c8d94cf39193"
                   }
                 ]
               }
@@ -316,32 +316,32 @@
           "expected": {
             "bindings": [
               {
-                "projectId": "project_53647ee4bc984126a0b0",
+                "projectId": "project_4434072525e64ca5a779",
                 "sessions": [
                   {
-                    "seatId": "seat_676e199f15dc4a68aa45",
-                    "sessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
-                    "binding": "project_53647ee4bc984126a0b0"
+                    "seatId": "seat_7071096f10e340269089",
+                    "sessionId": "8f4a74ad-3c0b-466b-a0b9-d10b792576ab",
+                    "binding": "project_4434072525e64ca5a779"
                   },
                   {
-                    "seatId": "seat_f64fb8c299404224b728",
-                    "sessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
-                    "binding": "project_53647ee4bc984126a0b0"
+                    "seatId": "seat_259a158fac8243f8af91",
+                    "sessionId": "1c836efa-ec5c-48b3-89fa-f47569a837fa",
+                    "binding": "project_4434072525e64ca5a779"
                   }
                 ]
               },
               {
-                "projectId": "project_0430f8c38b9541239ab4",
+                "projectId": "project_80a6e161c8d94cf39193",
                 "sessions": [
                   {
-                    "seatId": "seat_5e2c291814a34fa5b8a5",
-                    "sessionId": "60985eca-a596-4163-98b8-f5389721d069",
-                    "binding": "project_0430f8c38b9541239ab4"
+                    "seatId": "seat_d36b5c81188b4af2822d",
+                    "sessionId": "233dc2b6-c0f9-45fc-9524-920bcc658a4f",
+                    "binding": "project_80a6e161c8d94cf39193"
                   },
                   {
-                    "seatId": "seat_10363f6f73194fa7ae90",
-                    "sessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
-                    "binding": "project_0430f8c38b9541239ab4"
+                    "seatId": "seat_bcfd39f7c4c64558a4fe",
+                    "sessionId": "5f6b2f1f-69e3-4ae4-98bc-a6faccd0c200",
+                    "binding": "project_80a6e161c8d94cf39193"
                   }
                 ]
               }
@@ -352,62 +352,62 @@
       "data": {
         "projects": [
           {
-            "projectId": "project_53647ee4bc984126a0b0",
-            "itemId": "workItem_f37cbeb552c74e8aac12",
+            "projectId": "project_4434072525e64ca5a779",
+            "itemId": "workItem_40a97eddd6714de3a45c",
             "itemState": "done",
             "reviewCycles": 1,
-            "execSeatId": "seat_676e199f15dc4a68aa45",
-            "reviewSeatId": "seat_f64fb8c299404224b728",
-            "execSessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
-            "reviewSessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
-            "executeRunId": "run_fcc86179e20642cca8a2",
-            "reviewRunId": "reviewRun_1578f878aa4e41baad23",
+            "execSeatId": "seat_7071096f10e340269089",
+            "reviewSeatId": "seat_259a158fac8243f8af91",
+            "execSessionId": "8f4a74ad-3c0b-466b-a0b9-d10b792576ab",
+            "reviewSessionId": "1c836efa-ec5c-48b3-89fa-f47569a837fa",
+            "executeRunId": "run_71acf421f9aa449cac33",
+            "reviewRunId": "reviewRun_01ecbef1a9c74b4d9846",
             "reportStatus": "done",
             "verdict": "pass",
             "runCount": 2,
             "bindings": [
               {
-                "seatId": "seat_676e199f15dc4a68aa45",
-                "sessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
-                "binding": "project_53647ee4bc984126a0b0",
-                "projectId": "project_53647ee4bc984126a0b0"
+                "seatId": "seat_7071096f10e340269089",
+                "sessionId": "8f4a74ad-3c0b-466b-a0b9-d10b792576ab",
+                "binding": "project_4434072525e64ca5a779",
+                "projectId": "project_4434072525e64ca5a779"
               },
               {
-                "seatId": "seat_f64fb8c299404224b728",
-                "sessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
-                "binding": "project_53647ee4bc984126a0b0",
-                "projectId": "project_53647ee4bc984126a0b0"
+                "seatId": "seat_259a158fac8243f8af91",
+                "sessionId": "1c836efa-ec5c-48b3-89fa-f47569a837fa",
+                "binding": "project_4434072525e64ca5a779",
+                "projectId": "project_4434072525e64ca5a779"
               }
             ],
             "otherProjectItemPresent": false,
             "allBindingsOwnProject": true
           },
           {
-            "projectId": "project_0430f8c38b9541239ab4",
-            "itemId": "workItem_78bc1bc25f1043dd911e",
+            "projectId": "project_80a6e161c8d94cf39193",
+            "itemId": "workItem_f930ba25395e4863a248",
             "itemState": "done",
             "reviewCycles": 1,
-            "execSeatId": "seat_5e2c291814a34fa5b8a5",
-            "reviewSeatId": "seat_10363f6f73194fa7ae90",
-            "execSessionId": "60985eca-a596-4163-98b8-f5389721d069",
-            "reviewSessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
-            "executeRunId": "run_0f41a331228948f29ddb",
-            "reviewRunId": "reviewRun_ea0e8c352ae24396b488",
+            "execSeatId": "seat_d36b5c81188b4af2822d",
+            "reviewSeatId": "seat_bcfd39f7c4c64558a4fe",
+            "execSessionId": "233dc2b6-c0f9-45fc-9524-920bcc658a4f",
+            "reviewSessionId": "5f6b2f1f-69e3-4ae4-98bc-a6faccd0c200",
+            "executeRunId": "run_096b4da9dd574ab7b1f8",
+            "reviewRunId": "reviewRun_c513c3bca1a74c0c88bb",
             "reportStatus": "done",
             "verdict": "pass",
             "runCount": 2,
             "bindings": [
               {
-                "seatId": "seat_5e2c291814a34fa5b8a5",
-                "sessionId": "60985eca-a596-4163-98b8-f5389721d069",
-                "binding": "project_0430f8c38b9541239ab4",
-                "projectId": "project_0430f8c38b9541239ab4"
+                "seatId": "seat_d36b5c81188b4af2822d",
+                "sessionId": "233dc2b6-c0f9-45fc-9524-920bcc658a4f",
+                "binding": "project_80a6e161c8d94cf39193",
+                "projectId": "project_80a6e161c8d94cf39193"
               },
               {
-                "seatId": "seat_10363f6f73194fa7ae90",
-                "sessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
-                "binding": "project_0430f8c38b9541239ab4",
-                "projectId": "project_0430f8c38b9541239ab4"
+                "seatId": "seat_bcfd39f7c4c64558a4fe",
+                "sessionId": "5f6b2f1f-69e3-4ae4-98bc-a6faccd0c200",
+                "binding": "project_80a6e161c8d94cf39193",
+                "projectId": "project_80a6e161c8d94cf39193"
               }
             ],
             "otherProjectItemPresent": false,

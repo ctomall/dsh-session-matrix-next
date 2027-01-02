@@ -1,7 +1,7 @@
 {
   "task": "quick-create-input",
-  "startedAt": "2027-01-02T06:33:21.368Z",
-  "generatedAt": "2027-01-02T06:33:50.395Z",
+  "startedAt": "2027-01-02T07:29:17.889Z",
+  "generatedAt": "2027-01-02T07:29:47.174Z",
   "environment": {
     "node": "v24.24.0",
     "dsh": "0.4.0-alpha.1",
@@ -33,13 +33,13 @@
       "passed": true,
       "actual": {
         "bound": true,
-        "projectId": "project_fa2c218c7a374c1ca666",
+        "projectId": "project_d56fc744416148a88e86",
         "seatLabel": "主控",
         "seatId": true
       },
       "expected": {
         "bound": true,
-        "projectId": "project_fa2c218c7a374c1ca666",
+        "projectId": "project_d56fc744416148a88e86",
         "seatLabel": "主控",
         "seatId": true
       }
@@ -130,7 +130,7 @@
       "name": "创建的工作项持久化了目标、标题、说明、验收标准与角色",
       "passed": true,
       "actual": {
-        "objectiveId": "objective_c2e4a35bc15846f2ab04",
+        "objectiveId": "objective_b3b3088856c34535bb9f",
         "title": "验证快速创建任务",
         "brief": "补充说明：从主控会话创建",
         "acceptanceCriteria": [
@@ -141,7 +141,7 @@
         "requiresApproval": false
       },
       "expected": {
-        "objectiveId": "objective_c2e4a35bc15846f2ab04",
+        "objectiveId": "objective_b3b3088856c34535bb9f",
         "title": "验证快速创建任务",
         "brief": "补充说明：从主控会话创建",
         "acceptanceCriteria": [
@@ -215,7 +215,7 @@
   ],
   "pageErrors": [],
   "consoleErrors": [],
-  "finishedAt": "2027-01-02T06:33:50.395Z",
+  "finishedAt": "2027-01-02T07:29:47.174Z",
   "summary": {
     "total": 14,
     "passed": 14,

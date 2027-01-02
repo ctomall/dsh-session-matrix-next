@@ -44,6 +44,83 @@ class PersistentDomain {
   }
 }
 
+class WorkspaceSessionAdapter extends FakeSessionAdapter {
+  constructor() {
+    super()
+    this.workspaces = new Map()
+    this.workspaceCreates = []
+    this.attachRecords = []
+    this.workspaceFailure = null
+    this.reconcileEnabled = true
+  }
+
+  async ensureWorkspace(rootPath, title) {
+    if (this.workspaceFailure !== null) throw this.workspaceFailure
+    let workspace = this.workspaces.get(rootPath)
+    if (workspace === undefined) {
+      workspace = {
+        id: 'workspace_' + (this.workspaces.size + 1),
+        rootPath,
+        title: title ?? null,
+        sessionIds: [],
+      }
+      this.workspaces.set(rootPath, workspace)
+      this.workspaceCreates.push({ rootPath, title: title ?? null })
+    }
+    return workspace
+  }
+
+  async createSession(request = {}) {
+    const created = await super.createSession(request)
+    if (typeof request.workspaceId === 'string') {
+      const workspace = [...this.workspaces.values()].find(item => item.id === request.workspaceId)
+      if (workspace === undefined) {
+        const error = new Error('workspace not found: ' + request.workspaceId)
+        error.code = 'workspace/not-found'
+        throw error
+      }
+      if (!workspace.sessionIds.includes(created.sessionId)) {
+        workspace.sessionIds.push(created.sessionId)
+      }
+    }
+    return created
+  }
+
+  async reconcileSessionWorkspaces({ rootPath, title, sessionIds } = {}) {
+    if (!this.reconcileEnabled) {
+      return { available: false, workspaceId: null, attached: [], alreadyAccounted: [], failed: [] }
+    }
+    const unique = [...new Set(
+      (Array.isArray(sessionIds) ? sessionIds : [])
+        .filter(sessionId => typeof sessionId === 'string' && sessionId.length > 0),
+    )]
+    const ownerOf = sessionId => [...this.workspaces.values()]
+      .find(workspace => workspace.sessionIds.includes(sessionId)) ?? null
+    const alreadyAccounted = unique.filter(sessionId => ownerOf(sessionId) !== null)
+    const unaccounted = unique.filter(sessionId => ownerOf(sessionId) === null)
+    if (unaccounted.length === 0) {
+      return { available: true, workspaceId: null, attached: [], alreadyAccounted, failed: [] }
+    }
+    const workspace = await this.ensureWorkspace(rootPath, title)
+    const attached = []
+    const failed = []
+    for (const sessionId of unaccounted) {
+      if (ownerOf(sessionId) !== null) {
+        alreadyAccounted.push(sessionId)
+        continue
+      }
+      if (!this.sessions.has(sessionId)) {
+        failed.push({ sessionId, code: 'session_not_found' })
+        continue
+      }
+      workspace.sessionIds.push(sessionId)
+      attached.push(sessionId)
+      this.attachRecords.push({ workspaceId: workspace.id, sessionId })
+    }
+    return { available: true, workspaceId: workspace.id, attached, alreadyAccounted, failed }
+  }
+}
+
 function makeHub(domain, options = {}) {
   const sessions = new FakeSessionAdapter()
   const hub = new ProjectHub({
@@ -1618,5 +1695,306 @@ test('project creation reports directory creation failures without registering t
   } finally {
     await rm(base, { recursive: true, force: true })
     await hub.close()
+  }
+})
+
+test('ProjectHub creates and rotates sessions in the project workspace and attaches newly bound ungrouped sessions', async () => {
+  const domain = new PersistentDomain()
+  const sessions = new WorkspaceSessionAdapter()
+  const hub = new ProjectHub({ storageDomain: domain, sessions, clock: () => NOW })
+  await hub.open()
+  const base = await mkdtemp(join(tmpdir(), 'smn-workspace-hub-'))
+  try {
+    const project = await hub.createProject({ name: '工作区项目', rootPath: base })
+    const projectId = project.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const created = await command(hub, projectId, 'seat.create', {
+      label: '工作区席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    const seatId = created.result.data.seatId
+    const workspace = sessions.workspaces.get(base)
+    assert.ok(workspace)
+    assert.equal(workspace.title, '工作区项目')
+    const createCall = sessions.calls.filter(call => call.method === 'createSession').at(-1)
+    assert.equal(createCall.request.workspaceId, workspace.id)
+    assert.equal(createCall.request.cwd, undefined)
+    assert.equal(workspace.sessionIds.includes(created.result.data.sessionId), true)
+
+    const rotateBoot = await hub.bootstrap({ projectId })
+    const rotated = await hub.submitCommand({
+      type: 'seat.rotate',
+      operationId: 'workspace_rotate_1',
+      expectedRevision: rotateBoot.revision,
+      payload: { seatId },
+    }, projectId)
+    const rotateCall = sessions.calls.filter(call => call.method === 'createSession').at(-1)
+    assert.equal(rotateCall.request.workspaceId, workspace.id)
+    assert.equal(rotateCall.request.cwd, undefined)
+    assert.equal(workspace.sessionIds.includes(rotated.data.sessionId), true)
+
+    const ungroupedId = 'ungrouped_bind_session'
+    await sessions.createSession({ sessionId: ungroupedId, cwd: base })
+    const bound = await command(hub, projectId, 'seat.bind', {
+      sessionId: ungroupedId,
+      label: '手动绑定席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    assert.equal(typeof bound.result.data.seatId, 'string')
+    assert.equal(workspace.sessionIds.includes(ungroupedId), true)
+    assert.equal(
+      sessions.attachRecords.some(record => record.workspaceId === workspace.id && record.sessionId === ungroupedId),
+      true,
+    )
+  } finally {
+    await hub.close()
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('ProjectHub falls back to cwd when workspace resolution fails', async () => {
+  const domain = new PersistentDomain()
+  const sessions = new WorkspaceSessionAdapter()
+  const hub = new ProjectHub({ storageDomain: domain, sessions, clock: () => NOW })
+  await hub.open()
+  const base = await mkdtemp(join(tmpdir(), 'smn-workspace-fallback-'))
+  try {
+    const project = await hub.createProject({ name: '工作区回退项目', rootPath: base })
+    const projectId = project.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    sessions.workspaceFailure = Object.assign(new Error('workspace unavailable'), {
+      code: 'workspace/create-failed',
+    })
+    const created = await command(hub, projectId, 'seat.create', {
+      label: '回退席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    const createCall = sessions.calls.filter(call => call.method === 'createSession').at(-1)
+    assert.equal(created.result.data.seatId.length > 0, true)
+    assert.equal(createCall.request.cwd, base)
+    assert.equal(createCall.request.workspaceId, undefined)
+    assert.equal(sessions.workspaces.has(base), false)
+  } finally {
+    await hub.close()
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('ProjectHub chooses member presets by role, then policy, then DSH default', async () => {
+  const domain = new PersistentDomain()
+  const sessions = new WorkspaceSessionAdapter()
+  const presets = [
+    { id: 'frontend', name: '前端 UI', isDefault: false },
+    { id: 'backend', name: '后端', isDefault: false },
+    { id: 'standard', name: 'standard', isDefault: false },
+    { id: 'qa', name: '代码审查/QA', isDefault: false, broken: 'broken preset' },
+    { id: 'cordis', name: 'cordis', isDefault: true },
+  ]
+  const hub = new ProjectHub({
+    storageDomain: domain,
+    sessions,
+    clock: () => NOW,
+    listAgentPresets: async () => presets,
+  })
+  await hub.open()
+  const base = await mkdtemp(join(tmpdir(), 'smn-preset-role-'))
+  const autoBase = await mkdtemp(join(tmpdir(), 'smn-preset-auto-'))
+  try {
+    const project = await hub.createProject({ name: '预设角色项目', rootPath: base })
+    const projectId = project.project.id
+    await command(hub, projectId, 'policy.update', {
+      assignment: { mode: 'manual' },
+      sessions: { agentPreset: 'standard' },
+    })
+    const byRole = await command(hub, projectId, 'seat.create', {
+      label: '前端角色席',
+      roles: ['frontend'],
+      capacity: { maxRuns: 1 },
+    })
+    assert.equal(
+      sessions.calls.filter(call => call.method === 'createSession').at(-1).request.agentPreset,
+      'frontend',
+    )
+    await command(hub, projectId, 'seat.create', {
+      label: '显式预设席',
+      roles: ['frontend'],
+      capacity: { maxRuns: 1 },
+      agentPreset: 'standard',
+    })
+    assert.equal(
+      sessions.calls.filter(call => call.method === 'createSession').at(-1).request.agentPreset,
+      'standard',
+    )
+    await command(hub, projectId, 'seat.create', {
+      label: '兜底预设席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    assert.equal(
+      sessions.calls.filter(call => call.method === 'createSession').at(-1).request.agentPreset,
+      'standard',
+    )
+    await command(hub, projectId, 'seat.create', {
+      label: '损坏预设席',
+      roles: ['qa'],
+      capacity: { maxRuns: 1 },
+    })
+    assert.equal(
+      sessions.calls.filter(call => call.method === 'createSession').at(-1).request.agentPreset,
+      'standard',
+    )
+    await command(hub, projectId, 'policy.update', { sessions: { agentPreset: null } })
+    await command(hub, projectId, 'seat.create', {
+      label: '默认预设席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    assert.equal(
+      sessions.calls.filter(call => call.method === 'createSession').at(-1).request.agentPreset,
+      undefined,
+    )
+    const rotateBoot = await hub.bootstrap({ projectId })
+    await hub.submitCommand({
+      type: 'seat.rotate',
+      operationId: 'preset_rotate_role_1',
+      expectedRevision: rotateBoot.revision,
+      payload: { seatId: byRole.result.data.seatId },
+    }, projectId)
+    assert.equal(
+      sessions.calls.filter(call => call.method === 'createSession').at(-1).request.agentPreset,
+      'frontend',
+    )
+
+    const autoProject = await hub.createProject({ name: '自动预设项目', rootPath: autoBase })
+    const autoProjectId = autoProject.project.id
+    await command(hub, autoProjectId, 'policy.update', {
+      assignment: { mode: 'auto' },
+      sessions: { autoCreateSeats: true, agentPreset: 'standard' },
+    })
+    const objective = await command(hub, autoProjectId, 'objective.create', {
+      title: '自动前端目标',
+      brief: '',
+      risk: 'low',
+    })
+    await command(hub, autoProjectId, 'workItem.create', {
+      objectiveId: objective.result.data.objectiveId,
+      title: '自动分派前端工作项',
+      brief: '',
+      acceptanceCriteria: ['acceptance'],
+      requiredRole: 'frontend',
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'low',
+      requiresApproval: false,
+    })
+    const autoBoot = await hub.bootstrap({ projectId: autoProjectId })
+    const autoSeat = Object.values(autoBoot.snapshot.seats ?? {}).find(seat => seat.label === '自动 · frontend')
+    assert.ok(autoSeat)
+    assert.deepEqual(autoSeat.roles, ['frontend'])
+    assert.equal(
+      sessions.calls.filter(call => call.method === 'createSession').at(-1).request.agentPreset,
+      'frontend',
+    )
+  } finally {
+    await hub.close()
+    await rm(base, { recursive: true, force: true })
+    await rm(autoBase, { recursive: true, force: true })
+  }
+})
+
+test('ProjectHub migrates current and historical ungrouped member sessions when a project runtime opens', async () => {
+  const domain = new PersistentDomain()
+  const sessions = new WorkspaceSessionAdapter()
+  sessions.reconcileEnabled = false
+  const hub = new ProjectHub({ storageDomain: domain, sessions, clock: () => NOW })
+  await hub.open()
+  const base = await mkdtemp(join(tmpdir(), 'smn-workspace-migrate-'))
+  const otherBase = await mkdtemp(join(tmpdir(), 'smn-workspace-other-'))
+  let reopened = null
+  try {
+    const project = await hub.createProject({ name: '迁移项目', rootPath: base })
+    const projectId = project.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const ungroupedCurrent = 'ungrouped_current_1'
+    const ungroupedHistory = 'ungrouped_history_1'
+    const ungroupedRemoved = 'ungrouped_removed_1'
+    const ownedElsewhere = 'owned_elsewhere_1'
+    for (const sessionId of [ungroupedCurrent, ungroupedHistory, ungroupedRemoved]) {
+      await sessions.createSession({ sessionId, cwd: base })
+    }
+    const otherWorkspace = await sessions.ensureWorkspace(otherBase, '其他项目')
+    await sessions.createSession({ sessionId: ownedElsewhere, workspaceId: otherWorkspace.id })
+
+    await command(hub, projectId, 'seat.bind', {
+      sessionId: ungroupedCurrent,
+      label: '当前未归属席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    const historySeat = await command(hub, projectId, 'seat.bind', {
+      sessionId: ungroupedHistory,
+      label: '历史未归属席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    const rotateBoot = await hub.bootstrap({ projectId })
+    const rotated = await hub.submitCommand({
+      type: 'seat.rotate',
+      operationId: 'migration_rotate_1',
+      expectedRevision: rotateBoot.revision,
+      payload: { seatId: historySeat.result.data.seatId },
+    }, projectId)
+    const removedSeat = await command(hub, projectId, 'seat.bind', {
+      sessionId: ungroupedRemoved,
+      label: '已移除未归属席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+    const unbindBoot = await hub.bootstrap({ projectId })
+    await hub.submitCommand({
+      type: 'seat.unbind',
+      operationId: 'migration_unbind_1',
+      expectedRevision: unbindBoot.revision,
+      payload: { seatId: removedSeat.result.data.seatId },
+    }, projectId)
+    await command(hub, projectId, 'seat.bind', {
+      sessionId: ownedElsewhere,
+      label: '他项工作区席',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+    })
+
+    const workspaceBefore = sessions.workspaces.get(base)
+    assert.ok(workspaceBefore)
+    assert.equal(workspaceBefore.sessionIds.includes(rotated.data.sessionId), true)
+    for (const sessionId of [ungroupedCurrent, ungroupedHistory, ungroupedRemoved]) {
+      assert.equal(workspaceBefore.sessionIds.includes(sessionId), false)
+    }
+    assert.equal(otherWorkspace.sessionIds.includes(ownedElsewhere), true)
+
+    await hub.close()
+    sessions.reconcileEnabled = true
+    sessions.attachRecords = []
+    reopened = new ProjectHub({ storageDomain: domain, sessions, clock: () => NOW })
+    await reopened.open()
+    const workspaceAfter = sessions.workspaces.get(base)
+    for (const sessionId of [ungroupedCurrent, ungroupedHistory, ungroupedRemoved]) {
+      assert.equal(workspaceAfter.sessionIds.includes(sessionId), true)
+    }
+    assert.equal(workspaceAfter.sessionIds.includes(rotated.data.sessionId), true)
+    assert.equal(workspaceAfter.sessionIds.includes(ownedElsewhere), false)
+    assert.equal(otherWorkspace.sessionIds.includes(ownedElsewhere), true)
+    assert.deepEqual(
+      new Set(sessions.attachRecords.map(record => record.sessionId)),
+      new Set([ungroupedCurrent, ungroupedHistory, ungroupedRemoved]),
+    )
+  } finally {
+    if (reopened !== null) await reopened.close().catch(() => {})
+    await hub.close().catch(() => {})
+    await rm(base, { recursive: true, force: true })
+    await rm(otherBase, { recursive: true, force: true })
   }
 })

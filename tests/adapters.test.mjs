@@ -491,3 +491,93 @@ test('DshSessionAdapter archives sessions through the optional workspace service
     error => error.code === 'session_archive_unavailable',
   )
 })
+
+test('DshSessionAdapter resolves or creates workspaces and migrates only unowned sessions', async () => {
+  const noop = async () => ({})
+  const controller = {
+    create: noop,
+    prompt: noop,
+    resumeQueue: noop,
+    state: noop,
+    wait: noop,
+    cancel: noop,
+    list: noop,
+    events: noop,
+  }
+  const workspaces = new Map()
+  const createCalls = []
+  const attachCalls = []
+  const registry = {
+    async resolveByPath(path) {
+      return workspaces.get(path)
+    },
+    async create(path, title) {
+      createCalls.push({ path, title })
+      const sessionIds = []
+      const workspace = {
+        id: 'workspace_' + (workspaces.size + 1),
+        title: title ?? null,
+        sessionIds,
+        async attachSession(sessionId) {
+          if (sessionId === 'session_missing') {
+            const error = new Error('missing session')
+            error.name = 'WorkspaceUnknownSessionError'
+            throw error
+          }
+          attachCalls.push({ workspaceId: workspace.id, sessionId })
+          if (!sessionIds.includes(sessionId)) sessionIds.push(sessionId)
+        },
+      }
+      workspaces.set(path, workspace)
+      return workspace
+    },
+    resolveBySession(sessionId) {
+      return [...workspaces.values()].find(workspace => workspace.sessionIds.includes(sessionId))
+    },
+  }
+  const adapter = new DshSessionAdapter(controller, { workspaceRegistry: registry })
+
+  const existing = await registry.create('/tmp/existing', 'Existing')
+  createCalls.length = 0
+  assert.equal((await adapter.ensureWorkspace('/tmp/existing', 'Ignored')).id, existing.id)
+  assert.equal(createCalls.length, 0)
+
+  const projectWorkspace = await adapter.ensureWorkspace('/tmp/project', ' Project ')
+  assert.equal(projectWorkspace.id, 'workspace_2')
+  assert.deepEqual(createCalls, [{ path: '/tmp/project', title: 'Project' }])
+
+  const other = await registry.create('/tmp/other', 'Other')
+  other.sessionIds.push('session_owned')
+  const summary = await adapter.reconcileSessionWorkspaces({
+    rootPath: '/tmp/project',
+    title: 'Project',
+    sessionIds: ['session_a', 'session_owned', 'session_a', 'session_missing', ''],
+  })
+  assert.equal(summary.available, true)
+  assert.equal(summary.workspaceId, projectWorkspace.id)
+  assert.deepEqual(summary.alreadyAccounted, ['session_owned'])
+  assert.deepEqual(summary.attached, ['session_a'])
+  assert.deepEqual(
+    summary.failed.map(item => [item.sessionId, item.code]),
+    [['session_missing', 'WorkspaceUnknownSessionError']],
+  )
+  assert.deepEqual(projectWorkspace.sessionIds, ['session_a'])
+  assert.deepEqual(other.sessionIds, ['session_owned'])
+  assert.deepEqual(attachCalls, [{ workspaceId: 'workspace_2', sessionId: 'session_a' }])
+
+  const createCount = createCalls.length
+  const alreadyOwned = await adapter.reconcileSessionWorkspaces({
+    rootPath: '/tmp/project',
+    title: 'Project',
+    sessionIds: ['session_a', 'session_owned'],
+  })
+  assert.equal(alreadyOwned.workspaceId, null)
+  assert.equal(createCalls.length, createCount)
+
+  const bare = new DshSessionAdapter(controller)
+  assert.equal(await bare.ensureWorkspace('/tmp/project', 'Project'), null)
+  assert.deepEqual(
+    await bare.reconcileSessionWorkspaces({ rootPath: '/tmp/project', sessionIds: ['session_a'] }),
+    { available: false, workspaceId: null, attached: [], alreadyAccounted: [], failed: [] },
+  )
+})

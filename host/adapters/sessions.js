@@ -97,6 +97,111 @@ export class DshSessionAdapter {
   }
 
   /**
+   * Resolve the Workspace new Sessions of one project directory belong to,
+   * creating it on first use. Returns null when the DSH Workspace service is
+   * unavailable so callers can fall back to the older cwd-only request shape.
+   */
+  async ensureWorkspace(rootPath, title) {
+    requireNonEmptyString(rootPath, 'rootPath')
+    const registry = this.resolveWorkspaceRegistry()
+    if (registry === null || registry === undefined) return null
+    const canResolve = typeof registry.resolveByPath === 'function'
+    const canCreate = typeof registry.create === 'function'
+    if (!canResolve && !canCreate) return null
+    if (canResolve) {
+      const existing = await registry.resolveByPath(rootPath)
+      if (existing !== undefined && existing !== null) return existing
+    }
+    if (!canCreate) return null
+    const normalizedTitle = typeof title === 'string' ? title.trim() : ''
+    return normalizedTitle.length > 0
+      ? await registry.create(rootPath, normalizedTitle)
+      : await registry.create(rootPath)
+  }
+
+  /**
+   * Attach member Sessions that no DSH Workspace accounts yet to the project
+   * Workspace. Sessions already owned by any Workspace (including another
+   * project's) are left untouched. Returns a per-session summary for logs and
+   * tests; an unavailable Workspace service is reported, never thrown.
+   */
+  async reconcileSessionWorkspaces({ rootPath, title, sessionIds } = {}) {
+    requireNonEmptyString(rootPath, 'rootPath')
+    const registry = this.resolveWorkspaceRegistry()
+    if (registry === null || registry === undefined || typeof registry.resolveBySession !== 'function') {
+      return { available: false, workspaceId: null, attached: [], alreadyAccounted: [], failed: [] }
+    }
+    const unique = []
+    const seen = new Set()
+    for (const raw of Array.isArray(sessionIds) ? sessionIds : []) {
+      if (typeof raw !== 'string' || raw.trim().length === 0) continue
+      const sessionId = raw.trim()
+      if (seen.has(sessionId)) continue
+      seen.add(sessionId)
+      unique.push(sessionId)
+    }
+    const unaccounted = []
+    const alreadyAccounted = []
+    for (const sessionId of unique) {
+      if (registry.resolveBySession(sessionId) === undefined) unaccounted.push(sessionId)
+      else alreadyAccounted.push(sessionId)
+    }
+    if (unaccounted.length === 0) {
+      return { available: true, workspaceId: null, attached: [], alreadyAccounted, failed: [] }
+    }
+    let workspace
+    try {
+      workspace = await this.ensureWorkspace(rootPath, title)
+    } catch (error) {
+      return {
+        available: true,
+        workspaceId: null,
+        attached: [],
+        alreadyAccounted,
+        failed: unaccounted.map(sessionId => ({
+          sessionId,
+          code: error?.code ?? error?.name ?? null,
+          message: error?.message ?? String(error),
+        })),
+      }
+    }
+    if (workspace === null || workspace === undefined || typeof workspace.attachSession !== 'function') {
+      return { available: false, workspaceId: null, attached: [], alreadyAccounted, failed: [] }
+    }
+    const attached = []
+    const failed = []
+    for (const sessionId of unaccounted) {
+      // Ownership is decided again at attach time because another writer may
+      // have claimed the Session while the project Workspace was resolving.
+      if (registry.resolveBySession(sessionId) !== undefined) {
+        alreadyAccounted.push(sessionId)
+        continue
+      }
+      try {
+        await workspace.attachSession(sessionId)
+        attached.push(sessionId)
+      } catch (error) {
+        if (error?.name === 'WorkspaceSessionOwnedError' || error?.code === 'WORKSPACE_SESSION_OWNED') {
+          alreadyAccounted.push(sessionId)
+          continue
+        }
+        failed.push({
+          sessionId,
+          code: error?.code ?? error?.name ?? null,
+          message: error?.message ?? String(error),
+        })
+      }
+    }
+    return {
+      available: true,
+      workspaceId: typeof workspace.id === 'string' ? workspace.id : null,
+      attached,
+      alreadyAccounted,
+      failed,
+    }
+  }
+
+  /**
    * Apply an explicit display title to a freshly created session. The title
    * service is optional on older DSH faces, so callers can clean up the
    * unbound session when this method rejects.

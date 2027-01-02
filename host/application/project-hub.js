@@ -189,7 +189,7 @@ function normalizeSeatCreateInput(snapshot, payload) {
   return { label, roles, capacity: { maxRuns }, seatId, title, agentPreset }
 }
 
-function normalizeRotationMetadata(payload, seat, snapshot) {
+function normalizeRotationMetadata(payload, seat) {
   let title = seat.label + ' · 新会话'
   if (payload?.title !== undefined && payload.title !== null) {
     assert(typeof payload.title === 'string', 'invalid_payload', '会话标题必须是字符串或 null。')
@@ -197,7 +197,7 @@ function normalizeRotationMetadata(payload, seat, snapshot) {
     assert(trimmed.length <= 80, 'invalid_payload', '会话标题不能超过 80 个字符。')
     if (trimmed.length > 0) title = trimmed
   }
-  let agentPreset = sessionPolicyOf(snapshot.policy).agentPreset
+  let agentPreset = null
   if (payload?.agentPreset !== undefined && payload.agentPreset !== null && payload.agentPreset !== '') {
     assert(typeof payload.agentPreset === 'string', 'invalid_payload', 'DSH 预设必须是非空字符串或 null。')
     const trimmed = payload.agentPreset.trim()
@@ -523,6 +523,7 @@ export class ProjectHub {
     runtime.unsubscribeSeatChange = core.onSeatChange(() => this.notifySeatChange())
     this.runtimes.set(entry.id, runtime)
     try {
+      await this.reconcileSeatWorkspaces(runtime)
       if (this.onRuntimeOpened !== null) await this.onRuntimeOpened(runtime)
     } catch (error) {
       this.runtimes.delete(entry.id)
@@ -829,6 +830,129 @@ export class ProjectHub {
   }
 
   /**
+   * Build the DSH session.create location for a new member Session. DSH
+   * accepts workspaceId or cwd, never both: a resolved project Workspace is
+   * preferred, and the legacy cwd form is the explicit fallback when the
+   * Workspace service is unavailable or cannot resolve the project directory.
+   */
+  async sessionCreateLocation(runtime) {
+    const rootPath = typeof runtime.entry.rootPath === 'string' ? runtime.entry.rootPath.trim() : ''
+    if (rootPath.length === 0) return { request: {}, workspaceId: null }
+    if (typeof this.sessions.ensureWorkspace === 'function') {
+      try {
+        const workspace = await this.sessions.ensureWorkspace(rootPath, runtime.entry.name)
+        if (
+          workspace !== null
+          && workspace !== undefined
+          && typeof workspace.id === 'string'
+          && workspace.id.length > 0
+        ) {
+          return { request: { workspaceId: workspace.id }, workspaceId: workspace.id }
+        }
+      } catch (error) {
+        this.structuredLogger?.warn?.('hub', 'seat.workspace_resolve_failed', {
+          projectId: runtime.projectId,
+          code: error?.code ?? null,
+        })
+      }
+    }
+    return { request: { cwd: rootPath }, workspaceId: null }
+  }
+
+  logWorkspaceReconciliation(projectId, summary) {
+    if (summary === null || summary === undefined) return
+    if (Array.isArray(summary.attached) && summary.attached.length > 0) {
+      this.structuredLogger?.info?.('hub', 'seat.workspace_sessions_attached', {
+        projectId,
+        workspaceId: summary.workspaceId ?? null,
+        attached: summary.attached.length,
+      })
+    }
+    if (Array.isArray(summary.failed) && summary.failed.length > 0) {
+      const codes = [...new Set(
+        summary.failed
+          .map(item => item?.code)
+          .filter(code => typeof code === 'string' && code.length > 0),
+      )]
+      this.structuredLogger?.warn?.('hub', 'seat.workspace_session_attach_failed', {
+        projectId,
+        workspaceId: summary.workspaceId ?? null,
+        failed: summary.failed.length,
+        codes,
+      })
+    }
+  }
+
+  /**
+   * Move every current and historical member Session that no DSH Workspace
+   * accounts yet into the project's Workspace. Runs while the project runtime
+   * opens, before its workers start, and never blocks opening on a failure.
+   */
+  async reconcileSeatWorkspaces(runtime) {
+    if (typeof this.sessions.reconcileSessionWorkspaces !== 'function') return null
+    const rootPath = typeof runtime.entry.rootPath === 'string' ? runtime.entry.rootPath.trim() : ''
+    if (rootPath.length === 0) return null
+    let boot
+    try {
+      boot = await runtime.core.bootstrap()
+    } catch (error) {
+      this.structuredLogger?.warn?.('hub', 'seat.workspace_reconcile_read_failed', {
+        projectId: runtime.projectId,
+        code: error?.code ?? null,
+      })
+      return null
+    }
+    const sessionIds = []
+    for (const seat of Object.values(boot.snapshot.seats ?? {})) {
+      if (typeof seat?.sessionId === 'string' && seat.sessionId.length > 0) sessionIds.push(seat.sessionId)
+      for (const entry of Array.isArray(seat?.sessionHistory) ? seat.sessionHistory : []) {
+        if (typeof entry?.sessionId === 'string' && entry.sessionId.length > 0) sessionIds.push(entry.sessionId)
+      }
+    }
+    if (sessionIds.length === 0) return null
+    try {
+      const summary = await this.sessions.reconcileSessionWorkspaces({
+        rootPath,
+        title: runtime.entry.name,
+        sessionIds,
+      })
+      this.logWorkspaceReconciliation(runtime.projectId, summary)
+      return summary
+    } catch (error) {
+      this.structuredLogger?.warn?.('hub', 'seat.workspace_reconcile_failed', {
+        projectId: runtime.projectId,
+        code: error?.code ?? null,
+      })
+      return null
+    }
+  }
+
+  /**
+   * Attach one newly bound member Session when no Workspace accounts it yet;
+   * Sessions already owned by any Workspace are left alone.
+   */
+  async ensureSeatSessionWorkspace(runtime, sessionId) {
+    if (typeof this.sessions.reconcileSessionWorkspaces !== 'function') return null
+    const rootPath = typeof runtime.entry.rootPath === 'string' ? runtime.entry.rootPath.trim() : ''
+    if (rootPath.length === 0 || typeof sessionId !== 'string' || sessionId.length === 0) return null
+    try {
+      const summary = await this.sessions.reconcileSessionWorkspaces({
+        rootPath,
+        title: runtime.entry.name,
+        sessionIds: [sessionId],
+      })
+      this.logWorkspaceReconciliation(runtime.projectId, summary)
+      return summary
+    } catch (error) {
+      this.structuredLogger?.warn?.('hub', 'seat.workspace_bind_failed', {
+        projectId: runtime.projectId,
+        code: error?.code ?? null,
+      })
+      return null
+    }
+  }
+
+  /**
    * Make the cross-project session directory match the seat's current bound
    * session. Older bindings of the same seat are removed; a conflicting or
    * other-project binding is never overwritten.
@@ -887,6 +1011,9 @@ export class ProjectHub {
           code: error?.code ?? null,
         })
       }
+    }
+    if (seat?.state === 'bound' && typeof seat.sessionId === 'string' && seat.sessionId.length > 0) {
+      await this.ensureSeatSessionWorkspace(runtime, seat.sessionId)
     }
     return seat ?? null
   }
@@ -1258,6 +1385,26 @@ export class ProjectHub {
       })
       return []
     }
+  }
+
+  /**
+   * Choose the DSH preset for a new member Session. An explicit caller choice
+   * wins; otherwise the first role in seat order that has a usable same-named
+   * DSH preset (role.id === preset.id) is used. Roles without a match fall back
+   * to the project session policy and finally to DSH's default when null.
+   */
+  async resolveAgentPresetForSeat({ explicit = null, roles = [], policyPreset = null } = {}) {
+    const explicitPreset = typeof explicit === 'string' ? explicit.trim() : ''
+    if (explicitPreset.length > 0) return explicitPreset
+    const presets = await this.agentPresetList()
+    for (const role of Array.isArray(roles) ? roles : []) {
+      if (typeof role !== 'string' || role.length === 0) continue
+      const match = presets.find(preset => preset.id === role && preset.broken === null)
+      if (match !== undefined) return match.id
+    }
+    return typeof policyPreset === 'string' && policyPreset.trim().length > 0
+      ? policyPreset.trim()
+      : null
   }
 
   async bootstrap(options = {}) {
@@ -1786,12 +1933,15 @@ export class ProjectHub {
       const reason = typeof command.payload?.reason === 'string' && command.payload.reason.trim().length > 0
         ? command.payload.reason.trim()
         : 'manual'
-      const metadata = normalizeRotationMetadata(command.payload, seat, boot.snapshot)
-      const request = {}
-      if (typeof runtime.entry.rootPath === 'string' && runtime.entry.rootPath.trim().length > 0) {
-        request.cwd = runtime.entry.rootPath
-      }
-      if (metadata.agentPreset !== null) request.agentPreset = metadata.agentPreset
+      const metadata = normalizeRotationMetadata(command.payload, seat)
+      const location = await this.sessionCreateLocation(runtime)
+      const request = { ...location.request }
+      const agentPreset = await this.resolveAgentPresetForSeat({
+        explicit: metadata.agentPreset,
+        roles: seat.roles,
+        policyPreset: sessionPolicyOf(boot.snapshot.policy).agentPreset,
+      })
+      if (agentPreset !== null) request.agentPreset = agentPreset
       const reservedSessionId = randomUUID()
       const journalEntry = {
         operationId: command.operationId,
@@ -1802,13 +1952,15 @@ export class ProjectHub {
         sessionId: reservedSessionId,
         previousSessionId,
         title: metadata.title,
-        agentPreset: metadata.agentPreset ?? null,
+        agentPreset: agentPreset ?? null,
+        workspaceId: location.workspaceId,
         requestKey: stableStringify({
           seatId,
           expectedSessionId,
           reason,
           title: metadata.title,
-          agentPreset: metadata.agentPreset ?? null,
+          agentPreset: agentPreset ?? null,
+          workspaceId: location.workspaceId,
         }),
         createdAt: this.clock(),
       }
@@ -1911,6 +2063,8 @@ export class ProjectHub {
         seatId,
         previousSessionId,
         sessionId: newSessionId,
+        agentPreset: agentPreset ?? null,
+        workspaceId: location.workspaceId,
       })
       return result
     })
@@ -1964,11 +2118,13 @@ export class ProjectHub {
       const seatId = input.seatId ?? newSeatId()
       assert(boot.snapshot.seats?.[seatId] === undefined, 'duplicate', '席位已存在：' + seatId, { seatId })
       const title = input.title ?? input.label
-      const agentPreset = input.agentPreset ?? sessionPolicyOf(boot.snapshot.policy).agentPreset
-      const request = {}
-      if (typeof runtime.entry.rootPath === 'string' && runtime.entry.rootPath.trim().length > 0) {
-        request.cwd = runtime.entry.rootPath
-      }
+      const agentPreset = await this.resolveAgentPresetForSeat({
+        explicit: input.agentPreset,
+        roles: input.roles,
+        policyPreset: sessionPolicyOf(boot.snapshot.policy).agentPreset,
+      })
+      const location = await this.sessionCreateLocation(runtime)
+      const request = { ...location.request }
       if (agentPreset !== null) request.agentPreset = agentPreset
       const reservedSessionId = randomUUID()
       const journalEntry = {
@@ -1980,6 +2136,7 @@ export class ProjectHub {
         sessionId: reservedSessionId,
         title,
         agentPreset,
+        workspaceId: location.workspaceId,
         requestKey: stableStringify({
           seatId: input.seatId ?? null,
           label: input.label,
@@ -1987,6 +2144,7 @@ export class ProjectHub {
           capacity: input.capacity,
           title,
           agentPreset,
+          workspaceId: location.workspaceId,
         }),
         createdAt: this.clock(),
       }
@@ -2084,6 +2242,8 @@ export class ProjectHub {
         projectId: runtime.projectId,
         seatId,
         sessionId: newSessionId,
+        agentPreset: agentPreset ?? null,
+        workspaceId: location.workspaceId,
       })
       return result
     })
