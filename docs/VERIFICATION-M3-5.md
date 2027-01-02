@@ -71,3 +71,8 @@ M3-5 已完成：单 Host/单 owner 内可创建、切换、隔离运行多个�
 ## 后续复跑（2027-01-02，规模与项目生命周期工作区改动期间）
 
 在规模与项目生命周期（任务 14）工作区改动期间再次运行 `node tests/e2e/m3-5/run.mjs`（隔离 profile `next-m35`、无模型调用，证据生成于 `2027-01-02T04:40:27Z`–`2027-01-02T04:41:17Z`）：**21/21 检查通过**，无 pageerror、无 console error。两个项目独立状态/并行 50 次写入、跨项目会话绑定 409、页头项目选择与新建、390px 选择器、session-work 路由与重启保持均保持通过；本轮新增项目目录自动创建、项目重命名/删除与工作台虚拟滚动，未改变既有项目切换、创建表单与持久化断言。本轮 `pnpm test` 为 254 项通过。
+
+
+## 后续补齐（2027-01-02，任务 15 真实 DSH 缺口验证）
+
+M3-5 当时使用任意 `sessionId` 验证跨项目会话唯一绑定与目录/路由，未用真实 DSH 会话执行 Agent 工具调用；本轮已用 `tests-e2e/real-dsh-gaps/run.mjs` 的两个独立项目场景补齐：每个项目绑定真实执行/评审会话并完成 `matrix_work`/`matrix_review`，工作项、报告、评审结论与 `/core/sessions` 的 `matrixBinding` 均只归属各自项目。详见 [VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)。

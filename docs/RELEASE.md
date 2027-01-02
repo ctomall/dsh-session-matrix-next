@@ -37,7 +37,7 @@ gh release download v<version> --repo ctomall/dsh-session-matrix-next \
 ## 3. 升级（用户侧）
 
 1. 在 DSH 左侧栏打开「会话矩阵 Next」；面板检查最新 `latest.json`。
-2. 若显示“GitHub 上有新版本 vX”，点击“一键升级”；升级由 DSH 插件管理器执行，结果可能为 `applied`（HMR 生效，刷新页面）或 `restart-required`（重启 DSH 后生效）。
+2. 若显示“GitHub 上有新版本 vX”，点击“一键升级”；升级由 DSH 插件管理器执行，结果可能为 `applied`（HMR 生效，刷新页面）或 `restart-required`（重启 DSH 后生效）。M3-6 已验证公开 v0.1.0→v0.1.1 的 `applied` 路径；任务 15 在关闭 `hmr` 插件的隔离 profile 中验证了候选升级的 `restart-required` 路径（重启后新版本、项目/目标与数据保持），见 [VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)。
 3. 核对：面板版本、profile 的 `dependencies["dsh-session-matrix-next"]` 固定 commit、目标/任务与项目数据、`/core/diagnostics` 的 `dataVersion.mode` 与聚合版本。
 4. 更早的 v0.1.0/v0.1.1 面板没有 M3 的 `/projects` 与核心项目数据；只能看到旧“目标与任务”。升级到当前 `main` 后首次启动会按 M3-4 流程处理核心数据版本。
 

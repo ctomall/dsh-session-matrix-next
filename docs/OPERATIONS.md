@@ -123,9 +123,9 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 ## 7. 备份、升级与回滚
 
 - 备份：停止或低峰时复制 `DSH_HOME/sessions` 与 `DSH_HOME/storages`，并记录 DSH/插件版本、项目列表、每项目 revision/lastSeq、策略与暂停状态。
-- 升级：使用 [RELEASE.md](RELEASE.md) 中 M3-6 验证的固定 commit / GitHub Release 流程；启动后检查 `projects`、`diagnostics.dataVersion`、`hub` 目录摘要与异常收件箱。
+- 升级：使用 [RELEASE.md](RELEASE.md) 中 M3-6 验证的固定 commit / GitHub Release 流程；有 HMR 时升级返回 `applied`（刷新页面生效），关闭/不可用 HMR 时真实插件管理器返回 `restart-required`，需按提示重启 DSH 后生效（任务 15 已在关闭 `hmr` 的隔离 profile 中验证重启后版本/数据保持）；启动后检查 `projects`、`diagnostics.dataVersion`、`hub` 目录摘要与异常收件箱。
 - 回滚：插件版本回滚（固定 commit 切换）与数据版本回滚（[DATA-VERSIONING.md](DATA-VERSIONING.md) 的 `data.rollback` / `DSH_HOME` 备份）按 [RELEASE.md](RELEASE.md) 区分处理；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 以及后续席位生命周期新增的 `registry/session-creations` 是辅助目录/日志，旧版本插件忽略它们；回到含这些能力的版本时会按项目席位重新对账，创建日志缺失只影响孤儿清理的自动恢复能力。迁移后仅允许 `timer.reconciled` 与 `budget.sampled` 作为尾部后台/审计事件；项目重命名会提交 `project.updated` 业务事件，会使插件内迁移回滚不可用（需使用 DSH_HOME 备份恢复）；删除项目会移除其 `data-migration/<projectId>` 与备份键，已删除项目不再提供回滚。
-- 恢复后验证：项目列表、项目聚合 revision/lastSeq、策略/暂停、工作项/异常、会话绑定与工具路由。
+- 恢复后验证：项目列表、项目聚合 revision/lastSeq、策略/暂停、工作项/异常、会话绑定与工具路由；真实 DSH 缺口（自动席位、约束负向、唤醒/高水位预算、跨项目工具路由与 `restart-required`）的当前证据见 [VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)。
 
 ## 8. 明确限制
 

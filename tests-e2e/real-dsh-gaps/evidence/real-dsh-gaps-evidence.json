@@ -1,0 +1,426 @@
+{
+  "task": "real-dsh-gaps",
+  "startedAt": "2027-01-02T04:50:24.913Z",
+  "generatedAt": "2027-01-02T04:50:40.081Z",
+  "finishedAt": "2027-01-02T04:50:40.081Z",
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "0.4.0-alpha.1",
+    "platform": "linux",
+    "arch": "x64",
+    "profile": "next-gaps",
+    "bundles": [
+      "@deepseek-ai/dsh-base",
+      "@deepseek-ai/dsh-web-app",
+      "dsh-session-matrix-next"
+    ],
+    "scriptedModel": {
+      "provider": "scripted",
+      "model": "scripted-model",
+      "transport": "openai-completions",
+      "endpoint": "loopback"
+    },
+    "isolation": "temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no tokens or cookies are written to evidence",
+    "command": "node tests-e2e/real-dsh-gaps/run.mjs"
+  },
+  "scenarios": [
+    {
+      "id": "auto-seat",
+      "title": "自动新增真实 DSH 会话并绑定缺失角色席位",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "auto-seat: autoCreateSeats creates and binds a real DSH session for the missing role",
+          "passed": true,
+          "actual": {
+            "seatState": "bound",
+            "sessionIdPresent": true,
+            "distinctFromReviewer": true,
+            "sessionTitle": "自动 · backend",
+            "matrixBinding": "project_1733aeedb933407b8ec4",
+            "reviewerBinding": "project_1733aeedb933407b8ec4"
+          },
+          "expected": {
+            "seatState": "bound",
+            "sessionIdPresent": true,
+            "distinctFromReviewer": true,
+            "sessionTitle": "自动 · backend",
+            "matrixBinding": "project_1733aeedb933407b8ec4",
+            "reviewerBinding": "project_1733aeedb933407b8ec4"
+          }
+        },
+        {
+          "name": "auto-seat: auto-created seat completes the execute and review loop",
+          "passed": true,
+          "actual": {
+            "itemState": "done",
+            "reviewCycles": 1,
+            "reviewerSeatId": true,
+            "autoSeatCount": 1
+          },
+          "expected": {
+            "itemState": "done",
+            "reviewCycles": 1,
+            "reviewerSeatId": true,
+            "autoSeatCount": 1
+          }
+        }
+      ],
+      "data": {
+        "projectId": "project_1733aeedb933407b8ec4",
+        "autoSeatId": "seat_auto_6ee22d7ce7d34e4b9163",
+        "autoSessionId": "5057bf77-9e5a-4279-a897-72b6061c633b",
+        "reviewerSeatId": "seat_073df159ddcc4614b04d",
+        "reviewerSessionId": "d5e259f3-b908-495b-a41b-c3cc47d27c9f",
+        "itemId": "workItem_88324fc3c2a845a187d2"
+      }
+    },
+    {
+      "id": "constraint-negative",
+      "title": "约束缺项负向报告与缺失成果拒绝均经真实 DSH 工具管线并恢复",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "constraint-negative: missing required evidence is rejected by the real matrix_work tool and then recovered",
+          "passed": true,
+          "actual": {
+            "rejectionHasRunId": true,
+            "rejectionMentionsCheck": true,
+            "itemState": "done",
+            "reportChecks": [
+              "scripted-e2e"
+            ],
+            "reportArtifacts": [
+              "e2e/scripted-evidence.md"
+            ],
+            "executeRunCount": 1,
+            "constraintSnapshotIncludes": true
+          },
+          "expected": {
+            "rejectionHasRunId": true,
+            "rejectionMentionsCheck": true,
+            "itemState": "done",
+            "reportChecks": [
+              "scripted-e2e"
+            ],
+            "reportArtifacts": [
+              "e2e/scripted-evidence.md"
+            ],
+            "executeRunCount": 1,
+            "constraintSnapshotIncludes": true
+          }
+        },
+        {
+          "name": "constraint-negative: a required artifact missing from disk is rejected by the Host and succeeds after it appears",
+          "passed": true,
+          "actual": {
+            "rejectionMentionsArtifact": true,
+            "artifactRejectionRunId": true,
+            "itemState": "done",
+            "reportArtifactSha": true,
+            "reportCheckNames": [
+              "scripted-e2e"
+            ],
+            "constraintSnapshotIncludes": true,
+            "taskCount": 2
+          },
+          "expected": {
+            "rejectionMentionsArtifact": true,
+            "artifactRejectionRunId": true,
+            "itemState": "done",
+            "reportArtifactSha": true,
+            "reportCheckNames": [
+              "scripted-e2e"
+            ],
+            "constraintSnapshotIncludes": true,
+            "taskCount": 2
+          }
+        }
+      ],
+      "data": {
+        "projectA": {
+          "id": "project_f09da4f893e64259b7fa",
+          "itemId": "workItem_26ca7e60876c48038d99",
+          "executeRunId": "run_6f8666f983da4ddcabb2",
+          "reviewSeatId": "seat_56fb134698774b528bb3",
+          "execSeatId": "seat_a21c621e881548fa898a"
+        },
+        "projectB": {
+          "id": "project_31ed52ce408a4c0db89d",
+          "itemId": "workItem_3307cb790ba14fb5a5f5",
+          "executeRunId": "run_2c2e673e72fc414aaaa5",
+          "reviewSeatId": "seat_869121562c7b4db48f05",
+          "execSeatId": "seat_69496d392f5e4d93965e"
+        },
+        "rejections": [
+          {
+            "runId": "run_6f8666f983da4ddcabb2",
+            "callId": "call_8",
+            "text": "Error: 完成汇报缺少约束「必须汇报验证成果」要求的检查项：scripted-e2e"
+          },
+          {
+            "runId": "run_2c2e673e72fc414aaaa5",
+            "callId": "call_15",
+            "text": "Error: 约束要求的成果文件不存在：e2e/*.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "budget-wakeup",
+      "title": "真实 DSH 下唤醒预算耗尽自动暂停并打开预算异常",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "budget-wakeup: wakeup budget exhaustion pauses the real project and opens a budget exception",
+          "passed": true,
+          "actual": true,
+          "expected": true
+        },
+        {
+          "name": "budget-wakeup: wakeup budget pause keeps the in-flight work item and its exception instead of dropping it",
+          "passed": true,
+          "actual": true,
+          "expected": true
+        }
+      ],
+      "data": {
+        "projectId": "project_091902ca5b8e474c9e22",
+        "execSeatId": "seat_1b74ea7d4964426bbea9",
+        "itemId": "workItem_aa20ad246a0349f7962e",
+        "wakeups": 1,
+        "exceptionId": "exception_8c1b2e4411434f94bd62"
+      }
+    },
+    {
+      "id": "budget-high-water",
+      "title": "真实 DSH 下上下文高水位触发预算异常并暂停项目",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "budget-high-water: real DSH context pressure crosses the 1% budget threshold and pauses the project",
+          "passed": true,
+          "actual": true,
+          "expected": true
+        },
+        {
+          "name": "budget-high-water: high-water usage is recorded in the projection budget counters",
+          "passed": true,
+          "actual": true,
+          "expected": true
+        }
+      ],
+      "data": {
+        "projectId": "project_d343c3c63d854266b94e",
+        "execSeatId": "seat_3b503b8d150d4c45be8f",
+        "itemId": "workItem_9e53b4b9fb4d46aca4fd",
+        "pressureTokens": 2000,
+        "contextWindow": 128000,
+        "exceptionId": "exception_04835442c5614b08bfbc"
+      }
+    },
+    {
+      "id": "tool-routing",
+      "title": "两个项目中的真实 DSH 会话按绑定路由执行矩阵工具并完成",
+      "result": "pass",
+      "checks": [
+        {
+          "name": "tool-routing: two real DSH sessions in separate projects execute matrix_work and matrix_review against their own project",
+          "passed": true,
+          "actual": {
+            "projects": [
+              {
+                "projectId": "project_53647ee4bc984126a0b0",
+                "itemState": "done",
+                "reviewCycles": 1,
+                "reportStatus": "done",
+                "verdict": "pass",
+                "runCount": 2,
+                "allBindingsOwnProject": true,
+                "otherProjectItemPresent": false
+              },
+              {
+                "projectId": "project_0430f8c38b9541239ab4",
+                "itemState": "done",
+                "reviewCycles": 1,
+                "reportStatus": "done",
+                "verdict": "pass",
+                "runCount": 2,
+                "allBindingsOwnProject": true,
+                "otherProjectItemPresent": false
+              }
+            ]
+          },
+          "expected": {
+            "projects": [
+              {
+                "projectId": "project_53647ee4bc984126a0b0",
+                "itemState": "done",
+                "reviewCycles": 1,
+                "reportStatus": "done",
+                "verdict": "pass",
+                "runCount": 2,
+                "allBindingsOwnProject": true,
+                "otherProjectItemPresent": false
+              },
+              {
+                "projectId": "project_0430f8c38b9541239ab4",
+                "itemState": "done",
+                "reviewCycles": 1,
+                "reportStatus": "done",
+                "verdict": "pass",
+                "runCount": 2,
+                "allBindingsOwnProject": true,
+                "otherProjectItemPresent": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "tool-routing: session directory bindings map every real session to exactly its owning project and seat",
+          "passed": true,
+          "actual": {
+            "bindings": [
+              {
+                "projectId": "project_53647ee4bc984126a0b0",
+                "sessions": [
+                  {
+                    "seatId": "seat_676e199f15dc4a68aa45",
+                    "sessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
+                    "binding": "project_53647ee4bc984126a0b0"
+                  },
+                  {
+                    "seatId": "seat_f64fb8c299404224b728",
+                    "sessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
+                    "binding": "project_53647ee4bc984126a0b0"
+                  }
+                ]
+              },
+              {
+                "projectId": "project_0430f8c38b9541239ab4",
+                "sessions": [
+                  {
+                    "seatId": "seat_5e2c291814a34fa5b8a5",
+                    "sessionId": "60985eca-a596-4163-98b8-f5389721d069",
+                    "binding": "project_0430f8c38b9541239ab4"
+                  },
+                  {
+                    "seatId": "seat_10363f6f73194fa7ae90",
+                    "sessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
+                    "binding": "project_0430f8c38b9541239ab4"
+                  }
+                ]
+              }
+            ]
+          },
+          "expected": {
+            "bindings": [
+              {
+                "projectId": "project_53647ee4bc984126a0b0",
+                "sessions": [
+                  {
+                    "seatId": "seat_676e199f15dc4a68aa45",
+                    "sessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
+                    "binding": "project_53647ee4bc984126a0b0"
+                  },
+                  {
+                    "seatId": "seat_f64fb8c299404224b728",
+                    "sessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
+                    "binding": "project_53647ee4bc984126a0b0"
+                  }
+                ]
+              },
+              {
+                "projectId": "project_0430f8c38b9541239ab4",
+                "sessions": [
+                  {
+                    "seatId": "seat_5e2c291814a34fa5b8a5",
+                    "sessionId": "60985eca-a596-4163-98b8-f5389721d069",
+                    "binding": "project_0430f8c38b9541239ab4"
+                  },
+                  {
+                    "seatId": "seat_10363f6f73194fa7ae90",
+                    "sessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
+                    "binding": "project_0430f8c38b9541239ab4"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "data": {
+        "projects": [
+          {
+            "projectId": "project_53647ee4bc984126a0b0",
+            "itemId": "workItem_f37cbeb552c74e8aac12",
+            "itemState": "done",
+            "reviewCycles": 1,
+            "execSeatId": "seat_676e199f15dc4a68aa45",
+            "reviewSeatId": "seat_f64fb8c299404224b728",
+            "execSessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
+            "reviewSessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
+            "executeRunId": "run_fcc86179e20642cca8a2",
+            "reviewRunId": "reviewRun_1578f878aa4e41baad23",
+            "reportStatus": "done",
+            "verdict": "pass",
+            "runCount": 2,
+            "bindings": [
+              {
+                "seatId": "seat_676e199f15dc4a68aa45",
+                "sessionId": "c1f29e35-1004-4816-a67a-60fec6c74a80",
+                "binding": "project_53647ee4bc984126a0b0",
+                "projectId": "project_53647ee4bc984126a0b0"
+              },
+              {
+                "seatId": "seat_f64fb8c299404224b728",
+                "sessionId": "7991fee1-f479-4285-adae-e4bc1f320b01",
+                "binding": "project_53647ee4bc984126a0b0",
+                "projectId": "project_53647ee4bc984126a0b0"
+              }
+            ],
+            "otherProjectItemPresent": false,
+            "allBindingsOwnProject": true
+          },
+          {
+            "projectId": "project_0430f8c38b9541239ab4",
+            "itemId": "workItem_78bc1bc25f1043dd911e",
+            "itemState": "done",
+            "reviewCycles": 1,
+            "execSeatId": "seat_5e2c291814a34fa5b8a5",
+            "reviewSeatId": "seat_10363f6f73194fa7ae90",
+            "execSessionId": "60985eca-a596-4163-98b8-f5389721d069",
+            "reviewSessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
+            "executeRunId": "run_0f41a331228948f29ddb",
+            "reviewRunId": "reviewRun_ea0e8c352ae24396b488",
+            "reportStatus": "done",
+            "verdict": "pass",
+            "runCount": 2,
+            "bindings": [
+              {
+                "seatId": "seat_5e2c291814a34fa5b8a5",
+                "sessionId": "60985eca-a596-4163-98b8-f5389721d069",
+                "binding": "project_0430f8c38b9541239ab4",
+                "projectId": "project_0430f8c38b9541239ab4"
+              },
+              {
+                "seatId": "seat_10363f6f73194fa7ae90",
+                "sessionId": "fb23aa0e-be7e-4cf3-9fc0-5f9a68a6572d",
+                "binding": "project_0430f8c38b9541239ab4",
+                "projectId": "project_0430f8c38b9541239ab4"
+              }
+            ],
+            "otherProjectItemPresent": false,
+            "allBindingsOwnProject": true
+          }
+        ]
+      }
+    }
+  ],
+  "summary": {
+    "total": 10,
+    "passed": 10,
+    "failed": 0,
+    "scenarios": 5
+  }
+}

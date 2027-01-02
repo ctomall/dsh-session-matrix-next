@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
 import net from 'node:net'
@@ -189,6 +189,15 @@ function prepareProfile() {
     env: { ...process.env, DSH_HOME: homeDir },
   })
   return installFromGithub(V010)
+}
+
+function disableHmr() {
+  const patchPath = join(homeDir, 'profiles', PROFILE, 'cordis.patch.yml')
+  const existing = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
+  writeFileSync(
+    patchPath,
+    existing + (existing.length > 0 && !existing.endsWith('\n') ? '\n' : '') + '- id: hmr\n  disabled: true\n',
+  )
 }
 
 function createCandidateCommit() {
@@ -781,6 +790,9 @@ async function main() {
   await stopDsh()
 
   // Stage 3: current main -> candidate version bump via local manifest and real GitHub commit.
+  // This stage starts DSH with the hmr plugin disabled so the real plugin manager
+  // exercises the restart-required update branch instead of live HMR application.
+  disableHmr()
   await startManifestServer(manifest)
   evidence.manifestUrl = manifestUrl
   ;({ token } = await startDsh({ SESSION_MATRIX_NEXT_UPDATE_URL: manifestUrl }))
@@ -823,6 +835,8 @@ async function main() {
       await waitForPluginVersion(api, CANDIDATE_VERSION)
     }
   }
+  check('无 HMR 的 profile 下候选升级返回 restart-required 并在重启后生效', uiResult.status === 'restart-required'
+    && uiResult.lastUpdate?.status === 'restart-required', uiResult)
   const bootCandidate = await api.request('/core/bootstrap', { projectId })
   const projectsCandidate = await api.request('/projects')
   const diagnosticsCandidate = await api.request('/core/diagnostics')

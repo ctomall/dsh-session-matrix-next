@@ -138,3 +138,8 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - [tests/adapters.test.mjs](../tests/adapters.test.mjs)
 - [UI 动效与 unslop 记录](UI-MOTION.md)
 - [M2-1 验证记录](VERIFICATION-M2-1.md)
+
+
+## 后续补齐（2027-01-02，任务 15 真实 DSH 缺口验证）
+
+真实 DSH 唤醒预算与上下文高水位此前只由 `tests/budget-flow.test.mjs` 覆盖，本轮已用 `tests-e2e/real-dsh-gaps/run.mjs` 补齐：项目每日唤醒上限设为 1 时，真实 `run.delivered` 计入唤醒后项目自动暂停并打开 `budget` 异常；脚本化模型上报 usage `prompt_tokens=2000`、`contextWindow=128000`，真实预算采样记录 `pressureTokens=2000` 并达到 1% 上下文高水位后自动暂停、打开预算异常。详见 [VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)。

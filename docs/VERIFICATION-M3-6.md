@@ -123,3 +123,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`。
 ## 后续复跑（2027-01-01，席位生命周期工作区改动期间）
 
 在 M3-6 脚本固定安装的当前 `main` 基线 `b0903a1bbacf2b40e1aeffa9de2300b3857fd043`（不含随后工作区的席位生命周期改动）上再次运行 `node tests-e2e/m3-6/run.mjs`：候选 commit 为 `758d47e6b59691ab397c53dbab43979de172e243`，项目 ID 为 `project_d0b354274445407296b7`；**22/22 检查通过**，pageerror 为 0。浏览器 console 记录到 1 次 `Failed to load resource: the server responded with a status of 404 (Not Found)`，证据的 `expectedConsoleNote` 已注明插件替换/回滚期间路由可能短暂移除；该 404 出现在旧版本面板切换阶段，检查项均通过，不是功能失败。公开 Release/tag 仍只有 `v0.1.0`、`v0.1.1`；生产 profile 未改动；候选分支与 worktree 已清理。席位生命周期改动提交后的发布链路由后续发布任务复跑。
+
+## 后续复跑（2027-01-02，规模与项目生命周期/真实 DSH 缺口验证工作区改动期间）
+
+在任务 15（真实 DSH 验证补齐）工作区改动期间再次运行 `node tests-e2e/m3-6/run.mjs --out /tmp/smn-m3-6-gaps.json`（隔离 profile `next-m36` + Chromium，证据生成于 `2027-01-02T04:51:13Z`–`2027-01-02T04:53:11Z`）：**23/23 检查通过**，0 pageerror、0 console error。脚本新增 `disableHmr()`，在候选版本升级阶段（Stage 3）向隔离 profile 的 `cordis.patch.yml` 追加 `hmr disabled: true`：真实插件管理器的候选升级（临时 commit `ec899c7b05b29298b8863b92a0249980efaa6f47`、版本 `0.1.2-m36.1`，项目 `project_e95f65c1fc414013b574`）由真实面板“一键升级”触发并返回 `updateToCandidate.status = restart-required`、`lastUpdate.status = restart-required`、`error = null`；脚本停止并重启 DSH 后重连 Owner API，确认候选版本、固定 profile 依赖、项目/目标/旧目标与任务、聚合 v3 保持，随后回滚到公开 v0.1.1、重装当前 main 与发布 dry-run 仍全部通过。公开 v0.1.0→v0.1.1 升级仍验证 HMR `applied` 分支，因此两种更新结果均有真实证据。该轮公开 Release 仍只有 v0.1.0/v0.1.1，生产 profile 未改动，临时候选分支与 worktree 已清理；`pnpm test` 为 254 项通过。

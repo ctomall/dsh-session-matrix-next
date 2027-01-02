@@ -122,3 +122,8 @@ Host 在提交 done 报告前按项目 `rootPath` 或会话工作目录解析项
 - [tests/outbox-worker.test.mjs](../tests/outbox-worker.test.mjs)
 - [UI 动效与 unslop 记录](UI-MOTION.md)
 - [M2-2 验证记录](VERIFICATION-M2-2.md)
+
+
+## 后续补齐（2027-01-02，任务 15 真实 DSH 缺口验证）
+
+真实 DSH 此前未执行 `require` 约束的负向报告与缺失成果拒绝，本轮已用 `tests-e2e/real-dsh-gaps/run.mjs` 补齐：真实 `matrix_work report` 缺少必填检查项时被拒（`constraint_report_incomplete`）并重试成功；必填成果文件不在磁盘时 Host 拒绝（`constraint_artifact_missing`），文件出现后重试成功并持久化 `sha256`/`size`。详见 [VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)。

@@ -17,6 +17,9 @@ const state = {
   lastDecision: null,
   workOrders: [],
   errors: [],
+  promptTokens: 120,
+  negativeReportRemaining: 0,
+  rejectedReports: [],
 }
 
 function log(entry) {
@@ -101,6 +104,24 @@ function toolResultsIn(messages) {
   return results
 }
 
+function reportRejectionsIn(messages) {
+  const calls = toolCallsIn(messages)
+  const results = toolResultsIn(messages)
+  const rejected = []
+  for (const call of calls) {
+    if (call.name !== 'matrix_work' || call.args?.action !== 'report') continue
+    const result = results.get(call.id)
+    if (typeof result !== 'string') continue
+    if (isSuccessfulToolResult(result, call.args?.runId)) continue
+    rejected.push({
+      runId: typeof call.args?.runId === 'string' ? call.args.runId : null,
+      callId: call.id,
+      text: result.slice(0, 800),
+    })
+  }
+  return rejected
+}
+
 function isSuccessfulToolResult(text, runId) {
   if (typeof text !== 'string') return false
   if (!text.includes(runId)) return false
@@ -179,6 +200,8 @@ function decisionFor(body) {
       workOrder,
     }
   }
+  const omitEvidence = state.negativeReportRemaining > 0
+  if (omitEvidence) state.negativeReportRemaining -= 1
   return {
     kind: 'tool',
     final: true,
@@ -188,12 +211,10 @@ function decisionFor(body) {
       runId: workOrder.runId,
       status: 'done',
       summary: 'Scripted model completed: ' + (workOrder.title ?? workOrder.workItemId ?? workOrder.runId),
-      artifacts: [
-        { path: 'e2e/scripted-evidence.md', description: 'deterministic scripted model output' },
-      ],
-      checks: [
-        { name: 'scripted-e2e', status: 'pass', detail: 'model-driven tool call through real DSH' },
-      ],
+      artifacts: [{ path: 'e2e/scripted-evidence.md', description: 'deterministic scripted model output' }],
+      checks: omitEvidence
+        ? [{ name: 'scripted-other', status: 'pass', detail: 'negative report missing the required check name' }]
+        : [{ name: 'scripted-e2e', status: 'pass', detail: 'model-driven tool call through real DSH' }],
     },
     workOrder,
   }
@@ -216,7 +237,11 @@ function usageChunk(id, model, created) {
     created,
     model,
     choices: [],
-    usage: { prompt_tokens: 120, completion_tokens: 24, total_tokens: 144 },
+    usage: {
+      prompt_tokens: state.promptTokens,
+      completion_tokens: 24,
+      total_tokens: state.promptTokens + 24,
+    },
   }
 }
 
@@ -285,6 +310,11 @@ async function handleChat(req, res, body) {
   sequence += 1
   state.requests += 1
   const messages = Array.isArray(body?.messages) ? body.messages : []
+  for (const rejection of reportRejectionsIn(messages)) {
+    if (!state.rejectedReports.some(item => item.callId === rejection.callId)) {
+      state.rejectedReports.push(rejection)
+    }
+  }
   const workOrder = findLatestWorkOrder(messages)
   const decision = decisionFor(body)
   const model = typeof body?.model === 'string' ? body.model : 'scripted-model'
@@ -377,7 +407,11 @@ async function handleChat(req, res, body) {
         message,
         finish_reason: decision.kind === 'tool' ? 'tool_calls' : 'stop',
       }],
-      usage: { prompt_tokens: 120, completion_tokens: 24, total_tokens: 144 },
+      usage: {
+        prompt_tokens: state.promptTokens,
+        completion_tokens: 24,
+        total_tokens: state.promptTokens + 24,
+      },
     }
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify(bodyOut))
@@ -402,6 +436,13 @@ const server = http.createServer(async (req, res) => {
       const raw = await readBody(req)
       const input = raw ? JSON.parse(raw) : {}
       if (typeof input.mode === 'string') state.mode = input.mode
+      if (Number.isSafeInteger(input.promptTokens) && input.promptTokens > 0) {
+        state.promptTokens = input.promptTokens
+      }
+      if (Number.isSafeInteger(input.negativeReportRemaining) && input.negativeReportRemaining >= 0) {
+        state.negativeReportRemaining = input.negativeReportRemaining
+      }
+      if (input.resetRejections === true) state.rejectedReports = []
       if (input.resetHold === true) {
         state.holdUsed = false
         state.held = null
@@ -411,6 +452,9 @@ const server = http.createServer(async (req, res) => {
         state.workOrders = []
         state.errors = []
         state.lastDecision = null
+        state.promptTokens = 120
+        state.negativeReportRemaining = 0
+        state.rejectedReports = []
       }
       log({ event: 'control', input, state: { mode: state.mode, holdUsed: state.holdUsed, held: state.held } })
       res.writeHead(200, { 'content-type': 'application/json' })
