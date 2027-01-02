@@ -1,6 +1,6 @@
 # 发布、升级与回滚手册（M3-6）
 
-本手册记录 `dsh-session-matrix-next` 的公开 Release 发布流程、固定 commit 升级/回滚流程，以及在**不创建 Release** 时如何演练候选版本。M3-6 的历史演练遵守“不创建新 Release、不改动生产 profile”的约束，发布部分为 dry-run；任务 16 已获明确授权，正式发布 **v0.2.0**（发布 commit `3580ef3…`）并将生产 profile 通过真实 OTA 更新到该 commit，随后发布 v0.2.1（`13c033c…`）修复页面布局、v0.2.2（`5f5d744…`）新增会话输入区快速创建任务、v0.2.3（`e4c5bcd…`）修复成员会话工作区与角色预设，公开最新版本现为 **v0.2.3**（见 [VERIFICATION-RELEASE-V0.2.2.md](VERIFICATION-RELEASE-V0.2.2.md)、[VERIFICATION-RELEASE-V0.2.3.md](VERIFICATION-RELEASE-V0.2.3.md)；历史见 [VERIFICATION-RELEASE-V0.2.0.md](VERIFICATION-RELEASE-V0.2.0.md)、[VERIFICATION-UI-SCROLL-V0.2.1.md](VERIFICATION-UI-SCROLL-V0.2.1.md)）。
+本手册记录 `dsh-session-matrix-next` 的公开 Release 发布流程、固定 commit 升级/回滚流程，以及在**不创建 Release** 时如何演练候选版本。M3-6 的历史演练遵守“不创建新 Release、不改动生产 profile”的约束，发布部分为 dry-run；任务 16 已获明确授权，正式发布 **v0.2.0**（发布 commit `3580ef3…`）并将生产 profile 通过真实 OTA 更新到该 commit，随后发布 v0.2.1（`13c033c…`）修复页面布局、v0.2.2（`5f5d744…`）新增会话输入区快速创建任务、v0.2.3（`e4c5bcd…`）修复成员会话工作区与角色预设、v0.2.4（`9c9569e…`）新增项目约束文件读取/在线编辑与内置角色中文显示，公开最新版本现为 **v0.2.4**（见 [VERIFICATION-RELEASE-V0.2.2.md](VERIFICATION-RELEASE-V0.2.2.md)、[VERIFICATION-RELEASE-V0.2.3.md](VERIFICATION-RELEASE-V0.2.3.md)、[VERIFICATION-RELEASE-V0.2.4.md](VERIFICATION-RELEASE-V0.2.4.md)；历史见 [VERIFICATION-RELEASE-V0.2.0.md](VERIFICATION-RELEASE-V0.2.0.md)、[VERIFICATION-UI-SCROLL-V0.2.1.md](VERIFICATION-UI-SCROLL-V0.2.1.md)）。
 
 ## 1. 版本与更新机制
 

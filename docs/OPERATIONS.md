@@ -138,7 +138,7 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - **权限与错误。** 文件必须位于项目目录内且为普通文件；符号链接、目录、不可读文件返回 `constraint_file_symlink`/`constraint_file_not_file`/`constraint_file_unreadable`，文件只读返回 `constraint_file_read_only`（可读取导入但不可在线保存），项目聚合只读时为 `read_only`。标记/JSON 问题为 `constraint_file_malformed`。上述错误均保留当前聚合；`constraint_file_unavailable` 映射 HTTP 503，写失败/回滚失败映射 500。
 - **运维操作。** 需要手工合并约束时，停止插件对该项目的写入，直接编辑 `AGENTS.md` 受管段（保留 begin/end 标记，避免重复/不完整标记），再在“项目规约”面板刷新或调用 `GET /core/constraints-file?refresh=1` 触发同步；也可关闭文件同步选项后使用聚合命令。恢复文件时不要删除其他正文或用非 UTF-8 编码。面板显示 `已同步 / 尚未配置约束块 / 未找到 / 同步失败 / 只读 / 不可用`，错误详情在状态行与 API 中返回。
 - **限制。** 仅支持根 `AGENTS.md` 的 JSON 块，不支持 YAML、多块合并或自然语言规则自动转换；没有持久化的“一次性导出”标记，文件缺失且聚合仍有约束时会导出恢复；未打开面板时仍依赖进程内文件监听；约束数量受 50 条上限限制。
-- **状态。** 该功能在 `main` 上未发布；验证见 [VERIFICATION-CONSTRAINTS-FILE.md](VERIFICATION-CONSTRAINTS-FILE.md)。当前版本仍为 0.2.3，未创建新 Release，生产 profile 未改动。
+- **状态。** 已随 v0.2.4 发布，生产 profile 已通过面板真实 OTA 更新；验证见 [VERIFICATION-CONSTRAINTS-FILE.md](VERIFICATION-CONSTRAINTS-FILE.md) 与 [VERIFICATION-RELEASE-V0.2.4.md](VERIFICATION-RELEASE-V0.2.4.md)。生产项目现有 `AGENTS.md` 无受管块，面板显示 `block_missing` 且 0 条约束；插件未改写该文件。
 
 ## 9. 明确限制
 
@@ -147,7 +147,8 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - 任一项目聚合打不开时 Hub 会整体启动失败，未实现单项目降级运行；运维必须通过备份恢复而不删除其他项目数据。
 - 项目注册表与会话目录的新版本格式目前是启动即失败（`schema_too_new`），未实现像项目聚合那样的只读加载。
 - 通知渠道（通用 webhook / 可选 DSH IM / 浏览器桌面通知）为全局共享，webhook 默认关闭，失败在内存队列内按指数退避重试（退出即丢弃）；结构化日志按大小轮转但不压缩；指标每 15 秒写辅助键，崩溃最多丢一个周期。
-- 项目约束文件（main，未发布）：仅根目录 `AGENTS.md` 的受管 JSON 块，不读取子目录文件、不支持 YAML 或多块合并；文件存在但无受管块时不自动插入；外部同步依赖文件监听与面板规则视图 4 秒轮询；未打开面板或进程退出期间不监听。文件缺失且聚合仍有约束时会导出恢复；没有持久化的一次性导出标记；如果聚合中存在带哈希的 `AGENTS.md` 自引用 `guideline`，自动重建会被阻止并返回 `constraint_file_self_reference`，可在原文编辑器清空/重算哈希后保存。文件只读/符号链接/目录/不可读时拒绝在线编辑。未创建新 Release，生产 profile 未改动。
+- 项目约束文件（v0.2.4）：仅根目录 `AGENTS.md` 的受管 JSON 块，不读取子目录文件、不支持 YAML 或多块合并；文件存在但无受管块时不自动插入；外部同步依赖文件监听与面板规则视图 4 秒轮询；未打开面板或进程退出期间不监听。文件缺失且聚合仍有约束时会导出恢复；没有持久化的一次性导出标记；如果聚合中存在带哈希的 `AGENTS.md` 自引用 `guideline`，自动重建会被阻止并返回 `constraint_file_self_reference`，可在原文编辑器清空/重算哈希后保存。文件只读/符号链接/目录/不可读时拒绝在线编辑。已随 v0.2.4 发布并通过生产 OTA 更新；生产项目现有 `AGENTS.md` 无受管块，面板显示 `block_missing` 且未改写文件。
+- 角色中文显示（v0.2.4）：内置角色在界面显示中文，角色 ID、能力名称、API/存储值和 DSH 角色同名预设匹配仍使用英文内部标识；自定义角色若仍使用英文 ID 则显示英文 ID，不支持独立的中文显示名称。
 - M3-5 真实验证使用任意会话 ID 验证跨项目唯一绑定与目录/路由，Agent 工具路由由单测夹具覆盖；未用真实 DSH 会话执行工具调用，会话内“工作”视图的多项目选择未做浏览器点击验证。
 - SLA 二次升级每个运行只升级一次，owner 选择“继续等待”后不再重复提醒；策略变更只影响之后的催办/升级；首次读取会话状态失败时不催办、不判失败，也不安排二次检查。
 - claim 为拉取模式，不自动向空闲席位发送领取通知或唤醒提示；领取租约只释放未开始且会话空闲或未投递的 Run，活动/等待审批会话不释放；未创建新 Release，生产 profile 未改动。
