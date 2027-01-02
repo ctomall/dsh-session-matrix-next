@@ -238,6 +238,7 @@ export class ProjectHub {
     onRuntimeOpened = null,
     onRuntimeClosed = null,
     listAgentPresets = null,
+    constraintFileSync = false,
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
       throw new TypeError('ProjectHub 需要 DSH storageDomain 服务。')
@@ -263,6 +264,9 @@ export class ProjectHub {
     if (listAgentPresets !== null && typeof listAgentPresets !== 'function') {
       throw new TypeError('listAgentPresets 必须是函数或 null。')
     }
+    if (typeof constraintFileSync !== 'boolean') {
+      throw new TypeError('constraintFileSync 必须是布尔值。')
+    }
     this.storageDomain = storageDomain
     this.sessions = sessions
     this.defaultProjectId = projectId
@@ -279,6 +283,7 @@ export class ProjectHub {
     this.onRuntimeOpened = onRuntimeOpened
     this.onRuntimeClosed = onRuntimeClosed
     this.listAgentPresets = listAgentPresets
+    this.constraintFileSync = constraintFileSync
 
     this.storageHandle = null
     this.storage = null
@@ -505,6 +510,7 @@ export class ProjectHub {
       maxPendingCommands: this.maxPendingCommands,
       globalRateLimiter: this.globalRateLimiter,
       pluginVersion: this.pluginVersion,
+      constraintFileSync: this.constraintFileSync,
     })
     await core.open()
     const meta = core.projectMeta()
@@ -1414,7 +1420,22 @@ export class ProjectHub {
     const runtime = this.getRuntime(projectId)
     const data = await runtime.core.bootstrap(rest)
     const presets = await this.agentPresetList()
-    return { ...data, agentPresets: presets }
+    const constraintsFile = await runtime.core.constraintsFileSnapshot()
+    return { ...data, agentPresets: presets, constraintsFile }
+  }
+
+  async constraintsFileSnapshot(options = {}) {
+    assert(this.storage !== null, 'core_unavailable', '项目 Hub 尚未打开。')
+    assert(
+      options !== null && typeof options === 'object' && !Array.isArray(options),
+      'invalid_command',
+      '约束文件读取参数必须是对象。',
+    )
+    const runtime = this.getRuntime(options.projectId)
+    return runtime.core.constraintsFileSnapshot({
+      includeBlock: options.includeBlock === true,
+      refresh: options.refresh === true,
+    })
   }
 
   /**

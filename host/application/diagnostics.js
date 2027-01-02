@@ -6,6 +6,7 @@ const EVENT_TITLES = Object.freeze({
   'constraint.created': '约束已添加',
   'constraint.updated': '约束已更新',
   'constraint.deleted': '约束已删除',
+  'constraints.replaced': '项目约束已更新',
   'project.paused': '自动推进已暂停',
   'project.resumed': '自动推进已恢复',
   'policy.updated': '调度策略已更新',
@@ -208,6 +209,10 @@ function summarizeEvent(snapshot, event) {
     }
     case 'constraint.deleted':
       return asText(payload.id) ? '约束 ' + asText(payload.id) : '项目约束'
+    case 'constraints.replaced': {
+      const count = Array.isArray(payload.constraints) ? payload.constraints.length : 0
+      return '共 ' + count + ' 条约束'
+    }
     case 'policy.updated':
       return '调度、评审、重试、SLA、预算或门禁策略已更新'
     case 'objective.created':

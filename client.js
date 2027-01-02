@@ -439,6 +439,58 @@ window.__ModuleLoader__.load({
       return constraint.docRef?.path ? '文档 ' + constraint.docRef.path : '随工作单提示'
     }
 
+    const CONSTRAINT_FILE_FORMAT = 'session-matrix-constraints/1'
+
+    function constraintFileJsonText(constraints) {
+      return JSON.stringify({
+        format: CONSTRAINT_FILE_FORMAT,
+        constraints: Array.isArray(constraints) ? constraints : [],
+      }, null, 2)
+    }
+
+    function parseConstraintFileText(text) {
+      let parsed
+      try {
+        parsed = JSON.parse(String(text))
+      } catch (error) {
+        return { ok: false, error: 'JSON 解析失败：' + (error?.message ?? String(error)) }
+      }
+      let constraints
+      if (Array.isArray(parsed)) {
+        constraints = parsed
+      } else if (parsed !== null && typeof parsed === 'object') {
+        const unknown = Object.keys(parsed).filter(key => key !== 'format' && key !== 'constraints')
+        if (unknown.length > 0) return { ok: false, error: '顶层包含不支持的字段：' + unknown.join(', ') }
+        if (parsed.format !== undefined && parsed.format !== CONSTRAINT_FILE_FORMAT) {
+          return { ok: false, error: 'format 必须是 ' + CONSTRAINT_FILE_FORMAT + '。' }
+        }
+        if (!Array.isArray(parsed.constraints)) {
+          return { ok: false, error: 'constraints 必须是数组。' }
+        }
+        constraints = parsed.constraints
+      } else {
+        return { ok: false, error: 'JSON 顶层必须是对象。' }
+      }
+      return { ok: true, constraints }
+    }
+
+    function constraintFileStatusText(file) {
+      if (!file || typeof file !== 'object') return '约束保存在项目聚合中'
+      if (file.enabled === false) return '约束文件同步未启用'
+      if (file.status === 'synced') return '已同步' + (file.readOnly ? ' · 文件只读' : '')
+      if (file.status === 'file_missing') return '未找到；保存约束时会创建'
+      if (file.status === 'block_missing') return '尚未配置约束块；保存约束时会写入'
+      if (file.status === 'read_only') return '项目数据为只读模式，无法保存约束'
+      if (file.status === 'unavailable') {
+        return '不可用' + (file.error?.message ? '：' + file.error.message : '')
+      }
+      if (file.status === 'error') {
+        return '同步失败' + (file.error?.message ? '：' + file.error.message : '')
+      }
+      if (file.status === 'pending') return '正在读取…'
+      return file.status ?? '状态未知'
+    }
+
     function formatBudgetNumber(value) {
       const number = Number(value)
       if (!Number.isFinite(number)) return String(value ?? '—')
@@ -1525,6 +1577,20 @@ window.__ModuleLoader__.load({
       .smn-constraint-preview-title { color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 1.5; }
       .smn-constraint-preview .smn-constraint-meta { margin-top: 3px; }
       .smn-constraint-preview-doc { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-constraint-file-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 1.5; }
+      .smn-constraint-file-path { color: var(--dsw-alias-label-primary); font-weight: 500; white-space: nowrap; }
+      .smn-constraint-file-state { min-width: 0; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+      .smn-constraint-file-state[data-tone="ok"] { color: var(--dsw-alias-state-success-primary); }
+      .smn-constraint-file-state[data-tone="warn"] { color: var(--dsw-alias-state-warn-primary); }
+      .smn-constraint-file-state[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+      .smn-constraint-raw-form { position: fixed; z-index: 91; top: 0; right: 0; width: min(620px, 100%); height: 100%; margin: 0; padding: 0 16px 16px; overflow-y: auto; border-left: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); box-shadow: -10px 0 28px rgba(0, 0, 0, .2); }
+      .smn-constraint-raw-form .smn-v3-drawer-head { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: 16px; background: var(--dsw-alias-bg-base); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .smn-constraint-raw-form .smn-policy-fields { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+      .smn-constraint-raw-form .smn-policy-actions { margin-top: 4px; }
+      .smn-constraint-raw-form[hidden] { display: none; }
+      .smn-constraint-raw-text { width: 100%; min-height: 320px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; resize: vertical; tab-size: 2; }
+      .smn-constraint-raw-text:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-constraint-raw-text:disabled { opacity: .55; cursor: not-allowed; }
       .smn-mobile-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 16px; padding: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
       .smn-mobile-nav-btn { min-height: 44px; padding: 8px 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), border-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease); }
       .smn-mobile-nav-btn:hover:not([aria-pressed="true"]) { color: var(--dsw-alias-label-primary); }
@@ -2026,7 +2092,7 @@ window.__ModuleLoader__.load({
         .smn-v3-target-title { font-size: 20px; }
         .smn-v3-head-actions { width: 100%; }
         .smn-v3-head-actions .smn-btn { flex: 1 1 auto; }
-        .smn-constraint-drawer-form { top: auto; bottom: 0; width: 100%; height: auto; max-height: 88vh; border-left: 0; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 16px 16px 0 0; }
+        .smn-constraint-drawer-form, .smn-constraint-raw-form { top: auto; bottom: 0; width: 100%; height: auto; max-height: 88vh; border-left: 0; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 16px 16px 0 0; }
       }
     `
 
@@ -4410,12 +4476,40 @@ window.__ModuleLoader__.load({
             }, '保存角色目录'))))
     }
 
-    function ConstraintPanel({ project, constraints, busy, onCreateConstraint, onUpdateConstraint, onDeleteConstraint, embedded = false }) {
+    function ConstraintPanel({
+      project,
+      constraints,
+      constraintsFile = null,
+      busy,
+      onCreateConstraint,
+      onUpdateConstraint,
+      onDeleteConstraint,
+      onLoadConstraintBlock,
+      onSaveRawConstraints,
+      embedded = false,
+    }) {
       const [form, setForm] = useState(() => constraintFormFrom(null))
       const [editingId, setEditingId] = useState(null)
       const [formOpen, setFormOpen] = useState(false)
+      const [rawOpen, setRawOpen] = useState(false)
+      const [rawText, setRawText] = useState('')
+      const [rawLoading, setRawLoading] = useState(false)
+      const [rawSaving, setRawSaving] = useState(false)
+      const [rawError, setRawError] = useState('')
+      const [rawBaseVersion, setRawBaseVersion] = useState(null)
+      const [rawBaseFingerprint, setRawBaseFingerprint] = useState(null)
+      const rawRequestRef = useRef(0)
       const roles = (project?.roleCatalog ?? []).map(role => role.id)
       const valid = constraintFormValid(form)
+      const fileState = constraintsFile && typeof constraintsFile === 'object' ? constraintsFile : null
+      const fileBlocked = fileState !== null && (
+        fileState.enabled === false
+        || fileState.available === false
+        || fileState.readOnly === true
+        || fileState.status === 'read_only'
+        || fileState.status === 'unavailable'
+      )
+      const fileEditable = !fileBlocked
 
       function setField(name, value) {
         setForm(current => ({ ...current, [name]: value }))
@@ -4428,30 +4522,117 @@ window.__ModuleLoader__.load({
       }
 
       function openCreate() {
+        if (!fileEditable) return
+        setRawOpen(false)
         setForm(constraintFormFrom(null))
         setEditingId(null)
         setFormOpen(true)
       }
 
       function editConstraint(constraint) {
+        if (!fileEditable) return
+        setRawOpen(false)
         setEditingId(constraint.id)
         setForm(constraintFormFrom(constraint))
         setFormOpen(true)
       }
 
       async function removeConstraint(constraint) {
-        if (busy) return
+        if (busy || !fileEditable) return
         await onDeleteConstraint(constraint.id)
       }
 
       async function submit(event) {
         event.preventDefault()
-        if (!valid || busy) return
+        if (!valid || busy || !fileEditable) return
         const payload = constraintPayloadFrom(form)
         const ok = editingId === null
           ? await onCreateConstraint(payload)
           : await onUpdateConstraint(editingId, payload)
         if (ok) resetForm()
+      }
+
+      function closeRawDrawer() {
+        if (rawSaving) return
+        rawRequestRef.current += 1
+        setRawOpen(false)
+        setRawLoading(false)
+        setRawError('')
+      }
+
+      async function openRawDrawer() {
+        if (busy || !fileEditable) return
+        resetForm()
+        setRawOpen(true)
+        setRawError('')
+        setRawText('')
+        setRawBaseVersion(null)
+        setRawBaseFingerprint(null)
+        setRawLoading(true)
+        rawRequestRef.current += 1
+        const requestId = rawRequestRef.current
+        try {
+          const snapshot = typeof onLoadConstraintBlock === 'function'
+            ? await onLoadConstraintBlock()
+            : null
+          if (requestId !== rawRequestRef.current) return
+          if (snapshot === null || snapshot === undefined) {
+            setRawError('当前无法读取约束块。')
+            return
+          }
+          setRawBaseVersion(Number.isSafeInteger(snapshot.constraintsVersion) ? snapshot.constraintsVersion : (project?.constraintsVersion ?? 0))
+          setRawBaseFingerprint(typeof snapshot.fingerprint === 'string' ? snapshot.fingerprint : null)
+          if (snapshot.exists === false && snapshot.error) {
+            setRawError(snapshot.error.message ?? '文件缺失；已从当前聚合约束初始化。')
+          }
+          if (snapshot.readOnly || snapshot.enabled === false || snapshot.available === false) {
+            setRawError(snapshot.error?.message ?? '约束文件当前不可编辑。')
+            return
+          }
+          if (snapshot.jsonText === null && snapshot.error && snapshot.exists !== false) {
+            setRawError(snapshot.error.message ?? '约束块无法解析，请先在 AGENTS.md 中修复标记。')
+            return
+          }
+          setRawText(typeof snapshot.jsonText === 'string' ? snapshot.jsonText : constraintFileJsonText(constraints))
+        } catch (failed) {
+          if (requestId === rawRequestRef.current) {
+            setRawError(friendlyFailure(failed, '无法读取约束块，请稍后重试。'))
+          }
+        } finally {
+          if (requestId === rawRequestRef.current) setRawLoading(false)
+        }
+      }
+
+      async function submitRaw(event) {
+        event.preventDefault()
+        if (rawSaving || rawLoading || busy || !fileEditable) return
+        const parsed = parseConstraintFileText(rawText)
+        if (!parsed.ok) {
+          setRawError(parsed.error)
+          return
+        }
+        if (typeof onSaveRawConstraints !== 'function') {
+          setRawError('当前无法保存约束块。')
+          return
+        }
+        setRawSaving(true)
+        setRawError('')
+        try {
+          const result = await onSaveRawConstraints(parsed.constraints, {
+            baseVersion: rawBaseVersion,
+            baseFingerprint: rawBaseFingerprint,
+          })
+          if (result?.ok) {
+            setRawOpen(false)
+            setRawText('')
+            return
+          }
+          setRawError(result?.message ?? '保存失败，请检查后重试。')
+        } catch (failed) {
+          setRawError(friendlyFailure(failed, '保存失败，请检查后重试。'))
+        } finally {
+          setRawSaving(false)
+        }
       }
 
       function field(label, child) {
@@ -4465,22 +4646,44 @@ window.__ModuleLoader__.load({
           h('input', {
             type: 'checkbox',
             checked,
-            disabled: busy,
+            disabled: busy || !fileEditable,
             onChange: event => onChange(event.target.checked),
           }),
           label)
       }
 
       const typeInfo = CONSTRAINT_TYPE[form.type] ?? CONSTRAINT_TYPE.guideline
+      const fileStatusTone = fileState === null
+        ? 'neutral'
+        : fileState.status === 'synced'
+          ? (fileState.readOnly ? 'warn' : 'ok')
+          : fileState.status === 'error'
+            ? 'error'
+            : 'warn'
 
       return h('section', { className: 'smn-wb-panel smn-constraint', 'aria-label': '项目规约' },
         h('div', { className: 'smn-wb-panel-head' },
           h('div', { className: 'smn-policy-copy' },
             h('h3', { className: 'smn-wb-panel-title' }, embedded ? '当前约束' : '项目规约'),
-            h('p', { className: 'smn-muted' }, '与调度策略分离的项目级约束；按可执行程度落在工具守卫、报告校验、人工门禁与评审。')),
+            h('p', { className: 'smn-muted' }, '与调度策略分离的项目级约束；按可执行程度落在工具守卫、报告校验、人工门禁与评审。约束保存在根目录 AGENTS.md 的结构化约束块中，外部修改会自动同步。')),
           h('div', { className: 'smn-v3-card-actions' },
             h('span', { className: 'smn-wb-panel-meta' }, '规约 v' + (project?.constraintsVersion ?? 0) + ' · ' + constraints.length + ' 条'),
-            h('button', { type: 'button', className: 'smn-btn', disabled: busy, onClick: openCreate }, '新增约束'))),
+            h('button', {
+              type: 'button',
+              className: 'smn-btn quiet',
+              disabled: busy || !fileEditable,
+              onClick: () => { void openRawDrawer() },
+            }, '编辑约束块'),
+            h('button', { type: 'button', className: 'smn-btn', disabled: busy || !fileEditable, onClick: openCreate }, '新增约束'))),
+        fileState !== null
+          ? h('div', { className: 'smn-constraint-file-row', 'data-status': fileState.status ?? 'unknown' },
+              h('span', { className: 'smn-constraint-file-path' }, '约束来源 AGENTS.md'),
+              h('span', {
+                className: 'smn-constraint-file-state',
+                'data-tone': fileStatusTone,
+                title: fileState.error?.message ?? undefined,
+              }, constraintFileStatusText(fileState)))
+          : null,
         constraints.length
           ? h('ul', { className: 'smn-constraint-list' },
               constraints.map(constraint => {
@@ -4506,13 +4709,13 @@ window.__ModuleLoader__.load({
                     h('button', {
                       className: 'smn-btn quiet',
                       type: 'button',
-                      disabled: busy,
+                      disabled: busy || !fileEditable,
                       onClick: () => editConstraint(constraint),
                     }, '编辑'),
                     h('button', {
                       className: 'smn-btn quiet',
                       type: 'button',
-                      disabled: busy,
+                      disabled: busy || !fileEditable,
                       onClick: () => { void removeConstraint(constraint) },
                     }, '删除')))
               }))
@@ -4718,8 +4921,63 @@ window.__ModuleLoader__.load({
               h('button', {
                 className: 'smn-btn',
                 type: 'submit',
-                disabled: busy || !valid,
-              }, editingId === null ? '添加约束' : '保存修改')))))
+                disabled: busy || !valid || !fileEditable,
+              }, editingId === null ? '添加约束' : '保存修改')))),
+        rawOpen
+          ? h('div', {
+              className: 'smn-v3-drawer-backdrop',
+              onClick: () => { if (!rawSaving) closeRawDrawer() },
+            })
+          : null,
+        h('form', {
+          className: 'smn-policy-form smn-constraint-raw-form',
+          onSubmit: submitRaw,
+          hidden: !rawOpen,
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': '编辑约束块',
+        },
+          h('div', { className: 'smn-v3-drawer-head' },
+            h('div', { style: { minWidth: 0 } },
+              h('div', { className: 'smn-v3-card-hint' }, '项目规约 / AGENTS.md'),
+              h('h2', { className: 'smn-v3-drawer-title' }, '编辑约束块'),
+              h('p', { className: 'smn-v3-drawer-sub' }, '只编辑约束块中的 JSON；文件其他正文保持不变。保存后写回 AGENTS.md 并更新项目约束。')),
+            h('button', { type: 'button', className: 'smn-btn quiet', disabled: rawSaving, onClick: closeRawDrawer }, '关闭')),
+          h('div', { className: 'smn-policy-fields' },
+            h('label', { className: 'smn-policy-field' },
+              h('span', { className: 'smn-policy-label' }, '约束 JSON'),
+              h('textarea', {
+                className: 'smn-constraint-raw-text',
+                value: rawText,
+                rows: 20,
+                spellCheck: false,
+                disabled: rawSaving || rawLoading || busy || !fileEditable,
+                'aria-label': '约束块 JSON',
+                onChange: event => {
+                  setRawText(event.target.value)
+                  if (rawError) setRawError('')
+                },
+              }))),
+          h('p', { className: 'smn-muted' }, rawLoading
+            ? '正在读取 AGENTS.md…'
+            : '格式：{"format":"' + CONSTRAINT_FILE_FORMAT + '","constraints":[...]}；也接受顶层数组。保存时会校验全部约束与规范文档哈希。'),
+          rawError
+            ? h('p', { className: 'smn-error', role: 'alert' }, rawError)
+            : null,
+          h('div', { className: 'smn-policy-actions' },
+            h('p', { className: 'smn-policy-save-hint' }, '外部修改会先自动同步；若约束版本已变化，请关闭后重新打开本编辑器，避免覆盖他人修改。'),
+            h('div', { className: 'smn-constraint-actions' },
+              h('button', {
+                className: 'smn-btn quiet',
+                type: 'button',
+                disabled: rawSaving,
+                onClick: closeRawDrawer,
+              }, '取消'),
+              h('button', {
+                className: 'smn-btn',
+                type: 'submit',
+                disabled: rawSaving || rawLoading || busy || !fileEditable || rawText.trim().length === 0,
+              }, rawSaving ? '保存中…' : '保存约束块')))))
     }
 
     function SettingsGlyph({ name }) {
@@ -6517,7 +6775,7 @@ window.__ModuleLoader__.load({
         label: '项目规约',
         heading: '项目规约',
         icon: 'shield',
-        desc: '管理什么行为与结果可接受，独立于调度策略。硬约束可被工具守卫、报告校验或人工门禁验证；规范类只做提示。',
+        desc: '管理什么行为与结果可接受，独立于调度策略。约束保存在根目录 AGENTS.md 的结构化约束块中；硬约束可被工具守卫、报告校验或人工门禁验证，规范类只做提示。',
       },
       {
         id: 'diagnostics',
@@ -6539,15 +6797,58 @@ window.__ModuleLoader__.load({
       onSetSchedule,
       onSaveBudget,
       onUpdateRoles,
+      onRefreshCoreQuiet,
       onCreateConstraint,
       onUpdateConstraint,
       onDeleteConstraint,
+      onLoadConstraintBlock,
+      onSaveRawConstraints,
       onMaintenance,
       desktopNotify,
       desktopNotifyPermission,
       onToggleDesktopNotify,
     }) {
       const [view, setView] = useState('strategy')
+      const refreshCoreQuietRef = useRef(onRefreshCoreQuiet)
+      refreshCoreQuietRef.current = onRefreshCoreQuiet
+      useEffect(() => {
+        if (view !== 'rules') return undefined
+        let active = true
+        let lastKey = null
+        async function poll() {
+          if (!active) return
+          if (typeof document !== 'undefined' && document.hidden) return
+          try {
+            const status = await request('/core/constraints-file?refresh=1')
+            if (!active) return
+            const key = [
+              status?.constraintsVersion ?? '',
+              status?.fingerprint ?? '',
+              status?.status ?? '',
+              status?.error?.code ?? '',
+              status?.readOnly === true ? '1' : '0',
+              status?.enabled === false ? '0' : '1',
+            ].join('|')
+            if (lastKey === null || key !== lastKey) {
+              lastKey = key
+              await refreshCoreQuietRef.current?.()
+            }
+          } catch {
+            // File polling is best-effort; the next tick retries.
+          }
+        }
+        void poll()
+        const timer = window.setInterval(() => { void poll() }, 4000)
+        const onVisibility = () => {
+          if (typeof document !== 'undefined' && !document.hidden) void poll()
+        }
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+        return () => {
+          active = false
+          window.clearInterval(timer)
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+        }
+      }, [view])
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
 
@@ -6595,11 +6896,14 @@ window.__ModuleLoader__.load({
       const constraintPanel = h(ConstraintPanel, {
         project,
         constraints,
+        constraintsFile: core.constraintsFile ?? null,
         busy: controlsBusy,
         embedded: true,
         onCreateConstraint,
         onUpdateConstraint,
         onDeleteConstraint,
+        onLoadConstraintBlock,
+        onSaveRawConstraints,
       })
       const diagnosticsPanel = h(DiagnosticsPanel, {
         core,
@@ -7179,6 +7483,14 @@ window.__ModuleLoader__.load({
         await Promise.all(tasks)
       }
 
+      async function refreshCoreQuiet() {
+        await loadCore({ quiet: true })
+      }
+
+      async function loadConstraintBlock() {
+        return await request('/core/constraints-file?includeBlock=1&refresh=1')
+      }
+
       async function submitCore(type, payload, successMessage, options = {}) {
         if (coreBusy) return false
         if (!core) {
@@ -7193,7 +7505,11 @@ window.__ModuleLoader__.load({
           let revision = core.revision
           let staleRetries = 0
           let commandResult = null
+          let payloadSource = core
           while (true) {
+            const requestPayload = typeof options?.buildPayload === 'function'
+              ? options.buildPayload(payloadSource?.snapshot?.project?.constraints ?? [], payloadSource)
+              : payload
             try {
               commandResult = await request('/core/commands', {
                 method: 'POST',
@@ -7201,7 +7517,7 @@ window.__ModuleLoader__.load({
                   type,
                   operationId,
                   expectedRevision: revision,
-                  payload,
+                  payload: requestPayload,
                 }),
               })
               break
@@ -7213,6 +7529,7 @@ window.__ModuleLoader__.load({
               staleRetries += 1
               const fresh = await request(coreBootstrapUrl())
               setCore(fresh)
+              payloadSource = fresh
               if (fresh?.version) setVersion(fresh.version)
               setCoreError('')
               revision = fresh.revision
@@ -7242,6 +7559,69 @@ window.__ModuleLoader__.load({
           }
           setCoreError(message)
           return false
+        } finally {
+          setCoreBusy(false)
+        }
+      }
+
+      async function saveRawConstraints(constraints, options = {}) {
+        if (coreBusy) return { ok: false, message: '当前有操作正在进行，请稍后重试。' }
+        if (!core) return { ok: false, message: '工作台尚未加载，请先刷新。' }
+        const baseVersion = Number.isSafeInteger(options.baseVersion) ? options.baseVersion : null
+        const baseFingerprint = typeof options.baseFingerprint === 'string' ? options.baseFingerprint : null
+        setCoreBusy(true)
+        setCoreNotice('')
+        setCoreError('')
+        const operationId = newOperationId('constraints.replace')
+        try {
+          async function loadFreshForBase() {
+            const status = await request('/core/constraints-file?refresh=1')
+            if (baseFingerprint !== null && status?.fingerprint !== baseFingerprint) {
+              const error = new Error('AGENTS.md 已被外部修改，请关闭后重新打开约束块编辑器。')
+              error.code = 'constraint_file_stale'
+              throw error
+            }
+            const fresh = await request(coreBootstrapUrl())
+            setCore(fresh)
+            if (fresh?.version) setVersion(fresh.version)
+            const freshVersion = fresh?.snapshot?.project?.constraintsVersion ?? 0
+            if (baseVersion !== null && freshVersion !== baseVersion) {
+              const error = new Error('项目约束已被其他操作更新，请关闭后重新打开约束块编辑器。')
+              error.code = 'constraint_file_stale'
+              throw error
+            }
+            return fresh
+          }
+          let fresh = await loadFreshForBase()
+          let revision = fresh.revision
+          let staleRetries = 0
+          while (true) {
+            try {
+              await request('/core/commands', {
+                method: 'POST',
+                body: JSON.stringify({
+                  type: 'constraints.replace',
+                  operationId,
+                  expectedRevision: revision,
+                  payload: { constraints },
+                }),
+              })
+              break
+            } catch (failed) {
+              if (failed?.code !== 'stale_revision' || staleRetries >= 2) throw failed
+              staleRetries += 1
+              fresh = await loadFreshForBase()
+              revision = fresh.revision
+            }
+          }
+          const [coreOk] = await Promise.all([loadCore(), loadSessions()])
+          setCoreNotice('约束块已保存。')
+          if (!coreOk) setCoreError('操作已提交，但工作台刷新失败。请稍后点击刷新。')
+          return { ok: true }
+        } catch (failed) {
+          const message = friendlyFailure(failed, '约束块保存失败，请检查后重试。')
+          if (failed?.code !== 'constraint_file_stale') setCoreError(message)
+          return { ok: false, message, code: failed?.code ?? null }
         } finally {
           setCoreBusy(false)
         }
@@ -7378,15 +7758,23 @@ window.__ModuleLoader__.load({
       }
 
       async function createConstraint(constraint) {
-        return submitCore('constraint.create', { constraint }, '约束已添加。')
+        return submitCore('constraints.replace', { constraints: [] }, '约束已添加。', {
+          buildPayload: constraints => ({ constraints: [...constraints, constraint] }),
+        })
       }
 
       async function updateConstraint(id, constraint) {
-        return submitCore('constraint.update', { id, constraint }, '约束已保存。')
+        return submitCore('constraints.replace', { constraints: [] }, '约束已保存。', {
+          buildPayload: constraints => ({
+            constraints: constraints.map(item => (item.id === id ? { ...constraint, id } : item)),
+          }),
+        })
       }
 
       async function deleteConstraint(id) {
-        return submitCore('constraint.delete', { id }, '约束已删除。')
+        return submitCore('constraints.replace', { constraints: [] }, '约束已删除。', {
+          buildPayload: constraints => ({ constraints: constraints.filter(item => item.id !== id) }),
+        })
       }
 
       async function setSchedule(next) {
@@ -8111,9 +8499,12 @@ window.__ModuleLoader__.load({
                     onSetSchedule: setSchedule,
                     onSaveBudget: saveBudget,
                     onUpdateRoles: updateRoles,
+                    onRefreshCoreQuiet: refreshCoreQuiet,
                     onCreateConstraint: createConstraint,
                     onUpdateConstraint: updateConstraint,
                     onDeleteConstraint: deleteConstraint,
+                    onLoadConstraintBlock: loadConstraintBlock,
+                    onSaveRawConstraints: saveRawConstraints,
                     onMaintenance: runMaintenance,
                     desktopNotify,
                     desktopNotifyPermission,

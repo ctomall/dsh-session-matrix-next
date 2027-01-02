@@ -130,13 +130,24 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - 回滚：插件版本回滚（固定 commit 切换）与数据版本回滚（[DATA-VERSIONING.md](DATA-VERSIONING.md) 的 `data.rollback` / `DSH_HOME` 备份）按 [RELEASE.md](RELEASE.md) 区分处理；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 以及后续席位生命周期新增的 `registry/session-creations` 是辅助目录/日志，旧版本插件忽略它们；回到含这些能力的版本时会按项目席位重新对账，创建日志缺失只影响孤儿清理的自动恢复能力。迁移后仅允许 `timer.reconciled` 与 `budget.sampled` 作为尾部后台/审计事件；项目重命名会提交 `project.updated` 业务事件，会使插件内迁移回滚不可用（需使用 DSH_HOME 备份恢复）；删除项目会移除其 `data-migration/<projectId>` 与备份键，已删除项目不再提供回滚。
 - 恢复后验证：项目列表、项目聚合 revision/lastSeq、策略/暂停、工作项/异常、会话绑定与工具路由；真实 DSH 缺口（自动席位、约束负向、唤醒/高水位预算、跨项目工具路由与 `restart-required`）的当前证据见 [VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)。
 
-## 8. 明确限制
+## 8. 项目约束文件（AGENTS.md）
+
+- **位置与格式。** 项目约束的受管来源是项目根目录 `AGENTS.md` 中的 `session-matrix:constraints:begin/end` 标记段，段内为 `{"format":"session-matrix-constraints/1","constraints":[...]}`（也接受顶层数组）。只管理该段，不解析或改写 `AGENTS.md` 其他正文；子目录 `AGENTS.md` 不参与。`guideline` 引用 `AGENTS.md` 时，`docRef.hash` 按去除受管段后的正文计算，其他文件仍按完整文件计算。
+- **同步规则。** 项目运行时打开、文件变更（`fs.watch`，250ms 防抖）或面板规则视图请求 `refresh=1` 时，文件有受管段→校验后替换聚合约束；文件无受管段→保留聚合、状态 `block_missing`，不自动改写文件；文件不存在且聚合为空→`file_missing`，不创建文件；文件不存在且聚合有约束→自动导出受管段；非法标记/JSON/字段→保留原聚合并显示错误。受管文件被删除后再次同步会按缺失导出恢复；若聚合中存在带哈希的 `AGENTS.md` 自引用 `guideline`，自动导出被阻止并返回 `constraint_file_self_reference`，避免自引用哈希失效，可通过原文编辑器清空/重算哈希后保存。面板规则视图打开时每 4 秒请求一次 `refresh=1` 作为监听兜底；默认 `GET /core/constraints-file` 只读。
+- **在线编辑。** 表单通过 owner 命令 `constraints.replace` 提交整表；原文编辑器只编辑受管段 JSON，保存前校验并先原子写 `AGENTS.md`，再提交事件；命令失败时恢复原文件（原来不存在则删除）。同一 `operationId` 已提交时只重放事件，不重写文件。文件存在受管段时旧 `constraint.create/update/delete` 返回 `constraint_file_managed`（HTTP 409），须改用整表命令或面板。
+- **权限与错误。** 文件必须位于项目目录内且为普通文件；符号链接、目录、不可读文件返回 `constraint_file_symlink`/`constraint_file_not_file`/`constraint_file_unreadable`，文件只读返回 `constraint_file_read_only`（可读取导入但不可在线保存），项目聚合只读时为 `read_only`。标记/JSON 问题为 `constraint_file_malformed`。上述错误均保留当前聚合；`constraint_file_unavailable` 映射 HTTP 503，写失败/回滚失败映射 500。
+- **运维操作。** 需要手工合并约束时，停止插件对该项目的写入，直接编辑 `AGENTS.md` 受管段（保留 begin/end 标记，避免重复/不完整标记），再在“项目规约”面板刷新或调用 `GET /core/constraints-file?refresh=1` 触发同步；也可关闭文件同步选项后使用聚合命令。恢复文件时不要删除其他正文或用非 UTF-8 编码。面板显示 `已同步 / 尚未配置约束块 / 未找到 / 同步失败 / 只读 / 不可用`，错误详情在状态行与 API 中返回。
+- **限制。** 仅支持根 `AGENTS.md` 的 JSON 块，不支持 YAML、多块合并或自然语言规则自动转换；没有持久化的“一次性导出”标记，文件缺失且聚合仍有约束时会导出恢复；未打开面板时仍依赖进程内文件监听；约束数量受 50 条上限限制。
+- **状态。** 该功能在 `main` 上未发布；验证见 [VERIFICATION-CONSTRAINTS-FILE.md](VERIFICATION-CONSTRAINTS-FILE.md)。当前版本仍为 0.2.3，未创建新 Release，生产 profile 未改动。
+
+## 9. 明确限制
 
 - 单 Host、单 owner、单进程；无多主机 HA、多租户、跨项目共享任务、跨项目统一并发调度。
 - 项目支持重命名与删除，但没有归档/恢复/回收站；删除不删除项目目录、不归档或删除 DSH 会话，也不撤销已产生的审批/运行历史。默认项目不可删除、只读项目不可重命名/删除、仍有活动 Run 或未完成会话创建的项目不可删除。项目目录仅在创建时自动创建（不补建已有项目的缺失目录、不切换 DSH 工作区）；`docRef` 必须是项目目录内真实文件，缺失返回 `constraint_doc_missing`，哈希不匹配返回 `constraint_doc_hash_mismatch`。
 - 任一项目聚合打不开时 Hub 会整体启动失败，未实现单项目降级运行；运维必须通过备份恢复而不删除其他项目数据。
 - 项目注册表与会话目录的新版本格式目前是启动即失败（`schema_too_new`），未实现像项目聚合那样的只读加载。
 - 通知渠道（通用 webhook / 可选 DSH IM / 浏览器桌面通知）为全局共享，webhook 默认关闭，失败在内存队列内按指数退避重试（退出即丢弃）；结构化日志按大小轮转但不压缩；指标每 15 秒写辅助键，崩溃最多丢一个周期。
+- 项目约束文件（main，未发布）：仅根目录 `AGENTS.md` 的受管 JSON 块，不读取子目录文件、不支持 YAML 或多块合并；文件存在但无受管块时不自动插入；外部同步依赖文件监听与面板规则视图 4 秒轮询；未打开面板或进程退出期间不监听。文件缺失且聚合仍有约束时会导出恢复；没有持久化的一次性导出标记；如果聚合中存在带哈希的 `AGENTS.md` 自引用 `guideline`，自动重建会被阻止并返回 `constraint_file_self_reference`，可在原文编辑器清空/重算哈希后保存。文件只读/符号链接/目录/不可读时拒绝在线编辑。未创建新 Release，生产 profile 未改动。
 - M3-5 真实验证使用任意会话 ID 验证跨项目唯一绑定与目录/路由，Agent 工具路由由单测夹具覆盖；未用真实 DSH 会话执行工具调用，会话内“工作”视图的多项目选择未做浏览器点击验证。
 - SLA 二次升级每个运行只升级一次，owner 选择“继续等待”后不再重复提醒；策略变更只影响之后的催办/升级；首次读取会话状态失败时不催办、不判失败，也不安排二次检查。
 - claim 为拉取模式，不自动向空闲席位发送领取通知或唤醒提示；领取租约只释放未开始且会话空闲或未投递的 Run，活动/等待审批会话不释放；未创建新 Release，生产 profile 未改动。

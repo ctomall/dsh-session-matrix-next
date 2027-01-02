@@ -3373,6 +3373,31 @@ function applyPreparedEvent(draft, event) {
       break
     }
 
+    case 'constraints.replaced': {
+      for (const field of Object.keys(payload)) {
+        assert(field === 'constraints', 'invalid_payload', 'constraints.replaced 包含不支持的字段：' + field)
+      }
+      assert(Array.isArray(payload.constraints), 'invalid_payload', 'constraints.replaced 的 constraints 必须是数组。')
+      assert(
+        payload.constraints.length <= CONSTRAINT_LIMITS.maxConstraints,
+        'invalid_payload',
+        '项目约束最多允许 ' + CONSTRAINT_LIMITS.maxConstraints + ' 条。',
+      )
+      const seen = new Set()
+      const normalized = payload.constraints.map(raw => {
+        assertPlainObject(raw, '项目约束')
+        const id = raw.id
+        assertNonEmptyString(id, '约束 ID')
+        assert(!seen.has(id), 'duplicate', '约束 ID 重复：' + id)
+        seen.add(id)
+        return normalizeConstraint(raw, draft, id)
+      })
+      draft.project.constraints = normalized
+      draft.project.constraintsVersion = (Number.isSafeInteger(draft.project.constraintsVersion) ? draft.project.constraintsVersion : 0) + 1
+      draft.project.updatedAt = event.at
+      break
+    }
+
     case 'project.paused': {
       assert(draft.project !== null, 'project_not_created', '项目尚未创建。')
       for (const field of Object.keys(payload)) {

@@ -1438,21 +1438,29 @@ async function main() {
       && constraintListText.includes('任务类型 deploy')
       && constraintListText.includes('文档 AGENTS.md'), { savedConstraint })
 
+    const currentConstraintList = async () => {
+      const boot = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+      return boot.snapshot.project.constraints
+    }
+    const appendConstraint = async (operationId, constraint) => {
+      const constraints = await currentConstraintList()
+      return api.command('constraints.replace', operationId, {
+        constraints: [...constraints, constraint],
+      }, ownerUiProject.projectId)
+    }
     const docRejections = []
     for (const [operationId, docRef] of [
       ['proto-doc-missing', { path: 'MISSING.md' }],
       ['proto-doc-wrong-hash', { path: 'AGENTS.md', hash: 'sha256:' + '0'.repeat(64) }],
     ]) {
       try {
-        await api.command('constraint.create', operationId, {
-          constraint: {
-            type: 'guideline',
-            title: '文档校验负向 ' + operationId,
-            description: '验证文档引用负向路径',
-            scope: { roles: ['backend'] },
-            docRef,
-          },
-        }, ownerUiProject.projectId)
+        await appendConstraint(operationId, {
+          type: 'guideline',
+          title: '文档校验负向 ' + operationId,
+          description: '验证文档引用负向路径',
+          scope: { roles: ['backend'] },
+          docRef,
+        })
         docRejections.push({ operationId, code: 'accepted' })
       } catch (error) {
         docRejections.push({ operationId, code: error?.code ?? null })
@@ -1461,28 +1469,24 @@ async function main() {
     check('guideline 文档引用缺失或哈希不匹配时拒绝保存', docRejections.some(row => row.operationId === 'proto-doc-missing' && row.code === 'constraint_doc_missing')
       && docRejections.some(row => row.operationId === 'proto-doc-wrong-hash' && row.code === 'constraint_doc_hash_mismatch')
       && !docRejections.some(row => row.code === 'accepted'), docRejections)
-    await api.command('constraint.create', 'proto-doc-auto-hash', {
-      constraint: {
-        type: 'guideline',
-        title: '自动哈希文档（验证）',
-        description: '留空哈希时自动计算',
-        scope: { roles: ['backend'] },
-        docRef: { path: 'AGENTS.md' },
-      },
-    }, ownerUiProject.projectId)
+    await appendConstraint('proto-doc-auto-hash', {
+      type: 'guideline',
+      title: '自动哈希文档（验证）',
+      description: '留空哈希时自动计算',
+      scope: { roles: ['backend'] },
+      docRef: { path: 'AGENTS.md' },
+    })
     const ownerBootForDocs = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
     const autoHashConstraint = ownerBootForDocs.snapshot.project.constraints.find(constraint => constraint.title === '自动哈希文档（验证）')
     check('guideline 文档引用留空哈希时自动计算 sha256', autoHashConstraint?.docRef?.path === 'AGENTS.md'
       && autoHashConstraint?.docRef?.hash === ownerUiProject.ownerDocHash, { docRef: autoHashConstraint?.docRef ?? null })
-    await api.command('constraint.create', 'proto-action-gate', {
-      constraint: {
-        type: 'gate',
-        title: '部署动作门禁（验证）',
-        description: '仅匹配声明 deploy 动作的工作项',
-        scope: { roles: ['backend'], actions: ['deploy'] },
-        gateStage: 'execution',
-      },
-    }, ownerUiProject.projectId)
+    await appendConstraint('proto-action-gate', {
+      type: 'gate',
+      title: '部署动作门禁（验证）',
+      description: '仅匹配声明 deploy 动作的工作项',
+      scope: { roles: ['backend'], actions: ['deploy'] },
+      gateStage: 'execution',
+    })
     const deployScopeItem = await api.command('workItem.create', 'proto-infer-deploy', {
       objectiveId: ownerUiProject.objectiveId,
       title: 'Deploy payment service to production',

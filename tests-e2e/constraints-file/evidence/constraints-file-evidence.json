@@ -1,0 +1,236 @@
+{
+  "task": "constraints-file",
+  "startedAt": "2027-01-02T08:45:36.419Z",
+  "generatedAt": "2027-01-02T08:45:55.197Z",
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "0.4.0-alpha.1",
+    "platform": "linux",
+    "arch": "x64",
+    "profile": "next-constraints-file",
+    "isolation": "temporary DSH_HOME and temporary project directories; loopback HTTP only; no launch token or cookie is written to evidence",
+    "command": "node tests-e2e/constraints-file/run.mjs"
+  },
+  "projects": {
+    "a": "project_468fd2c65ac740b4b71c",
+    "b": "project_8b1093871f534c63a518",
+    "c": "project_87ec71156f56443ba0d4"
+  },
+  "checks": [
+    {
+      "name": "项目 AGENTS.md 无约束块时保留文件与聚合并显示 block_missing",
+      "passed": true,
+      "actual": {
+        "status": "block_missing",
+        "hasBlock": false,
+        "constraintCount": 0,
+        "fileUnchanged": true,
+        "bootstrapStatus": "block_missing"
+      },
+      "expected": {
+        "status": "block_missing",
+        "hasBlock": false,
+        "constraintCount": 0,
+        "fileUnchanged": true,
+        "bootstrapStatus": "block_missing"
+      }
+    },
+    {
+      "name": "项目创建时自动读取 AGENTS.md 约束块",
+      "passed": true,
+      "actual": {
+        "status": "synced",
+        "constraintIds": [
+          "c-initial"
+        ],
+        "hashFieldPresent": true,
+        "fileUnchanged": true
+      },
+      "expected": {
+        "status": "synced",
+        "constraintIds": [
+          "c-initial"
+        ],
+        "hashFieldPresent": true,
+        "fileUnchanged": true
+      }
+    },
+    {
+      "name": "AGENTS.md 不存在且聚合为空时不自动创建文件",
+      "passed": true,
+      "actual": {
+        "status": "file_missing",
+        "exists": false,
+        "constraintCount": 0,
+        "fileMissing": true
+      },
+      "expected": {
+        "status": "file_missing",
+        "exists": false,
+        "constraintCount": 0,
+        "fileMissing": true
+      }
+    },
+    {
+      "name": "项目规约面板显示 AGENTS.md 来源与未配置约束块状态",
+      "passed": true,
+      "actual": {
+        "hasSource": true,
+        "hasBlockMissing": true
+      },
+      "expected": {
+        "hasSource": true,
+        "hasBlockMissing": true
+      }
+    },
+    {
+      "name": "结构化表单新增 guideline 写回 AGENTS.md 且自引用哈希按块外正文计算",
+      "passed": true,
+      "actual": {
+        "fileHasBlock": true,
+        "fileConstraintCount": 1,
+        "proseRoundTrip": true,
+        "docRefPath": "AGENTS.md",
+        "docRefHash": "sha256:a270bc40e5e90f8eb096884e3fb356bc09e123fc6ff183c5430739ed63b849ab",
+        "expectedHash": "sha256:a270bc40e5e90f8eb096884e3fb356bc09e123fc6ff183c5430739ed63b849ab"
+      },
+      "expected": {
+        "fileHasBlock": true,
+        "fileConstraintCount": 1,
+        "proseRoundTrip": true,
+        "docRefPath": "AGENTS.md",
+        "docRefHash": "sha256:a270bc40e5e90f8eb096884e3fb356bc09e123fc6ff183c5430739ed63b849ab",
+        "expectedHash": "sha256:a270bc40e5e90f8eb096884e3fb356bc09e123fc6ff183c5430739ed63b849ab"
+      }
+    },
+    {
+      "name": "面板在写回后显示已同步与新增约束",
+      "passed": true,
+      "actual": {
+        "hasSynced": true,
+        "hasConstraint": true,
+        "hasDocRef": true
+      },
+      "expected": {
+        "hasSynced": true,
+        "hasConstraint": true,
+        "hasDocRef": true
+      }
+    },
+    {
+      "name": "约束文件接口支持读取可编辑 JSON 块",
+      "passed": true,
+      "actual": {
+        "hasJsonText": true,
+        "status": "synced"
+      },
+      "expected": {
+        "hasJsonText": true,
+        "status": "synced"
+      }
+    },
+    {
+      "name": "外部修改 AGENTS.md 后自动同步到聚合与面板",
+      "passed": true,
+      "actual": {
+        "status": "synced",
+        "fileConstraintCount": 2,
+        "aggregateCount": 2,
+        "hasExternalInPanel": true
+      },
+      "expected": {
+        "status": "synced",
+        "fileConstraintCount": 2,
+        "aggregateCount": 2,
+        "hasExternalInPanel": true
+      }
+    },
+    {
+      "name": "原文编辑器拒绝非法 JSON 且不改写文件",
+      "passed": true,
+      "actual": {
+        "rawVisible": true,
+        "fileUnchanged": true,
+        "errorShown": true
+      },
+      "expected": {
+        "rawVisible": true,
+        "fileUnchanged": true,
+        "errorShown": true
+      }
+    },
+    {
+      "name": "原文编辑器保存约束块并保留 AGENTS.md 正文",
+      "passed": true,
+      "actual": {
+        "fileHasRaw": true,
+        "aggregateHasRaw": true,
+        "proseRoundTrip": true,
+        "panelHasRaw": true
+      },
+      "expected": {
+        "fileHasRaw": true,
+        "aggregateHasRaw": true,
+        "proseRoundTrip": true,
+        "panelHasRaw": true
+      }
+    },
+    {
+      "name": "约束块为文件来源后旧约束命令被拒绝",
+      "passed": true,
+      "actual": {
+        "accepted": false,
+        "code": "constraint_file_managed",
+        "status": 409
+      },
+      "expected": {
+        "accepted": false,
+        "code": "constraint_file_managed",
+        "status": 409
+      }
+    },
+    {
+      "name": "文件不存在时首次聚合约束自动导出为 AGENTS.md 约束块",
+      "passed": true,
+      "actual": {
+        "writeOk": true,
+        "fileExists": true,
+        "fileConstraintCount": 1,
+        "status": "synced",
+        "aggregateHasExport": true
+      },
+      "expected": {
+        "writeOk": true,
+        "fileExists": true,
+        "fileConstraintCount": 1,
+        "status": "synced",
+        "aggregateHasExport": true
+      }
+    },
+    {
+      "name": "页面无 pageerror",
+      "passed": true,
+      "actual": [],
+      "expected": []
+    },
+    {
+      "name": "页面无 console error",
+      "passed": true,
+      "actual": [],
+      "expected": []
+    }
+  ],
+  "screenshots": [
+    "constraints-file-structured.png",
+    "constraints-file-raw-editor.png",
+    "constraints-file-after-raw-save.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "finishedAt": "2027-01-02T08:45:55.197Z",
+  "summary": {
+    "total": 14,
+    "passed": 14,
+    "failed": 0
+  }
+}

@@ -185,6 +185,7 @@ export async function apply(ctx) {
       globalRateLimiter,
       pluginVersion: CURRENT_VERSION,
       maxProjects: limits.maxProjects,
+      constraintFileSync: true,
       listAgentPresets: () => listAgentPresets(ctx),
       onRuntimeOpened: runtime => {
         if (workersEnabled) startRuntimeWorkers(runtime)

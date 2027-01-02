@@ -36,6 +36,8 @@ const CORE_CONFLICT_CODES = new Set([
   'project_delete_forbidden',
   'no_plan_seat',
   'plan_already_exists',
+  'constraint_file_read_only',
+  'constraint_file_managed',
 ])
 
 const CORE_BAD_REQUEST_CODES = new Set([
@@ -61,10 +63,20 @@ const CORE_BAD_REQUEST_CODES = new Set([
   'empty_commit',
   'project_limit',
   'project_directory_failed',
+  'constraint_file_malformed',
+  'constraint_file_symlink',
+  'constraint_file_not_file',
+  'constraint_file_unreadable',
 ])
 
 const CORE_NOT_FOUND_CODES = new Set(['not_found', 'project_not_found'])
-const CORE_SERVER_CODES = new Set(['invariant_violation', 'operation_missing', 'invalid_aggregate'])
+const CORE_SERVER_CODES = new Set([
+  'invariant_violation',
+  'operation_missing',
+  'invalid_aggregate',
+  'constraint_file_write_failed',
+  'constraint_file_rollback_failed',
+])
 
 function sendJson(response, status, body, extraHeaders = {}) {
   if (response.writableEnded) return
@@ -96,6 +108,7 @@ function statusFor(error) {
   if (code === 'not_owner_command') return 403
   if (code === 'rate_limited') return 429
   if (code === 'core_unavailable') return 503
+  if (code === 'constraint_file_unavailable') return 503
   if (CORE_NOT_FOUND_CODES.has(code)) return 404
   if (CORE_CONFLICT_CODES.has(code)) return 409
   if (CORE_BAD_REQUEST_CODES.has(code)) return 400
@@ -247,6 +260,23 @@ export class MatrixNextHttp {
           const data = hasQuery
             ? await this.engine.bootstrap(options)
             : await this.engine.bootstrap()
+          sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
+          return
+        }
+        if (request.method === 'GET' && path === '/core/constraints-file') {
+          if (typeof this.engine.constraintsFileSnapshot !== 'function') {
+            sendJson(response, 503, {
+              ok: false,
+              error: { code: 'core_unavailable', message: '当前核心引擎不支持约束文件读取。' },
+            })
+            return
+          }
+          const projectId = projectIdParam(url)
+          const includeBlock = url.searchParams.get('includeBlock') === '1'
+          const refresh = url.searchParams.get('refresh') === '1'
+          const options = { includeBlock, refresh }
+          if (projectId !== null) options.projectId = projectId
+          const data = await this.engine.constraintsFileSnapshot(options)
           sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
           return
         }

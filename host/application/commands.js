@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { CommandError } from './errors.js'
+import { assignConstraintIds } from '../domain/constraint-file.js'
 
 export function generateId(prefix) {
   return prefix + '_' + randomUUID().replaceAll('-', '').slice(0, 20)
@@ -82,6 +83,25 @@ const COMMANDS = {
   'constraint.delete': simple('constraint.deleted', payload => ({
     constraintId: payload.id ?? null,
   })),
+  'constraints.replace': {
+    eventType: 'constraints.replaced',
+    prepare(payload) {
+      const input = requireObject(payload, 'constraints.replace 参数')
+      for (const field of Object.keys(input)) {
+        if (field !== 'constraints') {
+          throw new CommandError('invalid_command', 'constraints.replace 只接受 constraints 字段。')
+        }
+      }
+      if (!Array.isArray(input.constraints)) {
+        throw new CommandError('invalid_command', 'constraints.replace 的 constraints 必须是数组。')
+      }
+      const constraints = assignConstraintIds(input.constraints)
+      return {
+        payload: { constraints },
+        result: { constraintCount: constraints.length },
+      }
+    },
+  },
   'objective.create': {
     eventType: 'objective.created',
     prepare(payload) {

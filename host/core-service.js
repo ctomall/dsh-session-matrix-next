@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
+import { ConstraintFileAdapter } from './adapters/constraint-file.js'
 import {
   SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION,
   AUTO_ENGINE_EVENT_FIELDS,
   PLAN_LIMITS,
+  applyEvent,
   assignmentPolicyOf,
   budgetStatus,
   claimableWorkItemsForSeat,
@@ -19,6 +21,15 @@ import {
   normalizeVerdict,
   planAutomaticSessionRotations,
 } from './domain/model.js'
+import {
+  CONSTRAINT_FILE_NAME,
+  assignConstraintIds,
+  formatConstraintJson,
+  parseConstraintDocument,
+  stableConstraintStringify,
+  stripConstraintBlock,
+  upsertConstraintBlock,
+} from './domain/constraint-file.js'
 import { LEGACY_STATE_SCHEMA_VERSION } from './infra/data-version.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
@@ -52,6 +63,7 @@ export const OWNER_COMMAND_TYPES = new Set([
   'constraint.create',
   'constraint.update',
   'constraint.delete',
+  'constraints.replace',
   'objective.create',
   'plan.submit',
   'plan.retry',
@@ -85,6 +97,64 @@ export const AGENT_COMMAND_TYPES = new Set([
   'plan.reject',
   'workItem.claim',
 ])
+
+const LEGACY_CONSTRAINT_COMMAND_TYPES = new Set([
+  'constraint.create',
+  'constraint.update',
+  'constraint.delete',
+])
+
+const CONSTRAINT_FILE_WATCH_DEBOUNCE_MS = 250
+const CONSTRAINT_FILE_SYNC_MAX_ATTEMPTS = 3
+
+function createConstraintFileState(overrides = {}) {
+  return {
+    enabled: true,
+    path: CONSTRAINT_FILE_NAME,
+    available: true,
+    exists: false,
+    hasBlock: false,
+    status: 'unavailable',
+    error: null,
+    fingerprint: null,
+    appliedFingerprint: null,
+    lastSyncedAt: null,
+    readOnly: false,
+    jsonText: null,
+    ...overrides,
+  }
+}
+
+function constraintFileFingerprint(text) {
+  return typeof text === 'string'
+    ? 'sha256:' + createHash('sha256').update(text, 'utf8').digest('hex')
+    : null
+}
+
+function constraintFileError(error) {
+  if (error === null || error === undefined) return null
+  if (typeof error === 'string') return { code: 'constraint_file_error', message: error }
+  return {
+    code: typeof error.code === 'string' && error.code.length > 0 ? error.code : 'constraint_file_error',
+    message: typeof error.message === 'string' && error.message.length > 0 ? error.message : String(error),
+  }
+}
+
+function constraintFileCommandError(error, fallbackCode = 'constraint_file_error') {
+  if (error instanceof CommandError) return error
+  return new CommandError(
+    typeof error?.code === 'string' && error.code.length > 0 ? error.code : fallbackCode,
+    error?.message ?? String(error),
+  )
+}
+
+function constraintReferencesConstraintFile(constraint) {
+  if (constraint?.type !== 'guideline') return false
+  const rawPath = constraint.docRef?.path
+  if (typeof rawPath !== 'string') return false
+  const normalized = rawPath.split(/[\\/]+/).filter(part => part.length > 0 && part !== '.').join('/')
+  return normalized === CONSTRAINT_FILE_NAME
+}
 
 export const TIMER_COMMAND_TYPES = new Set([
   'timer.fire',
@@ -151,6 +221,7 @@ export class CoreService {
     maxPendingCommands = 64,
     globalRateLimiter = null,
     pluginVersion = null,
+    constraintFileSync = false,
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
       throw new TypeError('CoreService 需要 DSH storageDomain 服务。')
@@ -166,6 +237,7 @@ export class CoreService {
     }
     if (typeof rootPath !== 'string') throw new TypeError('rootPath 必须是字符串。')
     if (typeof clock !== 'function') throw new TypeError('clock 必须是函数。')
+    if (typeof constraintFileSync !== 'boolean') throw new TypeError('constraintFileSync 必须是布尔值。')
     this.storageDomain = storageDomain
     this.sessions = sessions
     this.projectId = projectId
@@ -178,6 +250,14 @@ export class CoreService {
     this.maxPendingCommands = maxPendingCommands
     this.globalRateLimiter = globalRateLimiter
     this.pluginVersion = pluginVersion
+    this.constraintFileSync = constraintFileSync
+    this.constraintFileAdapter = constraintFileSync ? new ConstraintFileAdapter(rootPath) : null
+    this.constraintFileQueue = Promise.resolve()
+    this.constraintFileWatcher = null
+    this.constraintFileTimer = null
+    this.constraintFileState = constraintFileSync
+      ? createConstraintFileState({ status: 'unavailable', readOnly: true })
+      : createConstraintFileState({ status: 'unavailable', readOnly: true, enabled: false })
     this.storageHandle = null
     this.store = null
     this.actor = null
@@ -237,6 +317,14 @@ export class CoreService {
           expectedRevision: 0,
           payload: { name: this.projectName, rootPath: this.rootPath },
         })
+      }
+      if (this.constraintFileSync) {
+        await this.enqueueConstraintFileOperation(
+          () => this.syncConstraintFileUnlocked({ trigger: 'open', initial: true }),
+        ).catch(error => {
+          this.recordConstraintFileFailure(error)
+        })
+        await this.startConstraintFileWatcher()
       }
     } catch (error) {
       await this.close().catch(() => {})
@@ -427,20 +515,20 @@ export class CoreService {
   }
 
   /**
-   * Validate a guideline docRef against the project directory and fill or
-   * verify its SHA-256 digest before the command reaches the pure reducer.
-   * The event always records `sha256:<hex>` so the reference is reproducible.
+   * Validate one guideline docRef against the project directory and fill or
+   * verify its SHA-256 digest. AGENTS.md is hashed without its managed
+   * constraint block so a document can reference itself without making the
+   * hash stale the moment the constraint block is written.
    */
-  async prepareConstraintDocRef(command) {
-    if (command.type !== 'constraint.create' && command.type !== 'constraint.update') return command
-    const payload = command.payload
-    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return command
-    const constraint = payload.constraint
-    if (constraint === null || typeof constraint !== 'object' || Array.isArray(constraint)) return command
+  async prepareConstraintDocRefForConstraint(constraint, {
+    aggregate = null,
+    constraintFileText = null,
+  } = {}) {
+    if (constraint === null || typeof constraint !== 'object' || Array.isArray(constraint)) return constraint
+    if (constraint.type !== 'guideline') return constraint
     const docRef = constraint.docRef
-    if (docRef === undefined || docRef === null) return command
-    if (typeof docRef !== 'object' || Array.isArray(docRef) || typeof docRef.path !== 'string') return command
-    if (constraint.type !== 'guideline') return command
+    if (docRef === undefined || docRef === null) return constraint
+    if (typeof docRef !== 'object' || Array.isArray(docRef) || typeof docRef.path !== 'string') return constraint
     const rawPath = docRef.path
     if (
       rawPath.trim().length === 0
@@ -452,11 +540,10 @@ export class CoreService {
     ) {
       // Leave malformed paths to the domain validation so the error shape
       // stays consistent for direct reducer callers.
-      return command
+      return constraint
     }
-    await this.actor.ensureLoaded()
-    const aggregate = this.actor.current()
-    const projectRoot = aggregate.snapshot.project?.rootPath ?? ''
+    const current = aggregate ?? this.actor.current()
+    const projectRoot = current.snapshot.project?.rootPath ?? ''
     if (typeof projectRoot !== 'string' || projectRoot.trim().length === 0) {
       throw new CommandError('constraint_doc_unverified', '项目目录为空，无法校验文档引用：' + rawPath, {
         path: rawPath,
@@ -475,22 +562,30 @@ export class CoreService {
     if (target !== realRoot && !target.startsWith(realRoot + sep)) {
       throw new CommandError('invalid_payload', 'docRef.path 必须位于项目目录内：' + rawPath)
     }
-    let realTarget
-    try {
-      realTarget = await realpath(target)
-    } catch {
-      throw new CommandError('constraint_doc_missing', '文档引用不存在：' + rawPath, { path: rawPath })
-    }
-    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) {
-      throw new CommandError('invalid_payload', 'docRef.path 必须位于项目目录内：' + rawPath)
-    }
+    const isConstraintFile = target === join(realRoot, CONSTRAINT_FILE_NAME)
     let bytes
-    try {
-      const info = await stat(realTarget)
-      if (!info.isFile()) throw new Error('not a file')
-      bytes = await readFile(realTarget)
-    } catch {
-      throw new CommandError('constraint_doc_missing', '文档引用不存在或不是文件：' + rawPath, { path: rawPath })
+    if (isConstraintFile && typeof constraintFileText === 'string') {
+      bytes = Buffer.from(stripConstraintBlock(constraintFileText), 'utf8')
+    } else {
+      let realTarget
+      try {
+        realTarget = await realpath(target)
+      } catch {
+        throw new CommandError('constraint_doc_missing', '文档引用不存在：' + rawPath, { path: rawPath })
+      }
+      if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) {
+        throw new CommandError('invalid_payload', 'docRef.path 必须位于项目目录内：' + rawPath)
+      }
+      try {
+        const info = await stat(realTarget)
+        if (!info.isFile()) throw new Error('not a file')
+        bytes = await readFile(realTarget)
+      } catch {
+        throw new CommandError('constraint_doc_missing', '文档引用不存在或不是文件：' + rawPath, { path: rawPath })
+      }
+      if (isConstraintFile) {
+        bytes = Buffer.from(stripConstraintBlock(bytes.toString('utf8')), 'utf8')
+      }
     }
     const actual = createHash('sha256').update(bytes).digest('hex')
     const provided = docRef.hash
@@ -512,15 +607,573 @@ export class CoreService {
       }
     }
     return {
-      ...command,
-      payload: {
-        ...payload,
-        constraint: {
-          ...constraint,
-          docRef: { ...docRef, hash: 'sha256:' + actual },
-        },
-      },
+      ...constraint,
+      docRef: { ...docRef, hash: 'sha256:' + actual },
     }
+  }
+
+  /**
+   * Fill/verify every guideline docRef before a constraint command reaches
+   * the pure reducer. The event always records `sha256:<hex>` so the
+   * reference is reproducible.
+   */
+  async prepareConstraintDocRef(command, options = {}) {
+    await this.actor.ensureLoaded()
+    const aggregate = this.actor.current()
+    const payload = command.payload
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return command
+    if (command.type === 'constraints.replace') {
+      if (!Array.isArray(payload.constraints)) return command
+      const constraints = []
+      for (const constraint of payload.constraints) {
+        constraints.push(await this.prepareConstraintDocRefForConstraint(constraint, {
+          aggregate,
+          constraintFileText: options.constraintFileText ?? null,
+        }))
+      }
+      return { ...command, payload: { ...payload, constraints } }
+    }
+    if (command.type !== 'constraint.create' && command.type !== 'constraint.update') return command
+    const constraint = payload.constraint
+    if (constraint === null || typeof constraint !== 'object' || Array.isArray(constraint)) return command
+    const prepared = await this.prepareConstraintDocRefForConstraint(constraint, { aggregate })
+    return {
+      ...command,
+      payload: { ...payload, constraint: prepared },
+    }
+  }
+
+  setConstraintFileState(patch) {
+    this.constraintFileState = { ...this.constraintFileState, ...patch }
+    return this.constraintFileState
+  }
+
+  recordConstraintFileFailure(error) {
+    const detail = constraintFileError(error)
+    this.setConstraintFileState({
+      ...this.constraintFileState,
+      status: 'error',
+      error: detail,
+      readOnly: true,
+    })
+    this.structuredLogger?.warn?.('constraint_file', 'constraint_file.operation_failed', {
+      projectId: this.projectId,
+      code: detail.code,
+      reason: detail.message,
+    })
+    return this.constraintsFileSnapshotUnlocked()
+  }
+
+  enqueueConstraintFileOperation(task) {
+    const run = this.constraintFileQueue.then(task)
+    this.constraintFileQueue = run.catch(() => {})
+    return run
+  }
+
+  async startConstraintFileWatcher() {
+    if (!this.constraintFileSync || this.constraintFileWatcher !== null) return
+    const watcher = await this.constraintFileAdapter.watchRoot(
+      () => this.scheduleConstraintFileSync('watch'),
+      error => {
+        this.structuredLogger?.warn?.('constraint_file', 'constraint_file.watch_error', {
+          projectId: this.projectId,
+          code: error?.code ?? null,
+        })
+      },
+    )
+    if (watcher === null) {
+      this.structuredLogger?.warn?.('constraint_file', 'constraint_file.watch_unavailable', {
+        projectId: this.projectId,
+      })
+      return
+    }
+    this.constraintFileWatcher = watcher
+  }
+
+  scheduleConstraintFileSync(trigger = 'watch') {
+    if (!this.constraintFileSync) return
+    if (this.constraintFileTimer !== null) clearTimeout(this.constraintFileTimer)
+    const timer = setTimeout(() => {
+      this.constraintFileTimer = null
+      if (!this.constraintFileSync) return
+      this.enqueueConstraintFileOperation(
+        () => this.syncConstraintFileUnlocked({ trigger }),
+      ).catch(error => {
+        this.recordConstraintFileFailure(error)
+      })
+    }, CONSTRAINT_FILE_WATCH_DEBOUNCE_MS)
+    timer.unref?.()
+    this.constraintFileTimer = timer
+  }
+
+  stopConstraintFileWatcher() {
+    if (this.constraintFileTimer !== null) {
+      clearTimeout(this.constraintFileTimer)
+      this.constraintFileTimer = null
+    }
+    if (this.constraintFileWatcher !== null) {
+      try { this.constraintFileWatcher.close() } catch {}
+      this.constraintFileWatcher = null
+    }
+  }
+
+  constraintsFileSnapshotUnlocked({ includeBlock = false } = {}) {
+    const current = this.actor?.current?.() ?? null
+    const snapshot = {
+      ...this.constraintFileState,
+      constraintsVersion: current?.snapshot?.project?.constraintsVersion ?? 0,
+      revision: current?.commitSeq ?? null,
+    }
+    if (!includeBlock) delete snapshot.jsonText
+    return snapshot
+  }
+
+  async constraintsFileSnapshot({ includeBlock = false, refresh = false } = {}) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    if (refresh === true && this.constraintFileSync) {
+      await this.enqueueConstraintFileOperation(() => this.syncConstraintFileUnlocked({ trigger: 'refresh' }))
+    }
+    return this.constraintsFileSnapshotUnlocked({ includeBlock: includeBlock === true })
+  }
+
+  async normalizeConstraintsForFile(rawConstraints, fileText) {
+    const assigned = assignConstraintIds(rawConstraints)
+    const prepared = await this.prepareConstraintDocRef(
+      { type: 'constraints.replace', payload: { constraints: assigned } },
+      { constraintFileText: fileText },
+    )
+    const snapshot = this.actor.current()
+    const after = applyEvent(snapshot.snapshot, {
+      projectId: this.projectId,
+      seq: snapshot.lastSeq + 1,
+      at: this.clock(),
+      type: 'constraints.replaced',
+      payload: { constraints: prepared.payload.constraints },
+    })
+    return after.project.constraints
+  }
+
+  /**
+   * Read AGENTS.md and reconcile it with the aggregate, serialized with all
+   * other file operations. A missing file is exported only when the aggregate
+   * already has constraints; an existing file without the managed block is
+   * left untouched and reported as `block_missing`.
+   */
+  async syncConstraintFileUnlocked({ trigger = 'manual', initial = false } = {}) {
+    if (!this.constraintFileSync) return this.constraintsFileSnapshotUnlocked()
+    await this.requireOpen()
+    const adapter = this.constraintFileAdapter
+    for (let attempt = 0; attempt < CONSTRAINT_FILE_SYNC_MAX_ATTEMPTS; attempt += 1) {
+      const read = await adapter.read()
+      const now = this.clock()
+      const fingerprint = read.exists && typeof read.text === 'string'
+        ? constraintFileFingerprint(read.text)
+        : null
+      const base = {
+        available: read.available,
+        exists: read.exists,
+        fingerprint,
+        readOnly: read.readOnly === true,
+      }
+      if (!read.available) {
+        this.setConstraintFileState({
+          ...base,
+          status: 'unavailable',
+          error: constraintFileError(read.error),
+          hasBlock: false,
+          jsonText: null,
+          appliedFingerprint: null,
+          readOnly: true,
+        })
+        return this.constraintsFileSnapshotUnlocked()
+      }
+      if (read.error !== null && read.error !== undefined) {
+        this.setConstraintFileState({
+          ...base,
+          status: 'error',
+          error: constraintFileError(read.error),
+          hasBlock: false,
+          jsonText: null,
+          appliedFingerprint: null,
+          readOnly: true,
+        })
+        this.structuredLogger?.warn?.('constraint_file', 'constraint_file.read_failed', {
+          projectId: this.projectId,
+          trigger,
+          code: read.error.code ?? null,
+        })
+        return this.constraintsFileSnapshotUnlocked()
+      }
+      if (this.isReadOnly()) {
+        const parsed = read.exists ? parseConstraintDocument(read.text) : null
+        this.setConstraintFileState({
+          ...base,
+          status: 'read_only',
+          error: parsed?.error ? { code: 'constraint_file_malformed', message: parsed.error } : null,
+          hasBlock: parsed?.present === true,
+          jsonText: parsed?.jsonText ?? null,
+          readOnly: true,
+        })
+        return this.constraintsFileSnapshotUnlocked()
+      }
+      const current = this.actor.current()
+      const currentConstraints = current.snapshot.project?.constraints ?? []
+      if (!read.exists) {
+        if (currentConstraints.length === 0) {
+          this.setConstraintFileState({
+            ...base,
+            status: 'file_missing',
+            error: null,
+            hasBlock: false,
+            jsonText: null,
+            appliedFingerprint: null,
+          })
+          return this.constraintsFileSnapshotUnlocked()
+        }
+        const selfReference = currentConstraints.find(constraint => (
+          constraintReferencesConstraintFile(constraint)
+          && typeof constraint.docRef?.hash === 'string'
+          && constraint.docRef.hash.length > 0
+        ))
+        if (selfReference !== undefined) {
+          this.setConstraintFileState({
+            ...base,
+            status: 'error',
+            error: {
+              code: 'constraint_file_self_reference',
+              message: 'AGENTS.md 不存在，但聚合约束「' + selfReference.title
+                + '」引用了该文件并保留了哈希；为避免自引用哈希失效，未自动重建文件。请恢复 AGENTS.md，或在“编辑约束块”中移除该文档哈希后保存。',
+            },
+            hasBlock: false,
+            jsonText: null,
+            appliedFingerprint: null,
+          })
+          this.structuredLogger?.warn?.('constraint_file', 'constraint_file.self_reference_export_blocked', {
+            projectId: this.projectId,
+            trigger,
+            constraintId: selfReference.id,
+          })
+          return this.constraintsFileSnapshotUnlocked()
+        }
+        try {
+          const nextText = upsertConstraintBlock('', currentConstraints).text
+          await adapter.write(nextText)
+          const writtenFingerprint = constraintFileFingerprint(nextText)
+          this.setConstraintFileState({
+            ...base,
+            exists: true,
+            available: true,
+            readOnly: false,
+            fingerprint: writtenFingerprint,
+            appliedFingerprint: writtenFingerprint,
+            status: 'synced',
+            error: null,
+            hasBlock: true,
+            jsonText: formatConstraintJson(currentConstraints),
+            lastSyncedAt: now,
+          })
+          this.structuredLogger?.info?.('constraint_file', 'constraint_file.exported', {
+            projectId: this.projectId,
+            trigger,
+            count: currentConstraints.length,
+          })
+        } catch (error) {
+          const detail = constraintFileError(error)
+          this.setConstraintFileState({
+            ...base,
+            status: 'error',
+            error: detail,
+            hasBlock: false,
+            jsonText: null,
+            appliedFingerprint: null,
+            readOnly: true,
+          })
+          this.structuredLogger?.warn?.('constraint_file', 'constraint_file.export_failed', {
+            projectId: this.projectId,
+            trigger,
+            code: detail.code,
+          })
+        }
+        return this.constraintsFileSnapshotUnlocked()
+      }
+      const parsed = parseConstraintDocument(read.text)
+      if (!parsed.present) {
+        this.setConstraintFileState({
+          ...base,
+          status: 'block_missing',
+          error: null,
+          hasBlock: false,
+          jsonText: null,
+          appliedFingerprint: null,
+        })
+        return this.constraintsFileSnapshotUnlocked()
+      }
+      if (parsed.error) {
+        this.setConstraintFileState({
+          ...base,
+          status: 'error',
+          error: { code: 'constraint_file_malformed', message: parsed.error },
+          hasBlock: true,
+          jsonText: parsed.jsonText ?? null,
+        })
+        this.structuredLogger?.warn?.('constraint_file', 'constraint_file.parse_failed', {
+          projectId: this.projectId,
+          trigger,
+        })
+        return this.constraintsFileSnapshotUnlocked()
+      }
+      try {
+        const normalized = await this.normalizeConstraintsForFile(parsed.constraints, read.text)
+        const fresh = this.actor.current()
+        const freshConstraints = fresh.snapshot.project?.constraints ?? []
+        if (stableConstraintStringify(freshConstraints) === stableConstraintStringify(normalized)) {
+          const unchanged = this.constraintFileState.status === 'synced'
+            && this.constraintFileState.fingerprint === fingerprint
+          this.setConstraintFileState({
+            ...base,
+            status: 'synced',
+            error: null,
+            hasBlock: true,
+            jsonText: formatConstraintJson(normalized),
+            fingerprint,
+            appliedFingerprint: fingerprint,
+            lastSyncedAt: unchanged ? this.constraintFileState.lastSyncedAt : now,
+          })
+          return this.constraintsFileSnapshotUnlocked()
+        }
+        if (this.isReadOnly()) {
+          this.setConstraintFileState({
+            ...base,
+            status: 'read_only',
+            error: null,
+            hasBlock: true,
+            jsonText: parsed.jsonText ?? null,
+            readOnly: true,
+          })
+          return this.constraintsFileSnapshotUnlocked()
+        }
+        await this.actor.submit({
+          type: 'constraints.replace',
+          operationId: 'constraint-file:' + fingerprint.slice(7) + ':' + fresh.commitSeq,
+          expectedRevision: fresh.commitSeq,
+          payload: { constraints: normalized },
+          actor: { kind: 'system', id: 'constraint-file' },
+        })
+        this.setConstraintFileState({
+          ...base,
+          status: 'synced',
+          error: null,
+          hasBlock: true,
+          jsonText: formatConstraintJson(normalized),
+          fingerprint,
+          appliedFingerprint: fingerprint,
+          lastSyncedAt: now,
+        })
+        this.structuredLogger?.info?.('constraint_file', 'constraint_file.imported', {
+          projectId: this.projectId,
+          trigger,
+          initial,
+          count: normalized.length,
+        })
+        return this.constraintsFileSnapshotUnlocked()
+      } catch (error) {
+        if (error?.code === 'stale_revision' && attempt + 1 < CONSTRAINT_FILE_SYNC_MAX_ATTEMPTS) {
+          continue
+        }
+        const detail = constraintFileError(error)
+        this.setConstraintFileState({
+          ...base,
+          status: 'error',
+          error: detail,
+          hasBlock: true,
+          jsonText: parsed.jsonText ?? null,
+        })
+        this.structuredLogger?.warn?.('constraint_file', 'constraint_file.sync_failed', {
+          projectId: this.projectId,
+          trigger,
+          code: detail.code,
+          reason: detail.message,
+        })
+        return this.constraintsFileSnapshotUnlocked()
+      }
+    }
+    return this.constraintsFileSnapshotUnlocked()
+  }
+
+  async submitConstraintFileReplace(command) {
+    return this.enqueueConstraintFileOperation(async () => {
+      await this.requireOpen()
+      const operationId = command.operationId
+      if (typeof operationId !== 'string' || operationId.trim().length === 0 || operationId.length > 200) {
+        return this.actor.submit({ ...command, actor: { kind: 'owner', id: 'owner' } })
+      }
+      const aggregate = this.actor.current()
+      const existing = (aggregate.operations ?? []).find(operation => operation.operationId === operationId)
+      if (existing !== undefined) {
+        const operationEventIds = new Set(existing.eventIds ?? [])
+        const event = (aggregate.events ?? []).find(item => operationEventIds.has(item.id) && item.type === 'constraints.replaced')
+        const committedConstraints = event?.payload?.constraints
+        return this.actor.submit({
+          type: command.type,
+          operationId,
+          expectedRevision: command.expectedRevision,
+          payload: Array.isArray(committedConstraints)
+            ? { constraints: committedConstraints }
+            : command.payload,
+          actor: { kind: 'owner', id: 'owner' },
+        })
+      }
+      if (this.isReadOnly()) {
+        throw new CommandError('read_only', '当前项目数据处于只读模式，已拒绝写入。')
+      }
+      const adapter = this.constraintFileAdapter
+      const read = await adapter.read()
+      if (!read.available) {
+        throw new CommandError(
+          read.error?.code ?? 'constraint_file_unavailable',
+          read.error?.message ?? '项目目录不可用，无法读写 AGENTS.md。',
+        )
+      }
+      if (read.error !== null && read.error !== undefined) {
+        throw new CommandError(read.error.code ?? 'constraint_file_unreadable', read.error.message ?? '无法读取 AGENTS.md。')
+      }
+      if (read.exists && read.readOnly) {
+        throw new CommandError('constraint_file_read_only', 'AGENTS.md 是只读文件，无法在线编辑。')
+      }
+      const payload = command.payload
+      if (
+        payload === null
+        || typeof payload !== 'object'
+        || Array.isArray(payload)
+        || !Array.isArray(payload.constraints)
+      ) {
+        throw new CommandError('invalid_command', 'constraints.replace 的 constraints 必须是数组。')
+      }
+      const baseText = read.exists ? read.text : ''
+      let seed
+      try {
+        seed = upsertConstraintBlock(baseText, [])
+      } catch (error) {
+        throw constraintFileCommandError(error, 'constraint_file_malformed')
+      }
+      const assigned = assignConstraintIds(payload.constraints)
+      const prepared = await this.prepareConstraintDocRef(
+        { type: 'constraints.replace', payload: { constraints: assigned } },
+        { constraintFileText: seed.text },
+      )
+      const snapshot = this.actor.current()
+      const after = applyEvent(snapshot.snapshot, {
+        projectId: this.projectId,
+        seq: snapshot.lastSeq + 1,
+        at: this.clock(),
+        type: 'constraints.replaced',
+        payload: { constraints: prepared.payload.constraints },
+      })
+      const normalized = after.project.constraints
+      let next
+      try {
+        next = upsertConstraintBlock(baseText, normalized)
+      } catch (error) {
+        throw constraintFileCommandError(error, 'constraint_file_malformed')
+      }
+      try {
+        await adapter.write(next.text)
+      } catch (error) {
+        const detail = constraintFileError(error)
+        this.setConstraintFileState({
+          ...this.constraintFileState,
+          available: true,
+          exists: read.exists,
+          fingerprint: read.exists ? constraintFileFingerprint(read.text) : null,
+          status: 'error',
+          error: detail,
+          readOnly: true,
+        })
+        throw constraintFileCommandError(error, 'constraint_file_write_failed')
+      }
+      try {
+        const result = await this.actor.submit({
+          type: command.type,
+          operationId,
+          expectedRevision: command.expectedRevision,
+          payload: { constraints: normalized },
+          actor: { kind: 'owner', id: 'owner' },
+        })
+        const fingerprint = constraintFileFingerprint(next.text)
+        this.setConstraintFileState({
+          enabled: true,
+          path: CONSTRAINT_FILE_NAME,
+          available: true,
+          exists: true,
+          hasBlock: true,
+          status: 'synced',
+          error: null,
+          fingerprint,
+          appliedFingerprint: fingerprint,
+          lastSyncedAt: this.clock(),
+          readOnly: false,
+          jsonText: formatConstraintJson(normalized),
+        })
+        return result
+      } catch (error) {
+        let rollbackError = null
+        try {
+          if (read.exists) await adapter.write(read.text)
+          else await adapter.remove()
+        } catch (rollback) {
+          rollbackError = rollback
+        }
+        if (rollbackError !== null) {
+          this.setConstraintFileState({
+            ...this.constraintFileState,
+            status: 'error',
+            error: {
+              code: 'constraint_file_rollback_failed',
+              message: '保存约束失败，且无法恢复 AGENTS.md：' + (rollbackError?.message ?? String(rollbackError)),
+            },
+            readOnly: true,
+          })
+          throw new CommandError(
+            'constraint_file_rollback_failed',
+            '保存约束失败，且无法恢复 AGENTS.md：' + (rollbackError?.message ?? String(rollbackError)),
+          )
+        }
+        await this.syncConstraintFileUnlocked({ trigger: 'save-rollback' }).catch(() => {})
+        throw error
+      }
+    })
+  }
+
+  async submitLegacyConstraintFileCommand(command) {
+    return this.enqueueConstraintFileOperation(async () => {
+      await this.requireOpen()
+      const read = await this.constraintFileAdapter.read()
+      if (read.available && read.error !== null && read.error !== undefined) {
+        throw new CommandError(read.error.code ?? 'constraint_file_unreadable', read.error.message ?? '无法读取 AGENTS.md。')
+      }
+      if (read.available && read.exists) {
+        const parsed = parseConstraintDocument(read.text)
+        if (parsed.present) {
+          if (parsed.error) {
+            throw new CommandError('constraint_file_malformed', parsed.error)
+          }
+          throw new CommandError(
+            'constraint_file_managed',
+            'AGENTS.md 约束块是当前项目约束的来源，请通过 constraints.replace 或“项目规约”面板编辑保存。',
+          )
+        }
+      }
+      const prepared = await this.prepareConstraintDocRef(command)
+      const result = await this.actor.submit({
+        ...prepared,
+        actor: { kind: 'owner', id: 'owner' },
+      })
+      await this.syncConstraintFileUnlocked({ trigger: 'legacy-command' }).catch(error => {
+        this.recordConstraintFileFailure(error)
+      })
+      return result
+    })
   }
 
   /**
@@ -697,6 +1350,17 @@ export class CoreService {
         expectedRevision: command.expectedRevision,
         payload: {},
       })
+    }
+    if (command.type === 'constraints.replace') {
+      if (this.constraintFileSync) return this.submitConstraintFileReplace(command)
+      const preparedReplace = await this.prepareConstraintDocRef(command)
+      return this.actor.submit({
+        ...preparedReplace,
+        actor: { kind: 'owner', id: 'owner' },
+      })
+    }
+    if (this.constraintFileSync && LEGACY_CONSTRAINT_COMMAND_TYPES.has(command.type)) {
+      return this.submitLegacyConstraintFileCommand(command)
     }
     const prepared = await this.prepareConstraintDocRef(command)
     const result = await this.actor.submit({
@@ -1517,6 +2181,8 @@ export class CoreService {
   }
 
   async close() {
+    this.stopConstraintFileWatcher()
+    await this.constraintFileQueue.catch(() => {})
     const handle = this.storageHandle
     this.storageHandle = null
     this.store = null
