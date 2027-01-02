@@ -493,3 +493,17 @@ test('eventless outbox updates persist without advancing event revision', async 
     error => throwsCode(error, 'empty_outbox_update'),
   )
 })
+
+test('automatic engine hour buckets persist in the aggregate snapshot across reopen', async () => {
+  const storage = new MemoryStorage()
+  const store = makeStore(storage)
+  await store.open()
+  await store.commit({ events: [...baseEvents(), itemCreated(5), assignItem(6)] })
+  const raw = storage.peek()
+  assert.deepEqual(raw.snapshot.autoEngine.hours, {
+    '2026-02-01T00': { assigned: 1, reported: 0, reviewed: 0 },
+  })
+  const reopened = makeStore(storage)
+  const recovered = await reopened.open()
+  assert.deepEqual(recovered.snapshot.autoEngine.hours, raw.snapshot.autoEngine.hours)
+})

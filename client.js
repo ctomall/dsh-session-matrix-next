@@ -526,6 +526,75 @@ window.__ModuleLoader__.load({
       return ''
     }
 
+    function autoEngineDateKey(date) {
+      return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0')
+    }
+
+    /**
+     * Build the six local-hour chart and today's counters. Persisted UTC hour
+     * buckets from the server are preferred; the bounded diagnostics timeline
+     * is only a fallback for legacy compacted snapshots without hour buckets.
+     */
+    function autoEngineClientView(autoEngine, timeline, now = new Date()) {
+      const hourMs = 3_600_000
+      const currentHour = new Date(now)
+      currentHour.setMinutes(0, 0, 0)
+      const chartBase = currentHour.getTime() - 5 * hourMs
+      const buckets = Array.from({ length: 6 }, (_, index) => {
+        const start = new Date(chartBase + index * hourMs)
+        return {
+          label: String(start.getHours()).padStart(2, '0'),
+          assigned: 0,
+          reported: 0,
+          reviewed: 0,
+        }
+      })
+      const todayKey = autoEngineDateKey(now)
+      let todayAssigned = 0
+      let todayReported = 0
+      let todayReviewed = 0
+      const add = (at, counts) => {
+        if (!Number.isFinite(at)) return
+        const assigned = Number.isFinite(counts?.assigned) ? counts.assigned : 0
+        const reported = Number.isFinite(counts?.reported) ? counts.reported : 0
+        const reviewed = Number.isFinite(counts?.reviewed) ? counts.reviewed : 0
+        if (autoEngineDateKey(new Date(at)) === todayKey) {
+          todayAssigned += assigned
+          todayReported += reported
+          todayReviewed += reviewed
+        }
+        const index = Math.floor((at - chartBase) / hourMs)
+        if (index < 0 || index > 5) return
+        buckets[index].assigned += assigned
+        buckets[index].reported += reported
+        buckets[index].reviewed += reviewed
+      }
+      const persistedHours = Array.isArray(autoEngine?.hours) ? autoEngine.hours : null
+      if (persistedHours !== null) {
+        for (const bucket of persistedHours) add(Date.parse(bucket?.at ?? ''), bucket)
+      } else {
+        const eventFields = {
+          'workItem.assigned': 'assigned',
+          'run.reported': 'reported',
+          'review.completed': 'reviewed',
+        }
+        for (const event of Array.isArray(timeline) ? timeline : []) {
+          const field = eventFields[event?.type]
+          if (field === undefined) continue
+          add(Date.parse(event?.at ?? ''), { [field]: 1 })
+        }
+      }
+      return {
+        source: persistedHours !== null ? (autoEngine?.source ?? 'persisted') : 'events',
+        buckets,
+        chartMax: Math.max(1, ...buckets.map(bucket => bucket.assigned + bucket.reported + bucket.reviewed)),
+        todayAssigned,
+        todayReported,
+        todayReviewed,
+        todayTotal: todayAssigned + todayReported + todayReviewed,
+      }
+    }
+
     function v3ToneForItem(item) {
       if (item.state === 'done') return 'success'
       if (item.state === 'running' || item.state === 'assigned') return 'brand'
@@ -4876,36 +4945,9 @@ window.__ModuleLoader__.load({
       const runningProjects = projects.filter(project => project.schedule !== 'paused').length
       const pendingTotal = Number.isFinite(totals.openExceptions) ? totals.openExceptions : inbox.length
       const truncatedNote = totals.inboxTruncated ? ' · 仅显示最近 ' + inbox.length + ' 项' : ''
-      const today = new Date()
-      const todayKey = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0')
-      const isToday = value => {
-        const date = new Date(value)
-        if (Number.isNaN(date.getTime())) return false
-        return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0') === todayKey
-      }
-      const todayAuto = autoEvents.filter(event => isToday(event.at))
-      const todayAssign = todayAuto.filter(event => event.type === 'workItem.assigned').length
-      const todayReport = todayAuto.filter(event => event.type === 'run.reported').length
-      const todayPass = todayAuto.filter(event => event.type === 'review.completed').length
-      const hourMs = 3600000
-      const currentHour = new Date()
-      currentHour.setMinutes(0, 0, 0)
-      const chartBase = currentHour.getTime() - 5 * hourMs
-      const chartBuckets = Array.from({ length: 6 }, (_, index) => {
-        const start = new Date(chartBase + index * hourMs)
-        return { label: String(start.getHours()).padStart(2, '0'), assign: 0, report: 0, pass: 0 }
-      })
-      for (const event of autoEvents) {
-        const at = Date.parse(event.at)
-        if (!Number.isFinite(at)) continue
-        const index = Math.floor((at - chartBase) / hourMs)
-        if (index < 0 || index > 5) continue
-        const bucket = chartBuckets[index]
-        if (event.type === 'workItem.assigned') bucket.assign += 1
-        else if (event.type === 'run.reported') bucket.report += 1
-        else if (event.type === 'review.completed') bucket.pass += 1
-      }
-      const chartMax = Math.max(1, ...chartBuckets.map(bucket => bucket.assign + bucket.report + bucket.pass))
+      const autoView = autoEngineClientView(data?.autoEngine, autoEvents)
+      const chartBuckets = autoView.buckets
+      const chartMax = autoView.chartMax
       const feedEvents = autoEvents.slice(0, 5)
       const tokenUsed = budgetTotals.tokens ?? 0
       const tokenLimit = budgetTotals.dailyTokens ?? 0
@@ -4925,7 +4967,7 @@ window.__ModuleLoader__.load({
         kpiCard('进行中', 'brand', String(totals.activeWorkItems ?? 0), '活跃运行 ' + (totals.activeRuns ?? 0) + ' · 执行/评审/阻塞/等待人工'),
         kpiCard('待安排', 'neutral', String(totals.pendingWorkItems ?? 0), '等待可用席位'),
         kpiCard('在线席位', 'success', String(totals.seats ?? 0), '执行中 ' + (totals.seatsInExecution ?? 0) + ' · 待评审 ' + (totals.seatsInReview ?? 0)),
-        kpiCard('今日自动动作', 'brand', String(todayAuto.length), '分派 ' + todayAssign + ' · 汇报 ' + todayReport + ' · 通过 ' + todayPass),
+        kpiCard('今日自动动作', 'brand', String(autoView.todayTotal), '分派 ' + autoView.todayAssigned + ' · 汇报 ' + autoView.todayReported + ' · 评审 ' + autoView.todayReviewed),
         kpiCard('Token 预算', 'warn', tokenPct === null ? '—' : tokenPct + '%', budgetSub))
 
       const inboxCard = h('section', { className: 'smn-wb-inbox' + (visibleExceptions.length === 0 ? ' empty' : ''), 'aria-label': '全部项目待处理' },
@@ -5059,9 +5101,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-v3-card-hint' }, '近 6 小时动作' + (totals.autoEventsTruncated ? ' · 最近 ' + autoEvents.length + ' 条' : ''))),
         h('div', { className: 'smn-v3-chart', 'aria-label': '全部项目近 6 小时自动动作' }, chartBuckets.map(bucket => h('div', { key: bucket.label, className: 'smn-v3-bar-col' },
           h('div', { className: 'smn-v3-bar-stack' },
-            bucket.assign > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.assign / chartMax * 80)) + 'px', background: '#4d93f8' } }) : null,
-            bucket.report > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.report / chartMax * 80)) + 'px', background: '#2dd4bf' } }) : null,
-            bucket.pass > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.pass / chartMax * 80)) + 'px', background: '#4ed17e' } }) : null)))),
+            bucket.assigned > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.assigned / chartMax * 80)) + 'px', background: '#4d93f8' } }) : null,
+            bucket.reported > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.reported / chartMax * 80)) + 'px', background: '#2dd4bf' } }) : null,
+            bucket.reviewed > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.reviewed / chartMax * 80)) + 'px', background: '#4ed17e' } }) : null)))),
         h('div', { className: 'smn-v3-chart-labels', 'aria-hidden': true }, chartBuckets.map(bucket => h('span', { key: bucket.label }, bucket.label))),
         feedEvents.length === 0
           ? h('p', { className: 'smn-v3-empty' }, '最近没有自动动作。')
@@ -5292,37 +5334,9 @@ window.__ModuleLoader__.load({
       const executingCount = (stateTotals.assigned ?? 0) + (stateTotals.running ?? 0)
       const objectiveTitleById = new Map(objectives.map(objective => [objective.id, objective.title]))
       const timeline = Array.isArray(activity?.timeline) ? activity.timeline : []
-      const today = new Date()
-      const todayKey = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0')
-      const isToday = value => {
-        const date = new Date(value)
-        if (Number.isNaN(date.getTime())) return false
-        return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0') === todayKey
-      }
-      const autoEventTypes = new Set(['workItem.assigned', 'run.reported', 'review.completed'])
-      const todayAuto = timeline.filter(event => isToday(event.at) && autoEventTypes.has(event.type))
-      const todayAssign = todayAuto.filter(event => event.type === 'workItem.assigned').length
-      const todayReport = todayAuto.filter(event => event.type === 'run.reported').length
-      const todayPass = todayAuto.filter(event => event.type === 'review.completed').length
-      const hourMs = 3600000
-      const currentHour = new Date()
-      currentHour.setMinutes(0, 0, 0)
-      const chartBase = currentHour.getTime() - 5 * hourMs
-      const chartBuckets = Array.from({ length: 6 }, (_, index) => {
-        const start = new Date(chartBase + index * hourMs)
-        return { label: String(start.getHours()).padStart(2, '0'), assign: 0, report: 0, pass: 0 }
-      })
-      for (const event of timeline) {
-        const at = Date.parse(event.at)
-        if (!Number.isFinite(at)) continue
-        const index = Math.floor((at - chartBase) / hourMs)
-        if (index < 0 || index > 5) continue
-        const bucket = chartBuckets[index]
-        if (event.type === 'workItem.assigned') bucket.assign += 1
-        else if (event.type === 'run.reported') bucket.report += 1
-        else if (event.type === 'review.completed') bucket.pass += 1
-      }
-      const chartMax = Math.max(1, ...chartBuckets.map(bucket => bucket.assign + bucket.report + bucket.pass))
+      const autoView = autoEngineClientView(core?.autoEngine, timeline)
+      const chartBuckets = autoView.buckets
+      const chartMax = autoView.chartMax
       let distribution
       if (workItems.length >= workItemTotal && workItemTotal > 0) {
         const byState = { executing: 0, review: 0, pending: 0, assist: 0, waiting: 0 }
@@ -5359,7 +5373,9 @@ window.__ModuleLoader__.load({
         donutOffset += pct
         return circle
       })
-      const feedEvents = timeline.filter(event => autoEventTypes.has(event.type)).slice(-3).reverse()
+      const feedEvents = timeline
+        .filter(event => event.type === 'workItem.assigned' || event.type === 'run.reported' || event.type === 'review.completed')
+        .slice(0, 3)
       const tokenUsed = budget?.usage?.project?.tokens ?? 0
       const tokenLimit = snapshot.policy?.budgets?.project?.dailyTokens ?? 0
       const tokenPct = tokenLimit > 0 ? Math.max(0, Math.round((tokenUsed / tokenLimit) * 100)) : null
@@ -5415,7 +5431,7 @@ window.__ModuleLoader__.load({
         kpiCard('进行中', 'brand', String(activeCount), '执行 ' + executingCount + ' · 评审 ' + reviewCount + ' · 协助 ' + assistCount),
         kpiCard('待安排', 'neutral', String(pendingCount), '等待可用席位'),
         kpiCard('在线席位', 'success', String(boundSeats.length), '执行中 ' + seatsInExecution.size + ' · 待评审 ' + seatsInReview.size),
-        kpiCard('今日自动动作', 'brand', String(todayAuto.length), '分派 ' + todayAssign + ' · 汇报 ' + todayReport + ' · 通过 ' + todayPass),
+        kpiCard('今日自动动作', 'brand', String(autoView.todayTotal), '分派 ' + autoView.todayAssigned + ' · 汇报 ' + autoView.todayReported + ' · 评审 ' + autoView.todayReviewed),
         kpiCard('Token 预算', 'warn', tokenPct === null ? '—' : tokenPct + '%', tokenLimit > 0 ? formatCompactNumber(tokenUsed) + ' / ' + formatCompactNumber(tokenLimit) : '未设置预算'))
       const workTabs = [
         { id: 'active', label: '进行中', count: activeCount },
@@ -5506,9 +5522,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-v3-card-hint' }, '近 6 小时动作')),
         h('div', { className: 'smn-v3-chart', 'aria-label': '近 6 小时自动动作' }, chartBuckets.map(bucket => h('div', { key: bucket.label, className: 'smn-v3-bar-col' },
           h('div', { className: 'smn-v3-bar-stack' },
-            bucket.assign > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.assign / chartMax * 80)) + 'px', background: '#4d93f8' } }) : null,
-            bucket.report > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.report / chartMax * 80)) + 'px', background: '#2dd4bf' } }) : null,
-            bucket.pass > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.pass / chartMax * 80)) + 'px', background: '#4ed17e' } }) : null)))),
+            bucket.assigned > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.assigned / chartMax * 80)) + 'px', background: '#4d93f8' } }) : null,
+            bucket.reported > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.reported / chartMax * 80)) + 'px', background: '#2dd4bf' } }) : null,
+            bucket.reviewed > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.reviewed / chartMax * 80)) + 'px', background: '#4ed17e' } }) : null)))),
         h('div', { className: 'smn-v3-chart-labels', 'aria-hidden': true }, chartBuckets.map(bucket => h('span', { key: bucket.label }, bucket.label))),
         feedEvents.length === 0
           ? h('p', { className: 'smn-v3-empty' }, '最近没有自动动作。')

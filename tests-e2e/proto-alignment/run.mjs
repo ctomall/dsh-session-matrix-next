@@ -495,6 +495,7 @@ async function verifyAutomaticRotation(api) {
     seatId,
     secondItemId: secondId,
     oldSessionId: 'proto-auto-rotate-old',
+    autoEngine: boot.snapshot.autoEngine ?? null,
     seat: rotatedSeat === undefined ? null : {
       sessionId: rotatedSeat.sessionId,
       bindingEpoch: rotatedSeat.bindingEpoch,
@@ -752,6 +753,25 @@ async function main() {
     itemCounts: firstAggregatePage.itemCounts,
     budget: firstAggregatePage.totals?.budget,
   })
+  const autoProjectView = await api.request('/core/bootstrap?view=workbench', {
+    projectId: autoRotation.projectId,
+  })
+  const autoProjectHours = Array.isArray(autoProjectView.autoEngine?.hours) ? autoProjectView.autoEngine.hours : []
+  const aggregateEngineHours = Array.isArray(firstAggregatePage.autoEngine?.hours) ? firstAggregatePage.autoEngine.hours : []
+  check('自动引擎小时桶持久化并在单项目与全部项目接口返回', autoProjectView.autoEngine?.source === 'persisted'
+    && autoProjectView.autoEngine?.retentionHours === 48
+    && autoProjectHours.some(hour => typeof hour.hour === 'string'
+      && typeof hour.at === 'string'
+      && hour.assigned >= 1
+      && hour.reported >= 0
+      && hour.reviewed >= 0)
+    && firstAggregatePage.autoEngine?.source === 'persisted'
+    && firstAggregatePage.autoEngine?.retentionHours === 48
+    && aggregateEngineHours.some(hour => hour.assigned >= 1)
+    && firstAggregatePage.projects.every(project => project.autoEngineSource === 'persisted'), {
+    projectAutoEngine: autoProjectView.autoEngine,
+    aggregateAutoEngine: firstAggregatePage.autoEngine,
+  })
   const boot = await api.request('/core/bootstrap')
   evidence.stages.seededState = {
     objectives: Object.values(boot.snapshot.objectives ?? {}).map(objective => objective.title),
@@ -768,19 +788,32 @@ async function main() {
     await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
     await page.waitForSelector('.smn-v3-rail', { timeout: 30000 })
     await page.waitForSelector('.smn-v3-all-project-list', { timeout: 30000 })
+    await page.waitForFunction(() => (
+      document.querySelectorAll('.smn-v3-card[aria-label="全部项目自动引擎"] .smn-v3-bar-seg').length > 0
+    ), null, { timeout: 30000 })
     const projectSelect = page.locator('#smn-project-select')
     const tabs = await page.locator('.smn-tabs .smn-tab').allTextContents()
     check('一级页签为 工作台 / 目标 / 团队 / 设置', JSON.stringify(tabs.map(text => text.trim())) === JSON.stringify(['工作台', '目标', '团队', '设置']), tabs)
     const initialScope = await projectSelect.inputValue()
     const aggregateKpiLabels = await page.locator('.smn-v3-kpi-label').allTextContents()
+    const aggregateAutoKpiSub = await page.locator('.smn-v3-kpi')
+      .filter({ hasText: '今日自动动作' })
+      .first()
+      .locator('.smn-v3-kpi-sub')
+      .textContent()
+    const aggregateAutoBars = await page.locator('.smn-v3-card[aria-label="全部项目自动引擎"] .smn-v3-bar-seg').count()
     check('工作台默认范围为全部项目并显示聚合 KPI、自动引擎、席位与预算', initialScope === '__all__'
       && await page.locator('.smn-v3-all-project-list').count() === 1
       && aggregateKpiLabels.some(text => text.includes('今日自动动作'))
       && aggregateKpiLabels.some(text => text.includes('Token 预算'))
       && await page.locator('.smn-v3-card[aria-label="全部项目自动引擎"]').count() === 1
-      && await page.locator('.smn-v3-card[aria-label="全部项目在线席位"]').count() === 1, {
+      && await page.locator('.smn-v3-card[aria-label="全部项目在线席位"]').count() === 1
+      && (aggregateAutoKpiSub ?? '').includes('评审')
+      && aggregateAutoBars > 0, {
       initialScope,
       aggregateKpiLabels,
+      aggregateAutoKpiSub,
+      aggregateAutoBars,
     })
     await page.getByRole('tab', { name: /待安排/ }).click()
     await page.waitForFunction(() => (

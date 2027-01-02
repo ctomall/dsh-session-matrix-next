@@ -2,7 +2,7 @@
 
 验证时间：2027-01-02（Asia/Shanghai，UTC+8）；原型对齐证据生成于 `2027-01-02T02:29:27Z`–`2027-01-02T02:30:22Z`，M3-4 升级回归证据生成于 `2027-01-02T02:30:37Z`–`2027-01-02T02:31:42Z`，M1-8 证据生成于 `2027-01-02T02:31:44Z`。<br>
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
-验证范围：工作台默认“全部项目”、跨项目工作项分页、聚合自动引擎/在线席位/今日自动动作/Token 预算，以及目标/团队/设置的单项目规则。
+验证范围：工作台默认“全部项目”、跨项目工作项分页、聚合自动引擎/在线席位/今日自动动作/Token 预算，以及目标/团队/设置的单项目规则。本记录为任务 7 时点的验证；任务 8 已将自动引擎与今日自动动作改为持久化小时桶，见 [VERIFICATION-AUTO-ENGINE.md](VERIFICATION-AUTO-ENGINE.md)。
 
 ## 实现
 
@@ -28,7 +28,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - Hub 的 `autoEvents` 取每个项目 `buildDiagnostics` 最近 40 条安全事件中类型为 `workItem.assigned`、`run.reported`、`review.completed` 的条目，按时间倒序合并，全局最多返回 100 条；`autoEventsTruncated` 标记截断。
 - `seats` 最多返回 50 个，按活跃运行/评审数、项目、创建时间、名称排序；`seatsTruncated` 标记截断。`totals.seats` 仍为全部项目未移除席位数，`totals.seatsReturned` 为本次返回数。
 - `totals.budget` 汇总 `day`、`tokens`、`dailyTokens`、`wakeups`、`dailyWakeups`、`exhaustedProjects`、`warningProjects`、`violationProjects` 与 `projectsWithBudget`；项目行同时带有 `seatsInExecution`、`seatsInReview` 与预算标记。
-- 今日自动动作与近 6 小时柱状图由前端按浏览器本地时区从聚合 `autoEvents` 计算，规则与单项目自动引擎一致：所有分派/汇报/评审事件按时间分桶，今日计数只统计本地当日事件。
+- 今日自动动作与近 6 小时柱状图在任务 7 时由前端按浏览器本地时区从聚合 `autoEvents` 计算，规则与单项目自动引擎一致：所有分派/汇报/评审事件按时间分桶，今日计数只统计本地当日事件；任务 8 起改由持久化小时桶驱动。
 
 ### 界面
 
@@ -79,7 +79,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 
 - 全部项目视图只读；处理收件箱或查看工作项详情都会切换/进入具体项目，不提供跨项目写入。
 - 工作项分页只有状态页签与“加载更多”，不提供跨项目搜索、排序、项目筛选或虚拟滚动；反复加载很多页后 DOM 行数会增长。
-- 自动引擎与今日自动动作仍是每项目最近 40 条诊断事件、全局最多 100 条的有界近似，不是持久化小时统计；任务 8 将补齐持久化小时统计。项目暂停时不会产生新事件，但近似结果仍可能缺少更早历史。
+- 自动引擎与今日自动动作在任务 7 时仍是每项目最近 40 条诊断事件、全局最多 100 条的有界近似；任务 8 已改为最近 48 个 UTC 小时的持久化小时桶（见 [VERIFICATION-AUTO-ENGINE.md](VERIFICATION-AUTO-ENGINE.md)）。
 - 席位最多返回 50 个、自动事件最多返回 100 条，超出时通过 `seatsTruncated`/`autoEventsTruncated` 与界面提示说明，不提供翻页；`totals.seats` 等项目计数仍为全量。
 - Token 预算合计为各项目日预算/当日已用量的简单合计（项目各自账期与预算上限），不是统一账期重算，也不在全部项目视图内修改预算；超限/接近项目数来自各项目预算状态摘要。
 - 工作台默认全部项目后，切换目标/团队/设置会自动退出聚合范围并保留当前单项目；该规则通过切换页签触发，不写入 URL 或本地存储。

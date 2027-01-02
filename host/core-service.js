@@ -7,6 +7,7 @@ import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
 import {
   SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION,
+  AUTO_ENGINE_EVENT_FIELDS,
   PLAN_LIMITS,
   assignmentPolicyOf,
   budgetStatus,
@@ -22,6 +23,7 @@ import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
 import { buildDiagnostics } from './application/diagnostics.js'
 import {
+  buildAutoEngineView,
   buildExceptionContexts,
   buildProjectItemPage,
   buildProjectWorkbenchScope,
@@ -34,7 +36,7 @@ export const CORE_TABLE_NAME = 'projects'
 export const DEFAULT_PROJECT_ID = 'project_default'
 export const DEFAULT_PROJECT_NAME = '默认项目'
 
-const AGGREGATE_AUTO_EVENT_TYPES = new Set(['workItem.assigned', 'run.reported', 'review.completed'])
+const AGGREGATE_AUTO_EVENT_TYPES = new Set(Object.keys(AUTO_ENGINE_EVENT_FIELDS))
 
 export const OWNER_COMMAND_TYPES = new Set([
   'project.update',
@@ -229,6 +231,7 @@ export class CoreService {
         itemLimit: options.itemLimit,
         itemCursor: options.itemCursor,
         focusItemId: options.focusItemId,
+        now: this.clock(),
       })
     }
     const aggregate = this.actor.current()
@@ -252,13 +255,15 @@ export class CoreService {
     await this.requireOpen()
     await this.actor.ensureLoaded()
     const aggregate = this.store.peek()
+    const now = this.clock()
     const timeline = buildDiagnostics(aggregate, {
       limit: 40,
-      now: this.clock(),
+      now,
     }).timeline
     return {
       ...buildProjectWorkbenchScope(aggregate),
       autoEvents: timeline.filter(event => AGGREGATE_AUTO_EVENT_TYPES.has(event.type)),
+      autoEngine: buildAutoEngineView(aggregate, { now }),
     }
   }
 

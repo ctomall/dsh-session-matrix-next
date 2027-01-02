@@ -1,5 +1,10 @@
 import { CommandError } from './errors.js'
-import { budgetStatus, createDefaultPolicy } from '../domain/model.js'
+import {
+  AUTO_ENGINE_EVENT_FIELDS,
+  AUTO_ENGINE_RETENTION_HOURS,
+  budgetStatus,
+  createDefaultPolicy,
+} from '../domain/model.js'
 
 export const WORKBENCH_DEFAULT_ITEM_LIMIT = 50
 export const WORKBENCH_MAX_ITEM_LIMIT = 200
@@ -17,6 +22,8 @@ const ALL_PROJECTS_ITEM_SCOPE_STATES = {
   pending: new Set(['open', 'ready']),
   done: new Set(['done']),
 }
+
+const AUTO_ENGINE_HOUR_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}$/
 
 const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
 
@@ -173,6 +180,101 @@ export function encodeAggregateItemCursor(item) {
     item?.id ?? '',
     item?.projectId ?? '',
   ]), 'utf8').toString('base64url')
+}
+
+function autoEngineHourView(hour, bucket) {
+  return {
+    hour,
+    at: hour + ':00:00.000Z',
+    assigned: Number.isSafeInteger(bucket?.assigned) ? bucket.assigned : 0,
+    reported: Number.isSafeInteger(bucket?.reported) ? bucket.reported : 0,
+    reviewed: Number.isSafeInteger(bucket?.reviewed) ? bucket.reviewed : 0,
+  }
+}
+
+/**
+ * Persistent automatic-engine hourly counters. New projections keep the last
+ * 48 UTC hour buckets in `snapshot.autoEngine.hours`; legacy compacted
+ * snapshots without that field fall back to counting retained events in the
+ * same 48-hour window so the workbench never regresses to an empty chart.
+ */
+export function buildAutoEngineView(aggregate, { now = new Date().toISOString() } = {}) {
+  const snapshot = aggregate?.snapshot ?? {}
+  const nowMs = Date.parse(now)
+  const currentHourMs = Number.isFinite(nowMs)
+    ? Math.floor(nowMs / 3_600_000) * 3_600_000
+    : Math.floor(Date.now() / 3_600_000) * 3_600_000
+  const cutoffMs = currentHourMs - (AUTO_ENGINE_RETENTION_HOURS - 1) * 3_600_000
+  const windowStartKey = new Date(cutoffMs).toISOString().slice(0, 13)
+  const windowEndKey = new Date(currentHourMs).toISOString().slice(0, 13)
+  const stored = snapshot.autoEngine
+  if (stored !== null && typeof stored === 'object' && stored.hours !== null && typeof stored.hours === 'object') {
+    const hours = Object.entries(stored.hours)
+      .filter(([hour]) => AUTO_ENGINE_HOUR_PATTERN.test(hour) && hour >= windowStartKey && hour <= windowEndKey)
+      .map(([hour, bucket]) => autoEngineHourView(hour, bucket))
+      .sort((left, right) => left.hour.localeCompare(right.hour))
+    return {
+      retentionHours: AUTO_ENGINE_RETENTION_HOURS,
+      source: 'persisted',
+      hours,
+    }
+  }
+  const buckets = new Map()
+  for (const event of Array.isArray(aggregate?.events) ? aggregate.events : []) {
+    const field = AUTO_ENGINE_EVENT_FIELDS[event?.type]
+    if (field === undefined) continue
+    const atMs = Date.parse(event?.at)
+    if (!Number.isFinite(atMs)) continue
+    const hourMs = Math.floor(atMs / 3_600_000) * 3_600_000
+    if (hourMs < cutoffMs || hourMs > currentHourMs) continue
+    const hour = new Date(hourMs).toISOString().slice(0, 13)
+    const bucket = buckets.get(hour) ?? { assigned: 0, reported: 0, reviewed: 0 }
+    bucket[field] += 1
+    buckets.set(hour, bucket)
+  }
+  return {
+    retentionHours: AUTO_ENGINE_RETENTION_HOURS,
+    source: 'events',
+    hours: [...buckets.entries()]
+      .map(([hour, bucket]) => autoEngineHourView(hour, bucket))
+      .sort((left, right) => left.hour.localeCompare(right.hour)),
+  }
+}
+
+/**
+ * Merge per-project automatic-engine hour buckets for the all-projects view.
+ * The caller passes each project's `buildAutoEngineView` result; counts are
+ * summed by UTC hour and the aggregate source reports whether every project
+ * is persisted, all fell back to events, or the set is mixed.
+ */
+export function mergeAutoEngineViews(views) {
+  const list = Array.isArray(views) ? views : []
+  const buckets = new Map()
+  let persisted = 0
+  let events = 0
+  for (const view of list) {
+    if (view?.source === 'persisted') persisted += 1
+    else if (view?.source === 'events') events += 1
+    for (const hour of Array.isArray(view?.hours) ? view.hours : []) {
+      if (!AUTO_ENGINE_HOUR_PATTERN.test(hour?.hour)) continue
+      const bucket = buckets.get(hour.hour) ?? { assigned: 0, reported: 0, reviewed: 0 }
+      bucket.assigned += Number.isSafeInteger(hour.assigned) ? hour.assigned : 0
+      bucket.reported += Number.isSafeInteger(hour.reported) ? hour.reported : 0
+      bucket.reviewed += Number.isSafeInteger(hour.reviewed) ? hour.reviewed : 0
+      buckets.set(hour.hour, bucket)
+    }
+  }
+  const total = list.length
+  const source = total > 0 && persisted === total
+    ? 'persisted'
+    : (total > 0 && events === total ? 'events' : 'mixed')
+  return {
+    retentionHours: AUTO_ENGINE_RETENTION_HOURS,
+    source,
+    hours: [...buckets.entries()]
+      .map(([hour, bucket]) => autoEngineHourView(hour, bucket))
+      .sort((left, right) => left.hour.localeCompare(right.hour)),
+  }
 }
 
 /**
@@ -360,7 +462,7 @@ export function buildExceptionContexts(aggregate, exceptionIds) {
  * paging work items while returning the counts needed for progress, state
  * rails and capacity checks.
  */
-export function buildWorkbenchView(aggregate, { itemLimit, itemCursor, focusItemId } = {}) {
+export function buildWorkbenchView(aggregate, { itemLimit, itemCursor, focusItemId, now = new Date().toISOString() } = {}) {
   const snapshot = aggregate?.snapshot ?? {}
   const limit = parseItemLimit(itemLimit)
   const cursor = decodeCursor(itemCursor)
@@ -487,6 +589,7 @@ export function buildWorkbenchView(aggregate, { itemLimit, itemCursor, focusItem
     outbox,
     timers: [],
     budget: budgetStatus(snapshot),
+    autoEngine: buildAutoEngineView(aggregate, { now }),
     page: {
       view: 'workbench',
       limit,

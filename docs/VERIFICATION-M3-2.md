@@ -121,3 +121,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64；Playwright Chrom
 - [tests-e2e/m3-2/crash-child.mjs](../tests-e2e/m3-2/crash-child.mjs)
 - [tests-e2e/m3-2/seed-storage.mjs](../tests-e2e/m3-2/seed-storage.mjs)
 - [docs/UI-MOTION.md](UI-MOTION.md)
+
+## 后续复跑（2027-01-02，自动引擎持久化小时统计工作区改动期间）
+
+在自动引擎持久化小时统计工作区改动期间再次运行 `node --expose-gc tests-e2e/m3-2/run.mjs`（证据生成于 `2027-01-02T02:40:54Z`–`2027-01-02T02:41:19Z`）：**27/27 检查通过**。容量夹具仍为 2000 工作项 / 100000 事件（80000 基线 + 20000 保留事件），崩溃三边界、8 路并发与读模型重建保持通过；新增的空 `autoEngine.hours` 让有界工作台首屏载荷由旧记录的 33,588 字节升到 **35,355 字节**（仍低于 200KB 目标），恢复耗时约 766ms，构建首屏视图约 17ms。本轮未重新生成旧的真实 DSH 界面截图，界面验证仍由原型对齐脚本覆盖；本轮 `pnpm test` 为 226 项通过。

@@ -13,6 +13,7 @@ import {
   ALL_PROJECTS_DEFAULT_AUTO_EVENT_LIMIT,
   ALL_PROJECTS_DEFAULT_SEAT_LIMIT,
   encodeAggregateItemCursor,
+  mergeAutoEngineViews,
   parseAggregateInboxLimit,
   parseAggregateItemCursor,
   parseAggregateItemLimit,
@@ -985,6 +986,7 @@ export class ProjectHub {
     const allAutoEvents = []
     const allSeats = []
     const itemCandidates = []
+    const autoEngineViews = []
     for (const entry of this.registry.projects) {
       const runtime = this.getRuntime(entry.id)
       const summary = await runtime.core.workbenchScopeSummary()
@@ -1005,6 +1007,7 @@ export class ProjectHub {
         seatsInExecution: summary.seatsInExecution ?? 0,
         seatsInReview: summary.seatsInReview ?? 0,
         budget: summary.budget ?? null,
+        autoEngineSource: summary.autoEngine?.source ?? null,
         openExceptions: summary.exceptions.length,
       })
       for (const exception of summary.exceptions) {
@@ -1016,6 +1019,7 @@ export class ProjectHub {
       for (const seat of summary.seatDetails ?? []) {
         allSeats.push({ ...seat, projectId: entry.id, projectName: entry.name })
       }
+      autoEngineViews.push(summary.autoEngine ?? null)
       const page = await runtime.core.workbenchItemPage({
         limit: itemLimit + 1,
         after: itemCursor,
@@ -1135,6 +1139,7 @@ export class ProjectHub {
       pending: totals.pendingWorkItems,
       done: totals.doneWorkItems,
     }
+    const autoEngine = mergeAutoEngineViews(autoEngineViews)
     return {
       generatedAt: this.clock(),
       inboxLimit,
@@ -1154,6 +1159,7 @@ export class ProjectHub {
       },
       seats,
       autoEvents,
+      autoEngine,
       totals,
     }
   }

@@ -61,7 +61,7 @@ class Harness {
       type,
       payload,
       actor: overrides.actor ?? { kind: 'owner', id: 'owner' },
-      at: new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString(),
+      at: overrides.at ?? new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString(),
     }
   }
 
@@ -2395,4 +2395,38 @@ test('perPhase rotation falls back to run boundaries for work items without phas
   assert.deepEqual(planAutomaticSessionRotations(h.state).map(plan => [plan.seatId, plan.reason]), [
     ['seat_exec', 'per_phase'],
   ])
+})
+
+test('automatic engine persists hourly counters, ignores idempotent replays and prunes old buckets', () => {
+  const h = new Harness()
+  addItem(h, 'item_1', { requiredRole: 'backend' })
+  finishAcceptedItem(h, 'item_1', 'run_1', 'review_1')
+  const firstHour = '2026-01-01T00'
+  assert.deepEqual(h.state.autoEngine.hours[firstHour], { assigned: 1, reported: 1, reviewed: 1 })
+
+  // Replaying the same report idempotency key advances the log but is a no-op
+  // for the counters.
+  h.apply('run.reported', {
+    runId: 'run_1',
+    report: {
+      status: 'done',
+      summary: 'implemented',
+      artifacts: [{ path: 'evidence.txt' }],
+      checks: [{ name: 'acceptance', status: 'pass' }],
+      idempotencyKey: 'report:run_1',
+    },
+  })
+  assert.deepEqual(h.state.autoEngine.hours[firstHour], { assigned: 1, reported: 1, reviewed: 1 })
+
+  addItem(h, 'item_2', { requiredRole: 'backend' })
+  h.apply('workItem.assigned', { id: 'item_2', runId: 'run_2', seatId: 'seat_exec' }, {
+    at: '2026-01-03T01:00:00.000Z',
+  })
+  assert.deepEqual(Object.keys(h.state.autoEngine.hours), ['2026-01-03T01'])
+  assert.deepEqual(h.state.autoEngine.hours['2026-01-03T01'], { assigned: 1, reported: 0, reviewed: 0 })
+  assertProjectInvariants(h.state)
+
+  const bad = structuredClone(h.state)
+  bad.autoEngine.hours['2026-01-03T01'].reviewed = -1
+  throwsCode(() => assertProjectInvariants(bad), 'invariant_violation')
 })

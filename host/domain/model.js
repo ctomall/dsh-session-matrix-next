@@ -52,6 +52,12 @@ export const REVIEW_SLA_MS = 20 * 60_000
 export const SLA_ESCALATION_DEFAULT_MS = 2 * 60_000
 export const DEFAULT_CLAIM_TIMEOUT_MS = 2 * 60_000
 export const BUDGET_WARN_RATIO = 0.8
+export const AUTO_ENGINE_RETENTION_HOURS = 48
+export const AUTO_ENGINE_EVENT_FIELDS = Object.freeze({
+  'workItem.assigned': 'assigned',
+  'run.reported': 'reported',
+  'review.completed': 'reviewed',
+})
 
 export const POLICY_LIMITS = Object.freeze({
   reviewMaxCycles: Object.freeze({ min: 1, max: 20 }),
@@ -1383,6 +1389,43 @@ function ensureBudgetSeat(state, seatId) {
   return seatUsage
 }
 
+function autoEngineHourKey(ms) {
+  return new Date(ms).toISOString().slice(0, 13)
+}
+
+function ensureAutoEngine(state) {
+  if (!isPlainObject(state.autoEngine)) state.autoEngine = { hours: {} }
+  if (!isPlainObject(state.autoEngine.hours)) state.autoEngine.hours = {}
+  return state.autoEngine
+}
+
+/**
+ * Record one successful automatic-engine action into its UTC hour bucket.
+ * Buckets are persisted in the projection so the six-hour chart and today's
+ * counter no longer depend on the bounded diagnostics event window. Only the
+ * newest 48 hours are retained; legacy snapshots without `autoEngine` remain
+ * readable and the read model falls back to retained events.
+ */
+function recordAutoEngineEvent(state, event, field) {
+  const atMs = Date.parse(event.at)
+  if (!Number.isFinite(atMs)) return
+  const engine = ensureAutoEngine(state)
+  const hourKey = autoEngineHourKey(atMs)
+  let bucket = engine.hours[hourKey]
+  if (!isPlainObject(bucket)) {
+    bucket = engine.hours[hourKey] = { assigned: 0, reported: 0, reviewed: 0 }
+  }
+  bucket[field] = (Number.isSafeInteger(bucket[field]) ? bucket[field] : 0) + 1
+  const cutoffKey = autoEngineHourKey(atMs - (AUTO_ENGINE_RETENTION_HOURS - 1) * 3_600_000)
+  for (const key of Object.keys(engine.hours)) {
+    if (key < cutoffKey || key > hourKey) delete engine.hours[key]
+  }
+  const keys = Object.keys(engine.hours).sort()
+  while (keys.length > AUTO_ENGINE_RETENTION_HOURS) {
+    delete engine.hours[keys.shift()]
+  }
+}
+
 function budgetScopeLabel(state, scope, seatId) {
   if (scope === 'project') return '项目'
   const seat = state.seats?.[seatId]
@@ -1523,6 +1566,7 @@ export function createEmptyState() {
     verdicts: {},
     exceptions: {},
     budgetUsage: { day: null, project: { tokens: 0, wakeups: 0 }, seats: {} },
+    autoEngine: { hours: {} },
     lastSeq: 0,
     createdAt: null,
     updatedAt: null,
@@ -3795,6 +3839,7 @@ function applyPreparedEvent(draft, event) {
       assignExecutionRun(draft, item, seat, payload.runId, event.at, {
         idempotencyKey: payload.idempotencyKey ?? null,
       })
+      recordAutoEngineEvent(draft, event, 'assigned')
       break
     }
 
@@ -4047,6 +4092,7 @@ function applyPreparedEvent(draft, event) {
         })
       }
       resolveOpenSlaEscalationForRun(draft, run, event.at)
+      recordAutoEngineEvent(draft, event, 'reported')
       break
     }
 
@@ -4190,6 +4236,7 @@ function applyPreparedEvent(draft, event) {
         }, { clearAssignee: true, clearReviewer: true })
       }
       resolveOpenSlaEscalationForRun(draft, run, event.at)
+      recordAutoEngineEvent(draft, event, 'reviewed')
       break
     }
 
@@ -4664,6 +4711,32 @@ export function assertProjectInvariants(state) {
     POLICY_LIMITS.retentionEventMaxEvents,
   )
   assert(isPlainObject(state.exceptions), 'invariant_violation', '项目 exceptions 必须是对象。')
+  if (state.autoEngine !== undefined) {
+    assert(isPlainObject(state.autoEngine), 'invariant_violation', '项目 autoEngine 必须是对象。')
+    assert(isPlainObject(state.autoEngine.hours), 'invariant_violation', 'autoEngine.hours 必须是对象。')
+    const hourKeys = Object.keys(state.autoEngine.hours)
+    assert(
+      hourKeys.length <= AUTO_ENGINE_RETENTION_HOURS,
+      'invariant_violation',
+      'autoEngine.hours 最多保留 ' + AUTO_ENGINE_RETENTION_HOURS + ' 个小时桶。',
+    )
+    for (const key of hourKeys) {
+      assert(
+        /^\d{4}-\d{2}-\d{2}T\d{2}$/.test(key),
+        'invariant_violation',
+        'autoEngine 小时桶格式无效：' + key,
+      )
+      const bucket = state.autoEngine.hours[key]
+      assert(isPlainObject(bucket), 'invariant_violation', 'autoEngine 小时桶无效：' + key)
+      for (const field of ['assigned', 'reported', 'reviewed']) {
+        assert(
+          Number.isSafeInteger(bucket[field]) && bucket[field] >= 0,
+          'invariant_violation',
+          'autoEngine 小时桶计数无效：' + key + '.' + field,
+        )
+      }
+    }
+  }
   if (state.project === null) {
     assert(state.lastSeq === 0, 'invariant_violation', '空投影不应有事件序号。')
     return

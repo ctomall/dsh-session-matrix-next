@@ -288,3 +288,63 @@ test('CoreService exposes the bounded workbench view and diagnostics options wit
     error => error.code === 'invalid_command',
   )
 })
+
+test('workbench view exposes persisted auto-engine hour buckets with legacy event fallback', () => {
+  const projectId = 'project_auto_engine'
+  const at = '2027-02-01T00:00:00.000Z'
+  const specs = [
+    ['project.created', { id: projectId, name: '自动引擎视图', rootPath: '/tmp/auto-view', policy: { assignment: { mode: 'manual' } } }],
+    ['objective.created', { id: 'objective_auto', title: '自动引擎目标', brief: '', risk: 'low' }],
+    ['seat.bound', { seatId: 'seat_auto', sessionId: 'session-auto', label: '自动引擎席', roles: ['backend'], capacity: { maxRuns: 1 } }],
+    ['workItem.created', {
+      id: 'wi_auto_0',
+      objectiveId: 'objective_auto',
+      title: '自动引擎工作项',
+      brief: '',
+      acceptanceCriteria: ['完成'],
+      requiredRole: 'backend',
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'low',
+      requiresApproval: false,
+    }],
+    ['workItem.assigned', { id: 'wi_auto_0', runId: 'run_auto_0', seatId: 'seat_auto' }],
+  ]
+  const events = specs.map(([type, payload], index) => ({
+    id: 'evt_auto_' + index,
+    projectId,
+    seq: index + 1,
+    type,
+    payload,
+    actor: { kind: 'owner', id: 'owner' },
+    at,
+  }))
+  const snapshot = applyEvents(createEmptyState(), events)
+  const aggregate = {
+    projectId,
+    commitSeq: events.length,
+    lastSeq: events.length,
+    events,
+    snapshot,
+    outbox: [],
+    timers: [],
+  }
+  const expected = [{
+    hour: '2027-02-01T00',
+    at: '2027-02-01T00:00:00.000Z',
+    assigned: 1,
+    reported: 0,
+    reviewed: 0,
+  }]
+  const view = buildWorkbenchView(aggregate, { itemLimit: 50, now: at })
+  assert.equal(view.autoEngine.source, 'persisted')
+  assert.equal(view.autoEngine.retentionHours, 48)
+  assert.deepEqual(view.autoEngine.hours, expected)
+
+  const legacy = structuredClone(aggregate)
+  delete legacy.snapshot.autoEngine
+  const fallback = buildWorkbenchView(legacy, { itemLimit: 50, now: at })
+  assert.equal(fallback.autoEngine.source, 'events')
+  assert.equal(fallback.autoEngine.retentionHours, 48)
+  assert.deepEqual(fallback.autoEngine.hours, expected)
+})
