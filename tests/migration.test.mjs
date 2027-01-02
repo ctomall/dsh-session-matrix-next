@@ -445,6 +445,68 @@ test('a trailing startup timer-reconcile audit event still allows rollback', asy
   assert.equal(fixture.storage.peek(PROJECT_KEY).lastSeq, fixture.legacy.lastSeq)
 })
 
+test('trailing budget sampling after migration still allows in-plugin rollback', async () => {
+  const fixture = await buildLegacyV2()
+  const store = makeStore(fixture.storage)
+  const opened = await store.open()
+  await store.commit({
+    events: [{
+      id: 'evt_budget_sampled',
+      projectId: PROJECT_ID,
+      seq: opened.lastSeq + 1,
+      type: 'budget.sampled',
+      schemaVersion: 1,
+      payload: { samples: [{ seatId: fixture.seatId, tokenTotal: 42 }] },
+      actor: { kind: 'budget', id: 'budget' },
+      at: NOW,
+    }],
+  })
+  const info = store.dataVersionInfo()
+  assert.equal(info.rollback.available, true)
+  assert.equal(info.rollback.reason, null)
+  const rolled = await store.rollbackMigration()
+  assert.equal(rolled.rolledBack, true)
+  assert.equal(fixture.storage.peek(PROJECT_KEY).schemaVersion, 2)
+  assert.equal(fixture.storage.peek(PROJECT_KEY).lastSeq, fixture.legacy.lastSeq)
+  assert.deepEqual(fixture.storage.peek(PROJECT_KEY).snapshot, fixture.legacy.snapshot)
+})
+
+test('a business commit beside allowed background events still blocks rollback', async () => {
+  const fixture = await buildLegacyV2()
+  const store = makeStore(fixture.storage)
+  const opened = await store.open()
+  await store.commit({
+    events: [{
+      id: 'evt_budget_sampled_then_paused',
+      projectId: PROJECT_ID,
+      seq: opened.lastSeq + 1,
+      type: 'budget.sampled',
+      schemaVersion: 1,
+      payload: { samples: [{ seatId: fixture.seatId, tokenTotal: 43 }] },
+      actor: { kind: 'budget', id: 'budget' },
+      at: NOW,
+    }],
+  })
+  assert.equal(store.dataVersionInfo().rollback.available, true)
+  await store.commit({
+    events: [{
+      id: 'evt_project_resumed_after_migration',
+      projectId: PROJECT_ID,
+      seq: opened.lastSeq + 2,
+      type: 'project.resumed',
+      schemaVersion: 1,
+      payload: { reason: 'owner' },
+      actor: { kind: 'owner', id: 'owner' },
+      at: NOW,
+    }],
+  })
+  await assert.rejects(
+    () => store.rollbackMigration(),
+    error => error.code === 'rollback_unavailable' && error.details.reason === 'new_commits_after_migration',
+  )
+  assert.equal(fixture.storage.peek(PROJECT_KEY).schemaVersion, 3)
+})
+
 test('an interrupted migration record is reconciled on the next open', async () => {
   const fixture = await buildLegacyV2()
   const store = makeStore(fixture.storage)

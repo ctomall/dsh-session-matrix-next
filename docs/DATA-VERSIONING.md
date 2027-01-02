@@ -74,7 +74,7 @@
 
 - 迁移记录为 `complete`，且备份存在、摘要匹配；
 - 当前聚合仍为迁移后的 v3；
-- 迁移后**没有业务提交**。启动时 `TimerManager` 产生的 `timer.reconciled` 是唯一允许的尾部审计事件（不改变 domain 状态）；
+- 迁移后**没有业务提交**。仅允许两类后台/审计尾部事件：启动时 `TimerManager` 产生的 `timer.reconciled`（不改变 domain 状态）与 `BudgetManager` 产生的 `budget.sampled`（只记录 Token 采样用量）；
 - Outbox 与 Timer 集合仍与迁移时摘要一致，且迁移后没有发生事件压缩（`baseSeq` 未越过迁移水位）。
 
 操作入口：现有“设置 → 诊断”页“维护操作”卡片中的“回滚迁移”（仅当 `dataVersion.rollback.available` 时出现），或 owner 维护命令：
@@ -93,7 +93,9 @@
 注意：
 
 - 回滚后若继续用当前版本重启，当前版本会把它当作 v2 重新迁移一次，并生成新的迁移备份；因此要真正退回上一版本，应在回滚后停止 DSH、切换上一版本插件，再启动。
-- 迁移后若已有业务提交、预算采样、Outbox 更新、Timer 变化或事件压缩，插件内回滚会拒绝（`rollback_unavailable`），应改用 DSH_HOME 备份恢复流程。
+- 迁移后若已有其它业务提交（例如 `policy.update`、`workItem.*`、项目重命名产生的 `project.updated`、`project.pause`/`project.resume`）、Outbox 更新、Timer 变化或事件压缩，插件内回滚会拒绝（`rollback_unavailable`），应改用 DSH_HOME 备份恢复流程。
+- 删除项目会移除 `data-migration/<projectId>` 与 `data-migration-backup/<projectId>`，删除后的项目不存在迁移备份与回滚入口；删除前如需保留迁移证据，应先外部备份核心存储域。
+- 允许的 `budget.sampled` 尾部事件会在回滚恢复旧聚合时被丢弃（Token 采样用量回到迁移前值）；预算已在此后触发暂停或其它业务变化时不会命中该条件，仍会拒绝回滚。
 - 当前进程处于只读（`rolled_back`）时，其它维护操作与写入都会被拒绝。
 
 ### 4.3 插件外回滚（已发生新提交或需要回退插件版本）

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
 import { CommandError } from './errors.js'
 import {
   CORE_DOMAIN_NAME,
@@ -24,7 +25,9 @@ import {
   GLOBAL_OBSERVABILITY_KEY,
   buildGlobalObservabilityRecord,
   parseGlobalObservabilityRecord,
+  projectObservabilityKey,
 } from './metrics-persistence.js'
+import { migrationBackupKey, migrationRecordKey } from '../infra/data-migrations.js'
 
 export const PROJECT_REGISTRY_FORMAT = 'smn-project-registry/1'
 export const SESSION_DIRECTORY_FORMAT = 'smn-session-directory/1'
@@ -233,6 +236,7 @@ export class ProjectHub {
     pluginVersion = null,
     maxProjects = DEFAULT_MAX_PROJECTS,
     onRuntimeOpened = null,
+    onRuntimeClosed = null,
     listAgentPresets = null,
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
@@ -253,6 +257,9 @@ export class ProjectHub {
     if (onRuntimeOpened !== null && typeof onRuntimeOpened !== 'function') {
       throw new TypeError('onRuntimeOpened 必须是函数或 null。')
     }
+    if (onRuntimeClosed !== null && typeof onRuntimeClosed !== 'function') {
+      throw new TypeError('onRuntimeClosed 必须是函数或 null。')
+    }
     if (listAgentPresets !== null && typeof listAgentPresets !== 'function') {
       throw new TypeError('listAgentPresets 必须是函数或 null。')
     }
@@ -270,6 +277,7 @@ export class ProjectHub {
     this.pluginVersion = pluginVersion
     this.maxProjects = maxProjects
     this.onRuntimeOpened = onRuntimeOpened
+    this.onRuntimeClosed = onRuntimeClosed
     this.listAgentPresets = listAgentPresets
 
     this.storageHandle = null
@@ -982,6 +990,18 @@ export class ProjectHub {
     assert(!this.registry.projects.some(entry => entry.name === name), 'project_name_conflict', '项目名称已存在：' + name, {
       name,
     })
+    let directoryCreated = false
+    if (rootPath.trim().length > 0) {
+      try {
+        await mkdir(rootPath, { recursive: true })
+        directoryCreated = true
+      } catch (error) {
+        throw new CommandError('project_directory_failed', '无法创建项目目录：' + (error?.message ?? error), {
+          rootPath,
+          reason: error?.code ?? 'unknown',
+        })
+      }
+    }
     let id
     do {
       id = 'project_' + randomUUID().replaceAll('-', '').slice(0, 20)
@@ -1018,6 +1038,203 @@ export class ProjectHub {
     return {
       project: this.projectEntry(entry),
       projects: this.registry.projects.map(item => this.projectEntry(item)),
+      directoryCreated,
+      rootPath,
+    }
+  }
+
+  renameProject(projectId, input) {
+    const run = this.registryQueue.then(() => this.renameProjectInternal(projectId, input))
+    this.registryQueue = run.catch(() => {})
+    return run
+  }
+
+  async renameProjectInternal(projectId, input) {
+    assert(this.storage !== null, 'core_unavailable', '项目 Hub 尚未打开。')
+    assert(typeof projectId === 'string' && projectId.trim().length > 0, 'invalid_command', '项目 ID 必须是非空文本。')
+    assert(isPlainObject(input), 'invalid_command', '重命名项目参数必须是对象。')
+    const unknown = Object.keys(input).filter(key => key !== 'name')
+    assert(unknown.length === 0, 'invalid_command', '重命名项目包含不支持的字段：' + unknown[0])
+    const id = projectId.trim()
+    const name = typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : ''
+    assert(name.length > 0, 'invalid_command', '项目名称不能为空。')
+    assert(name.length <= MAX_PROJECT_NAME_LENGTH, 'invalid_command', '项目名称不能超过 ' + MAX_PROJECT_NAME_LENGTH + ' 个字符。')
+    const entry = this.registry.projects.find(item => item.id === id)
+    assert(entry !== undefined, 'project_not_found', '项目不存在：' + id, { projectId: id })
+    assert(
+      !this.registry.projects.some(item => item.id !== id && item.name === name),
+      'project_name_conflict',
+      '项目名称已存在：' + name,
+      { name },
+    )
+    const runtime = this.getRuntime(id)
+    assert(
+      !runtime.core.isReadOnly(),
+      'read_only',
+      '项目处于只读模式，不能重命名。',
+      { projectId: id, reason: 'read_only' },
+    )
+    if (entry.name === name) {
+      return {
+        project: this.projectEntry(entry),
+        projects: this.registry.projects.map(item => this.projectEntry(item)),
+        renamed: false,
+      }
+    }
+    const previous = { name: entry.name, updatedAt: entry.updatedAt }
+    entry.name = name
+    entry.updatedAt = this.clock()
+    try {
+      await this.persistRegistry()
+    } catch (error) {
+      entry.name = previous.name
+      entry.updatedAt = previous.updatedAt
+      throw error
+    }
+    try {
+      await this.submitProjectRename(runtime, name)
+    } catch (error) {
+      entry.name = previous.name
+      entry.updatedAt = previous.updatedAt
+      await this.persistRegistry().catch(() => {})
+      throw error
+    }
+    this.registryDirty = false
+    this.structuredLogger?.info?.('hub', 'project.renamed', {
+      projectId: id,
+      projectName: name,
+      previousName: previous.name,
+    })
+    return {
+      project: this.projectEntry(entry),
+      projects: this.registry.projects.map(item => this.projectEntry(item)),
+      renamed: true,
+    }
+  }
+
+  async submitProjectRename(runtime, name) {
+    const operationId = 'project-rename:' + randomUUID()
+    let lastError = null
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const boot = await runtime.core.bootstrap()
+      try {
+        return await runtime.core.submitCommand({
+          type: 'project.update',
+          operationId,
+          expectedRevision: boot.revision,
+          payload: { name },
+        })
+      } catch (error) {
+        lastError = error
+        if (error?.code !== 'stale_revision') throw error
+      }
+    }
+    throw lastError ?? new CommandError('stale_revision', '项目版本已变化，请重试。')
+  }
+
+  deleteProject(projectId, input = {}) {
+    const run = this.registryQueue.then(() => this.deleteProjectInternal(projectId, input))
+    this.registryQueue = run.catch(() => {})
+    return run
+  }
+
+  async deleteProjectInternal(projectId, input = {}) {
+    assert(this.storage !== null, 'core_unavailable', '项目 Hub 尚未打开。')
+    assert(typeof projectId === 'string' && projectId.trim().length > 0, 'invalid_command', '项目 ID 必须是非空文本。')
+    assert(isPlainObject(input), 'invalid_command', '删除项目参数必须是对象。')
+    const unknown = Object.keys(input)
+    assert(unknown.length === 0, 'invalid_command', '删除项目包含不支持的字段：' + unknown[0])
+    const id = projectId.trim()
+    const entry = this.registry.projects.find(item => item.id === id)
+    assert(entry !== undefined, 'project_not_found', '项目不存在：' + id, { projectId: id })
+    assert(
+      id !== this.defaultProjectId,
+      'project_delete_forbidden',
+      '默认项目不能删除。',
+      { projectId: id, reason: 'default_project' },
+    )
+    const runtime = this.getRuntime(id)
+    assert(
+      !runtime.core.isReadOnly(),
+      'read_only',
+      '项目处于只读模式，不能删除。',
+      { projectId: id, reason: 'read_only' },
+    )
+    const boot = await runtime.core.bootstrap()
+    const activeRunStates = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
+    const activeRunIds = Object.values(boot.snapshot?.runs ?? {})
+      .filter(run => activeRunStates.has(run.state))
+      .map(run => run.id)
+    assert(
+      activeRunIds.length === 0,
+      'project_in_use',
+      '项目仍有活动运行，不能删除。',
+      { projectId: id, reason: 'active_runs', runIds: activeRunIds },
+    )
+    const pendingCreations = Object.values(this.creationJournal.entries)
+      .filter(item => item?.projectId === id)
+      .map(item => item.operationId)
+    assert(
+      pendingCreations.length === 0,
+      'project_in_use',
+      '项目仍有未完成的会话创建，不能删除。',
+      { projectId: id, reason: 'session_creation_pending', operationIds: pendingCreations },
+    )
+    const previousProjects = this.registry.projects
+    const previousUpdatedAt = this.registry.updatedAt
+    this.registry.projects = this.registry.projects.filter(item => item.id !== id)
+    try {
+      await this.persistRegistry()
+    } catch (error) {
+      this.registry.projects = previousProjects
+      this.registry.updatedAt = previousUpdatedAt
+      throw error
+    }
+    try {
+      if (this.onRuntimeClosed !== null) await this.onRuntimeClosed(runtime)
+    } catch (error) {
+      this.structuredLogger?.warn?.('hub', 'project.runtime_close_failed', {
+        projectId: id,
+        code: error?.code ?? null,
+      })
+    }
+    this.runtimes.delete(id)
+    try { runtime.unsubscribeSeatChange?.() } catch {}
+    await runtime.core.close().catch(() => {})
+    const cleanupKeys = [
+      'project/' + id,
+      migrationRecordKey(id),
+      migrationBackupKey(id),
+      projectObservabilityKey(id),
+    ]
+    const deletedKeys = []
+    const failedKeys = []
+    for (const key of cleanupKeys) {
+      try {
+        if (typeof this.storage.delete !== 'function') {
+          throw new CommandError('delete_unsupported', '当前存储适配器不支持删除键。')
+        }
+        await this.storage.delete(key)
+        deletedKeys.push(key)
+      } catch (error) {
+        failedKeys.push({ key, code: error?.code ?? null })
+      }
+    }
+    await this.reconcileDirectory().catch(() => {})
+    await this.notifySeatChange()
+    this.structuredLogger?.info?.('hub', 'project.deleted', {
+      projectId: id,
+      projectName: entry.name,
+      projectCount: this.registry.projects.length,
+      cleanupDeleted: deletedKeys.length,
+      cleanupFailed: failedKeys.length,
+    })
+    return {
+      deleted: true,
+      projectId: id,
+      defaultProjectId: this.defaultProjectId,
+      projects: this.registry.projects.map(item => this.projectEntry(item)),
+      cleanup: { deletedKeys, failedKeys },
     }
   }
 

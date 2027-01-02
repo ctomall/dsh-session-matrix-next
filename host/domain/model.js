@@ -3300,12 +3300,25 @@ function applyPreparedEvent(draft, event) {
     case 'project.updated': {
       assert(draft.project !== null, 'project_not_created', '项目尚未创建。')
       for (const field of Object.keys(payload)) {
-        assert(field === 'roles', 'invalid_payload', 'project.updated 包含不支持的字段：' + field)
+        assert(field === 'roles' || field === 'name', 'invalid_payload', 'project.updated 包含不支持的字段：' + field)
       }
-      assert(Object.hasOwn(payload, 'roles'), 'invalid_payload', 'project.updated 需要 roles。')
-      const roleCatalog = normalizeRoleCatalog(payload.roles)
-      assertRoleCatalogUpdateSafe(draft, roleCatalog)
-      draft.project.roleCatalog = roleCatalog
+      assert(
+        Object.hasOwn(payload, 'roles') || Object.hasOwn(payload, 'name'),
+        'invalid_payload',
+        'project.updated 需要 roles 或 name。',
+      )
+      if (Object.hasOwn(payload, 'roles')) {
+        const roleCatalog = normalizeRoleCatalog(payload.roles)
+        assertRoleCatalogUpdateSafe(draft, roleCatalog)
+        draft.project.roleCatalog = roleCatalog
+      }
+      if (Object.hasOwn(payload, 'name')) {
+        assert(typeof payload.name === 'string', 'invalid_payload', '项目名称必须是文本。')
+        const name = payload.name.trim().replace(/\s+/g, ' ')
+        assert(name.length > 0, 'invalid_payload', '项目名称不能为空。')
+        assert(name.length <= 120, 'invalid_payload', '项目名称不能超过 120 个字符。')
+        draft.project.name = name
+      }
       draft.project.updatedAt = event.at
       break
     }

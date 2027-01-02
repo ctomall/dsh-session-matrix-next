@@ -1,6 +1,6 @@
 # M1-8 脚本化模型端到端与崩溃恢复验证记录
 
-验证时间：2027-01-02（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-02T04:16:50Z`。<br>
+验证时间：2027-01-02（Asia/Shanghai，UTC+8）；当前证据生成于 `2027-01-02T04:39:52Z`。<br>
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项；后续补齐目标又新增 `seat-lifecycle`、`orphan-cleanup`、`sla-escalation` 与 `session-policy` 场景，验证席位创建/解绑时的矩阵工具生命周期、启动时孤儿会话归档、活动会话首次催办后的二次检查与 owner 升级路径，以及自动新增真实会话、标题/预设、显式阶段轮换与标题失败归档清理；P1 任务 7、任务 8 与任务 9 只做回归，不新增 M1-8 场景。
 
@@ -18,7 +18,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 
 ## 自动化与端到端结果
 
-- `pnpm test`：**246 项通过**，0 失败。
+- `pnpm test`：**254 项通过**，0 失败。
 - `pnpm run check`：通过（含 `tests-e2e/m1-8/run.mjs`、`model-server.mjs` 与探针的 `node --check`）。
 - `node tests-e2e/m1-8/run.mjs`：**10 个场景全部通过，共 180 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
 - 本轮（P1 任务 6，会话策略补齐）在改动后运行 M1-8，新增 `session-policy` 5 项，完整结果为 10 个场景 180 项；该轮 `pnpm test` 为 221 项通过。
@@ -65,7 +65,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - `session-work` 返回未绑定加入表单；
 - 解绑后三个矩阵工具全部注销。
 
-该场景不发送 prompt，因此创建的新会话不会触发模型调用；它验证了“新建会话并绑定”与“解绑保留会话、注销工具”两条真实 DSH 路径。新建与解绑的界面交互由原型对齐脚本覆盖（当前 74/74）。
+该场景不发送 prompt，因此创建的新会话不会触发模型调用；它验证了“新建会话并绑定”与“解绑保留会话、注销工具”两条真实 DSH 路径。新建与解绑的界面交互由原型对齐脚本覆盖（当前 81/81）。
 
 ### 孤儿会话清理（orphan-cleanup）
 
@@ -158,7 +158,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 ## 自动化与本地检查
 
 ```text
-pnpm test                    # 246 项通过，0 失败
+pnpm test                    # 254 项通过，0 失败
 pnpm run check               # 通过（含 e2e 脚本语法检查）
 node tests-e2e/m1-8/run.mjs  # 10 个场景全部通过，180 项断言
 git diff --check             # 通过
@@ -171,7 +171,7 @@ git diff --check             # 通过
 - 立即续跑被中断的 Agent Turn 依赖 DSH 实验性 bundle `@deepseek-ai/dsh-session-auto-resume`；它默认关闭，且行为可能随 DSH alpha 版本变化。未启用时只保证插件侧 Outbox/Timer/异常路径的最终处理，不保证重启后立即续跑。
 - 脚本化模型是确定性的控制流替身，只验证工具调用、状态机、投递/回执与恢复语义，不验证真实模型的推理质量、长上下文、Token 成本或外部 provider 延迟。
 - 验证限于本机回环网络和单 Host、单 owner 的隔离 profile；没有验证多 Host、多 owner、并发多项目或生产 profile 的升级。
-- M1-8 自身不验证 UI/截图；协调者计划失败/重试界面、席位新建/解绑表单、跨项目会话标识、SLA 延迟字段与“全部项目”工作台由原型对齐脚本（74/74）验证；SLA 升级异常由真实 DSH 的 owner API 与单测验证，其收件箱标签/选项沿用既有渲染，未额外做浏览器断言。
+- M1-8 自身不验证 UI/截图；协调者计划失败/重试界面、席位新建/解绑表单、跨项目会话标识、SLA 延迟字段与“全部项目”工作台由原型对齐脚本（81/81）验证；SLA 升级异常由真实 DSH 的 owner API 与单测验证，其收件箱标签/选项沿用既有渲染，未额外做浏览器断言。
 - 失败重试、门禁审批、约束分级与工具守卫的独立端到端验证属于后续 M2；M2-1 已通过真实 DSH 界面/API 验证风险门禁、暂停/恢复、`SIGKILL` 重启保持与席位隔离恢复（重试/退避/SLA 时序由 `tests/policy-flow.test.mjs` 覆盖），但未使用模型 Turn 驱动策略流程。本轮的崩溃演练集中在正常完成路径和投递/回执/汇报边界。坏计划拒绝由 M1-1、插件升级/HMR 生命周期由 M0-7、重启时 Timer 不重复由 M1-7 覆盖。
 - 验证脚本没有接入 CI，且要求 DSH CLI 与本机 `pnpm` 可用；在没有 DSH 的环境中不可运行。
 - 未创建新的公开 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1；生产 profile 的生产插件由外部插件管理器更新到公开 v0.1.1（非本轮改动，本轮未修改生产 profile），本轮新功能未进入生产 GUI。
@@ -192,3 +192,8 @@ git diff --check             # 通过
 - [移动端与会话内视图验证记录](VERIFICATION-MOBILE-SESSION.md)
 - [保留与维护验证记录](VERIFICATION-RETENTION-MAINTENANCE.md)
 - [可观测性与通知验证记录](VERIFICATION-OBSERVABILITY.md)
+
+
+## 后续复跑（2027-01-02，规模与项目生命周期工作区改动期间）
+
+在规模与项目生命周期（任务 14）工作区改动期间再次运行 `node tests-e2e/m1-8/run.mjs --out /tmp/smn-m1-8-scale.json`：**10 个场景 180 项检查通过**、0 失败，证据生成于 `2027-01-02T04:39:52Z`。本轮修改工作项虚拟滚动、项目目录自动创建、项目重命名/删除、存储适配器 `delete` 与迁移回滚尾部事件扩展，不改变真实模型闭环、投递/崩溃恢复与席位/会话策略断言；当前 `pnpm test` 为 254 项通过。

@@ -14,6 +14,8 @@ export const SCALE_DEFAULTS = Object.freeze({
   eventMaxEvents: 20_000,
   eventMaxAgeDays: 0,
   at: '2027-02-01T00:00:00.000Z',
+  sessionPrefix: 'session-scale',
+  startedAt: '2027-01-01T00:00:00.000Z',
 })
 
 function eventAt(seq) {
@@ -40,13 +42,12 @@ function makeEvent(projectId, seq, type, payload, at) {
  */
 export function buildScaleAggregate(options = {}) {
   const config = { ...SCALE_DEFAULTS, ...options }
-  const { projectId, projectName, items, events, eventMaxEvents, eventMaxAgeDays, at } = config
+  const { projectId, projectName, items, events, eventMaxEvents, eventMaxAgeDays, at, sessionPrefix, startedAt } = config
   if (!Number.isSafeInteger(items) || items < 1) throw new TypeError('items 必须是正整数。')
   if (!Number.isSafeInteger(events) || events < 8) throw new TypeError('events 必须至少为 8。')
   if (!Number.isSafeInteger(eventMaxEvents) || eventMaxEvents < 1 || eventMaxEvents > events) {
     throw new TypeError('eventMaxEvents 必须在 1 与 events 之间。')
   }
-  const startedAt = '2027-01-01T00:00:00.000Z'
   const log = []
   let seq = 0
   const push = (type, payload, eventTime = at) => {
@@ -72,14 +73,14 @@ export function buildScaleAggregate(options = {}) {
   }, startedAt)
   push('seat.bound', {
     seatId: 'seat_scale_a',
-    sessionId: 'session-scale-a',
+    sessionId: sessionPrefix + '-a',
     label: '席位 A',
     roles: ['backend'],
     capacity: { maxRuns: 1 },
   }, startedAt)
   push('seat.bound', {
     seatId: 'seat_scale_b',
-    sessionId: 'session-scale-b',
+    sessionId: sessionPrefix + '-b',
     label: '席位 B',
     roles: ['backend'],
     capacity: { maxRuns: 1 },

@@ -149,15 +149,24 @@ export async function apply(ctx) {
     retention.start()
     rotation.start()
   }
+  async function stopWorkerEntry(entry) {
+    const { worker, timers, budget, retention, rotation } = entry
+    await rotation.stop().catch(() => {})
+    await retention.stop().catch(() => {})
+    await budget.stop().catch(() => {})
+    await timers.stop().catch(() => {})
+    await worker.stop().catch(() => {})
+  }
+  async function stopProjectWorkers(projectId) {
+    const entry = runtimeWorkers.get(projectId)
+    if (entry === undefined) return
+    runtimeWorkers.delete(projectId)
+    await stopWorkerEntry(entry)
+  }
   async function stopRuntimeWorkers() {
-    for (const { worker, timers, budget, retention, rotation } of runtimeWorkers.values()) {
-      await rotation.stop().catch(() => {})
-      await retention.stop().catch(() => {})
-      await budget.stop().catch(() => {})
-      await timers.stop().catch(() => {})
-      await worker.stop().catch(() => {})
+    for (const projectId of [...runtimeWorkers.keys()]) {
+      await stopProjectWorkers(projectId)
     }
-    runtimeWorkers.clear()
   }
   let sessions = null
   try {
@@ -179,6 +188,9 @@ export async function apply(ctx) {
       listAgentPresets: () => listAgentPresets(ctx),
       onRuntimeOpened: runtime => {
         if (workersEnabled) startRuntimeWorkers(runtime)
+      },
+      onRuntimeClosed: async runtime => {
+        await stopProjectWorkers(runtime.projectId)
       },
     })
     await hub.open()

@@ -96,11 +96,17 @@ export async function writeMigrationRecord(storage, projectId, record) {
   await storage.write(migrationRecordKey(projectId), structuredClone(record))
 }
 
+// Background/audit events that may trail the migration without changing the
+// project's business state. They are safe to drop by restoring the pre-migration
+// backup: timer reconciliation has no domain effect and budget sampling only
+// records token usage. Any other commit requires a DSH_HOME backup restore.
+export const SAFE_POST_MIGRATION_EVENT_TYPES = Object.freeze(['timer.reconciled', 'budget.sampled'])
+
 /**
  * In-plugin rollback is only safe while the aggregate is still effectively the
- * migrated state. Startup timer reconciliation is the one audit-only event
- * allowed after migration; any other commit means the owner must restore a
- * DSH_HOME backup instead.
+ * migrated state. Startup timer reconciliation and budget sampling are the
+ * audit/background events allowed after migration; any other commit means the
+ * owner must restore a DSH_HOME backup instead.
  */
 export function rollbackAvailability(aggregate, record) {
   if (!isPlainObject(record)) return { available: false, reason: 'no_migration_record' }
@@ -116,14 +122,14 @@ export function rollbackAvailability(aggregate, record) {
   const trailing = Array.isArray(aggregate.events)
     ? aggregate.events.filter(event => Number.isSafeInteger(event?.seq) && event.seq > record.toLastSeq)
     : []
-  // The startup timer reconciliation is an audit-only event (timer.reconciled)
-  // with no domain state change. Any other commit, or compaction that hides
-  // the trailing events, makes the in-plugin rollback unsafe.
-  const onlyTimerReconcile = commitDelta > 0
+  // Startup timer reconciliation and budget sampling are audit/background
+  // events allowed after migration. Any other commit, or compaction that
+  // hides the trailing events, makes the in-plugin rollback unsafe.
+  const onlySafeTrailing = commitDelta > 0
     && !compactedPrefix
     && trailing.length === commitDelta
-    && trailing.every(event => event?.type === 'timer.reconciled')
-  if ((aggregate.commitSeq !== record.toCommitSeq || aggregate.lastSeq !== record.toLastSeq) && !onlyTimerReconcile) {
+    && trailing.every(event => SAFE_POST_MIGRATION_EVENT_TYPES.includes(event?.type))
+  if ((aggregate.commitSeq !== record.toCommitSeq || aggregate.lastSeq !== record.toLastSeq) && !onlySafeTrailing) {
     return {
       available: false,
       reason: 'new_commits_after_migration',

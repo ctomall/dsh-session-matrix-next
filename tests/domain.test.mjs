@@ -1076,6 +1076,25 @@ test('plan schema validates required capabilities and unsatisfiable role combina
   assert.deepEqual(h.state.workItems.wi_build.requiredRole, 'backend')
 })
 
+test('project.updated renames a project, preserves roles and validates the name', () => {
+  const h = new Harness()
+  const roles = structuredClone(h.state.project.roleCatalog)
+  h.apply('project.updated', { name: '  重命名   项目  ' })
+  assert.equal(h.state.project.name, '重命名 项目')
+  assert.deepEqual(h.state.project.roleCatalog, roles)
+  h.apply('project.updated', { name: '再次命名', roles })
+  assert.equal(h.state.project.name, '再次命名')
+  h.apply('project.updated', { roles })
+  assert.equal(h.state.project.name, '再次命名')
+  throwsCode(() => h.apply('project.updated', {}), 'invalid_payload')
+  throwsCode(() => h.apply('project.updated', { name: '' }), 'invalid_payload')
+  throwsCode(() => h.apply('project.updated', { name: '   ' }), 'invalid_payload')
+  throwsCode(() => h.apply('project.updated', { name: 1 }), 'invalid_payload')
+  throwsCode(() => h.apply('project.updated', { name: 'x'.repeat(121) }), 'invalid_payload')
+  throwsCode(() => h.apply('project.updated', { name: 'ok', extra: true }), 'invalid_payload')
+  assert.deepEqual(replayProject(h.events), h.state)
+})
+
 test('project creation can start with a custom role catalog and manual assignment policy', () => {
   const at = '2026-01-01T00:00:00.000Z'
   const state = applyEvent(createEmptyState(), {

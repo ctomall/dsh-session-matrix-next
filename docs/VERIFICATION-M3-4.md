@@ -106,3 +106,7 @@ M3-4 已完成：插件具备明确的数据版本、启动前迁移、迁移前
 ## 后续复跑（2027-01-02，可观测性与通知工作区改动期间）
 
 在可观测性与通知（任务 13）工作区改动期间再次运行 `node tests-e2e/m3-4/run.mjs --keep`（隔离 profile `next-m34`、旧插件 commit `c2b52a9`、当前工作树，证据生成于 `2027-01-02T04:19:10Z`–`2027-01-02T04:20:16Z`）：**29/29 检查通过**，无 pageerror、无 console error。本轮修改运行指标持久化、全局限流、日志轮转、通知重试/路由与诊断页指标/桌面通知开关；迁移/回滚/旧版本写入/再次升级/v4 只读断言保持不变。为消除重启后启动 `timer.reconciled` 审计事件与 owner 写入的 `stale_revision` 竞态，回滚后旧版本写入与再次升级后的新版本写入改为用同 `operationId` 在 `stale_revision` 时读取最新 revision 自动重试（与面板行为一致），仍校验写入推进 revision、v2 目标保留与新版本事件 `schemaVersion=1`。本轮 `pnpm test` 为 246 项通过。
+
+## 后续复跑（2027-01-02，规模与项目生命周期工作区改动期间）
+
+在规模与项目生命周期（任务 14）工作区改动期间再次运行 `node tests-e2e/m3-4/run.mjs --keep`（隔离 profile `next-m34`、旧插件 commit `c2b52a9`、当前工作树，证据生成于 `2027-01-02T04:37:27Z`–`2027-01-02T04:38:33Z`）：**29/29 检查通过**，无 pageerror、无 console error。迁移/回滚/旧版本写入/再次升级/v4 只读断言保持不变；本轮将插件内回滚允许的尾部事件从仅 `timer.reconciled` 扩展为 `timer.reconciled` 与 `budget.sampled`（`SAFE_POST_MIGRATION_EVENT_TYPES`），`tests/migration.test.mjs` 新增允许预算采样与其它业务提交含 `project.resumed` 阻断回滚的用例；项目重命名提交的 `project.updated` 与删除项目移除迁移记录/备份已在 [DATA-VERSIONING.md](DATA-VERSIONING.md) 说明。`tests/http.test.mjs` 新增项目重命名/删除路由与 404/409/400 映射；本轮 `pnpm test` 为 254 项通过。

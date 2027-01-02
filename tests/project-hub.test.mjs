@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { CoreService } from '../host/core-service.js'
 import { ProjectHub, SESSION_DIRECTORY_KEY } from '../host/application/project-hub.js'
+import { migrationBackupKey, migrationRecordKey } from '../host/infra/data-migrations.js'
+import { projectObservabilityKey } from '../host/application/metrics-persistence.js'
 import { FakeKvTable, FakeSessionAdapter } from '../tests-support/fake-adapters.mjs'
 
 const NOW = '2027-04-01T00:00:00.000Z'
@@ -1445,4 +1450,173 @@ test('ProjectHub all-projects workbench exposes seat details, auto events and bu
   assert.equal(all.autoEngine.retentionHours, 48)
   assert.ok(all.autoEngine.hours.some(bucket => bucket.assigned > 0))
   assert.ok(all.projects.every(entry => entry.autoEngineSource === 'persisted'))
+})
+
+
+test('project creation creates its directory and rename/delete persist with cleanup and restart', async () => {
+  const domain = new PersistentDomain()
+  const closed = []
+  const { hub } = makeHub(domain, { onRuntimeClosed: async runtime => { closed.push(runtime.projectId) } })
+  await hub.open()
+  const base = await mkdtemp(join(tmpdir(), 'smn-project-lifecycle-'))
+  const root = join(base, 'nested', 'project')
+  try {
+    const created = await hub.createProject({ name: '生命周期 A', rootPath: root })
+    assert.equal(created.directoryCreated, true)
+    assert.equal((await stat(root)).isDirectory(), true)
+    const projectId = created.project.id
+
+    const renamed = await hub.renameProject(projectId, { name: '  生命周期   B  ' })
+    assert.equal(renamed.renamed, true)
+    assert.equal(renamed.project.name, '生命周期 B')
+    const boot = await hub.bootstrap({ projectId })
+    assert.equal(boot.snapshot.project.name, '生命周期 B')
+    assert.ok(boot.revision > created.project.revision)
+
+    await assert.rejects(
+      () => hub.renameProject(projectId, { name: '默认项目' }),
+      error => error.code === 'project_name_conflict',
+    )
+    await assert.rejects(
+      () => hub.renameProject(projectId, { name: '   ' }),
+      error => error.code === 'invalid_command',
+    )
+    await assert.rejects(
+      () => hub.renameProject(projectId, { name: 'ok', extra: true }),
+      error => error.code === 'invalid_command',
+    )
+    await assert.rejects(
+      () => hub.renameProject('project_missing', { name: '不存在' }),
+      error => error.code === 'project_not_found',
+    )
+    await assert.rejects(
+      () => hub.deleteProject('project_default'),
+      error => error.code === 'project_delete_forbidden' && error.details.reason === 'default_project',
+    )
+    const same = await hub.renameProject(projectId, { name: '生命周期 B' })
+    assert.equal(same.renamed, false)
+
+    // A bound seat enters the session directory; deletion removes that binding.
+    await command(hub, projectId, 'seat.bind', {
+      sessionId: 'session_lifecycle',
+      label: '生命周期席位',
+      roles: ['backend'],
+      capacity: { maxRuns: 1 },
+    })
+    assert.equal(hub.sessionDirectory().bindings.session_lifecycle.projectId, projectId)
+
+    // Auxiliary keys are written so deletion can prove they are cleaned up.
+    const table = domain.table('dsh_session_matrix_next_core', 'projects')
+    table.records.set(migrationRecordKey(projectId), { format: 'smn-data-migration/1' })
+    table.records.set(migrationBackupKey(projectId), { format: 'smn-migration-backup/1' })
+    table.records.set(projectObservabilityKey(projectId), { format: 'smn-observability/1' })
+
+    const deleted = await hub.deleteProject(projectId)
+    assert.equal(deleted.deleted, true)
+    assert.equal(deleted.projects.some(project => project.id === projectId), false)
+    assert.deepEqual(closed, [projectId])
+    assert.equal(deleted.cleanup.failedKeys.length, 0)
+    assert.deepEqual(deleted.cleanup.deletedKeys.includes('project/' + projectId), true)
+    assert.equal(table.records.has('project/' + projectId), false)
+    assert.equal(table.records.has(migrationRecordKey(projectId)), false)
+    assert.equal(table.records.has(migrationBackupKey(projectId)), false)
+    assert.equal(table.records.has(projectObservabilityKey(projectId)), false)
+    assert.equal(hub.sessionDirectory().bindings.session_lifecycle, undefined)
+    await assert.rejects(() => hub.bootstrap({ projectId }), error => error.code === 'project_not_found')
+    await assert.rejects(
+      () => hub.submitCommand({
+        type: 'policy.update',
+        operationId: 'after_delete',
+        expectedRevision: 1,
+        payload: { assignment: { mode: 'manual' } },
+      }, projectId),
+      error => error.code === 'project_not_found',
+    )
+    await hub.close()
+
+    const { hub: restarted } = makeHub(domain)
+    await restarted.open()
+    const listed = await restarted.listProjects()
+    assert.equal(listed.projects.length, 1)
+    assert.equal(listed.projects[0].id, 'project_default')
+    const defaultBoot = await restarted.bootstrap()
+    assert.equal(defaultBoot.snapshot.project.id, 'project_default')
+    await restarted.close()
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('project deletion refuses active runs and pending session creations, and rename/delete refuse read-only projects', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const active = await createProjectFixture(hub, '活动项目', '/tmp/lifecycle-active')
+  await assert.rejects(
+    () => hub.deleteProject(active.projectId),
+    error => error.code === 'project_in_use'
+      && error.details.reason === 'active_runs'
+      && error.details.runIds.includes(active.runId),
+  )
+  const pending = await hub.createProject({ name: '创建中项目', rootPath: '/tmp/lifecycle-pending' })
+  const pendingId = pending.project.id
+  hub.creationJournal.entries.op_pending = {
+    operationId: 'op_pending',
+    projectId: pendingId,
+    seatId: 'seat_pending',
+    sessionId: 'session_pending',
+  }
+  await assert.rejects(
+    () => hub.deleteProject(pendingId),
+    error => error.code === 'project_in_use'
+      && error.details.reason === 'session_creation_pending'
+      && error.details.operationIds.includes('op_pending'),
+  )
+  delete hub.creationJournal.entries.op_pending
+  await assert.rejects(
+    () => hub.deleteProject(pendingId, { force: true }),
+    error => error.code === 'invalid_command',
+  )
+
+  const readOnly = await hub.createProject({ name: '只读项目', rootPath: '/tmp/lifecycle-readonly' })
+  const readOnlyId = readOnly.project.id
+  await hub.close()
+  const table = domain.table('dsh_session_matrix_next_core', 'projects')
+  const aggregate = table.records.get('project/' + readOnlyId)
+  aggregate.schemaVersion = 4
+  table.records.set('project/' + readOnlyId, aggregate)
+  const { hub: reopened } = makeHub(domain)
+  await reopened.open()
+  await assert.rejects(
+    () => reopened.renameProject(readOnlyId, { name: '只读改名' }),
+    error => error.code === 'read_only' && error.details.reason === 'read_only',
+  )
+  await assert.rejects(
+    () => reopened.deleteProject(readOnlyId),
+    error => error.code === 'read_only' && error.details.reason === 'read_only',
+  )
+  const still = await reopened.listProjects()
+  assert.equal(still.projects.some(project => project.id === readOnlyId && project.name === '只读项目'), true)
+  await reopened.close()
+})
+
+test('project creation reports directory creation failures without registering the project', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const base = await mkdtemp(join(tmpdir(), 'smn-project-dirfail-'))
+  const blocker = join(base, 'not-a-directory')
+  await writeFile(blocker, 'x')
+  try {
+    await assert.rejects(
+      () => hub.createProject({ name: '目录失败项目', rootPath: join(blocker, 'child') }),
+      error => error.code === 'project_directory_failed'
+        && error.details.rootPath === join(blocker, 'child')
+        && typeof error.details.reason === 'string',
+    )
+    assert.equal((await hub.listProjects()).projects.length, 1)
+  } finally {
+    await rm(base, { recursive: true, force: true })
+    await hub.close()
+  }
 })

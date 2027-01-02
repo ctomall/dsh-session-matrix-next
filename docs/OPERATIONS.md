@@ -45,8 +45,9 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - 工作台首次进入默认选择“全部项目”（只读聚合）；目标/团队/设置页签只允许单个项目，切到这些页签会退出全部项目范围，切回工作台保留当前单项目，直到再次手动选择“全部项目”。在 Workbench/设置页头的项目选择器切换单项目；写入总是指向当前选择的具体项目（请求带 `projectId`），全部项目视图不写入任何项目。
 - 全部项目聚合通过 `GET /core/workbench-all` 读取：收件箱最多 20 条，带项目标签与最近开放异常；工作项按 `itemScope`（`active`/`pending`/`done`）与 `itemCursor`（跨项目 `createdAt/id/projectId` 稳定游标）分页，`itemLimit` 默认 50、最大 200；席位明细最多 50 个、自动事件最多 100 条（每项目取最近 40 条安全诊断中的分派/汇报/评审动作），超出时返回 `seatsTruncated`/`autoEventsTruncated`；合计预算为各项目日预算与当日用量之和，不是统一账期重算；`totals.seats` 等项目计数仍为全量。工作项分页只有状态页签与“加载更多”，没有跨项目搜索、排序或项目筛选。`autoEngine` 合并各项目最近 48 个 UTC 小时的分派/汇报/评审完成计数，`autoEngineSource` 标记 `persisted`/`events`/`mixed`。
 - 工作台自动引擎与“今日自动动作”由项目投影的 `autoEngine.hours` 持久化小时桶驱动（每个项目最多最近 48 个 UTC 小时）；单项目与全部项目接口分别返回 `autoEngine{retentionHours, source, hours[]}`，全部项目由 Hub 合并。旧聚合缺少该字段时，`source` 为 `events` 并从保留事件回退同一 48 小时窗口；未压缩的旧项目在启动重放事件时会补齐持久化桶。最近动作列表仍取有界诊断事件，不是小时桶明细。
-- “新建项目”填写项目名称（必填，全局唯一，最长 120 字符）与项目目录（可选）。项目目录用于 `require` 约束的成果文件校验，也用于 `guideline` 文档引用（`docRef`）的存在性/目录逃逸与 SHA-256 校验；建议填写真实可访问路径，否则保存带 `docRef` 的 `guideline` 会返回 `constraint_doc_unverified`。
-- 项目创建后不接受重命名/删除；需要清理时按备份保留流程处理，避免误删聚合。
+- “新建项目”填写项目名称（必填，全局唯一，最长 120 字符）与项目目录（可选）。项目目录用于 `require` 约束的成果文件校验，也用于 `guideline` 文档引用（`docRef`）的存在性/目录逃逸与 SHA-256 校验；建议填写真实可访问路径，否则保存带 `docRef` 的 `guideline` 会返回 `constraint_doc_unverified`。创建项目时如填写了目录且目录不存在，Hub 会以 `mkdir recursive` 自动创建（返回值 `directoryCreated`/`rootPath`；创建失败返回 `project_directory_failed`/HTTP 400 且不登记项目）；已有目录保持不变，不自动切换 DSH 工作区。
+- 单项目头部提供“管理项目”内联面板（全部项目视图不显示）：可重命名当前项目、删除当前项目。重命名提交 `project.update`（`project.updated` 事件带 `name`，同时保留已有角色目录），名称规则与创建一致（trim、折叠空白、1–120 字符、全局唯一），项目 ID 与目录不变；registry 先写新名称，运行命令失败会回滚 registry 并尽力写回，`project.update` 遇 `stale_revision` 用同一 `operationId` 自动重试；只读项目拒绝（`read_only`）。
+- 删除项目为内联二次确认：先校验默认项目（`project_delete_forbidden`，`reason=default_project`）、只读（`read_only`）、活动 Run（`project_in_use`，`reason=active_runs`，带 `runIds`）与未完成的会话创建日志（`project_in_use`，`reason=session_creation_pending`）；通过后从 registry 移除、停止该项目后台 worker、关闭 runtime，并尽力删除 `project/<projectId>`、`data-migration/<projectId>`、`data-migration-backup/<projectId>`、`observability/project/<projectId>` 辅助键（返回 `cleanup.deletedKeys`/`failedKeys`），重建会话绑定目录并注销已删项目会话的矩阵工具。删除不归档/删除 DSH 会话、不删除项目目录、不恢复任何备份；删除操作没有撤销，删除前请按备份流程保留需留存的聚合与迁移证据。删除后选择器回退到默认项目（响应含 `defaultProjectId`）。
 - “目标与任务”旧页签是 v0.1.x 的全局旧数据，不随项目选择器切换；多项目工作数据使用“工作台 / 设置”。
 - 每个项目独立预算、并发、策略、暂停、异常、保留策略和事件日志；没有跨项目共享任务或统一并发上限。总并发资源上限是各项目并发上限之和，需按 Host 资源规划。辅助可观测性记录与全局限流由 Hub 共享：`observability/global` 保存日志/通知/限流累计计数，`observability/project/<projectId>` 保存各项目 Actor 累计计数；它们不属于项目聚合，也不参与事件重放与不变量校验。
 
@@ -56,7 +57,7 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - 启动时从各项目已绑定席位重建 `registry/session-bindings` 目录；目录缺失或损坏不会丢席位数据。若发现同一会话出现在多个项目，目录条目标记为 `conflict`，相关会话的 `session-work` 返回 `session_conflict`，同一会话的新绑定也被拒绝；需要人工从备份/项目快照修复冲突。
 - Agent 工具（`matrix_work` / `matrix_review` / 工具守卫）按调用会话的目录归属路由到对应项目，不信任模型传入的项目或席位参数。
 - 团队页可“新建会话”：`seat.create` 在项目工作目录创建普通 DSH 会话并绑定为席位，可选会话标题与 DSH 预设（留空时标题取席位名称、预设取策略 `sessions.agentPreset` 或 DSH 默认）；创建后通过 DSH `sessionController.rename` 写入标题。创建前写入 `registry/session-creations`；标题失败、绑定失败或启动对账发现未提交操作时归档新会话。空闲席位可“解绑席位”：`seat.unbind` 保留 `state=removed` 记录与会话历史、递增 `bindingEpoch`、移除目录绑定并注销矩阵工具；有活动 Run 或未完成工作项引用时拒绝（`active_run_exists` / `seat_in_use`）。解绑不归档旧会话，会话选择器会标出已绑定到其他项目/冲突的会话并禁用选择。
-- 当前版本不提供直接跨项目改绑、项目删除等操作；如需更换项目，先解绑再在目标项目绑定该会话（或新建会话）。解绑后的 `seatId` 不复用，但同一个 DSH 会话可重新绑定到新席位。
+- 当前版本不提供直接跨项目改绑；如需更换项目，先解绑再在目标项目绑定该会话（或新建会话）。解绑后的 `seatId` 不复用，但同一个 DSH 会话可重新绑定到新席位。项目删除由 3.1 的“管理项目”入口执行，会移除该项目的会话绑定目录条目，但不会归档/删除 DSH 会话。
 
 ### 3.3 启动对账与 revision
 
@@ -115,29 +116,29 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 ## 6. 性能与容量基线
 
 - 单项目 2000 工作项/100000 事件的隔离压测与崩溃演练见 [VERIFICATION-M3-2.md](VERIFICATION-M3-2.md)：20k 保留事件恢复约 0.44–0.65 秒，首屏有界载荷约 33.7KB、点击到可见约 162ms，读模型重建约 845ms。
-- 多项目在本轮用两个项目并行各 50 次写入、重启恢复与 UI 切换验证（见 [VERIFICATION-M3-5.md](VERIFICATION-M3-5.md)）；未做多项目大规模长期浸泡或每项目 2000 工作项同时驻留的压测。
+- 多项目在本轮用两个项目并行各 50 次写入、重启恢复与 UI 切换验证（见 [VERIFICATION-M3-5.md](VERIFICATION-M3-5.md)）；任务 14 增加 5 个项目 × 300 工作项 / 1000 事件（每项目保留 500 事件）的隔离压测（`tests/multi-project-scale.test.mjs`，见 [VERIFICATION-SCALE-LIFECYCLE.md](VERIFICATION-SCALE-LIFECYCLE.md)）；未做多项目大规模长期浸泡或每项目 2000 工作项同时驻留的压测。
 - 每项目后台 worker 会各自定时 tick；项目数增加会增加定时器、内存和日志量。已达到上限/资源紧张时，优先减少注册项目或拆分 DSH Host，而不是调大单 Actor 队列。
-- 工作台分页每页 50 项，已加载页的 DOM 行会随“加载更多”增长；未引入虚拟滚动。
+- 工作台分页每页 50 项；单项目与全部项目工作项列表超过 100 行后自动启用虚拟滚动（固定行高 96px、视口桌面 480px / 移动 360px、上下各 6 行 overscan），只渲染可视窗口附近的条目并保留 `data-virtualized`/`data-total`/`data-rendered`/`data-row-height`；≤100 行仍渲染普通列表。虚拟滚动不改变服务端分页与“加载更多”逻辑，DOM 行数不再随已加载页数线性增长；行高固定，超出 96px 的文本会被裁切（标题仍可进入详情查看）。
 
 ## 7. 备份、升级与回滚
 
 - 备份：停止或低峰时复制 `DSH_HOME/sessions` 与 `DSH_HOME/storages`，并记录 DSH/插件版本、项目列表、每项目 revision/lastSeq、策略与暂停状态。
 - 升级：使用 [RELEASE.md](RELEASE.md) 中 M3-6 验证的固定 commit / GitHub Release 流程；启动后检查 `projects`、`diagnostics.dataVersion`、`hub` 目录摘要与异常收件箱。
-- 回滚：插件版本回滚（固定 commit 切换）与数据版本回滚（[DATA-VERSIONING.md](DATA-VERSIONING.md) 的 `data.rollback` / `DSH_HOME` 备份）按 [RELEASE.md](RELEASE.md) 区分处理；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 以及后续席位生命周期新增的 `registry/session-creations` 是辅助目录/日志，旧版本插件忽略它们；回到含这些能力的版本时会按项目席位重新对账，创建日志缺失只影响孤儿清理的自动恢复能力。
+- 回滚：插件版本回滚（固定 commit 切换）与数据版本回滚（[DATA-VERSIONING.md](DATA-VERSIONING.md) 的 `data.rollback` / `DSH_HOME` 备份）按 [RELEASE.md](RELEASE.md) 区分处理；M3-5 新增的 `registry/projects` 与 `registry/session-bindings` 以及后续席位生命周期新增的 `registry/session-creations` 是辅助目录/日志，旧版本插件忽略它们；回到含这些能力的版本时会按项目席位重新对账，创建日志缺失只影响孤儿清理的自动恢复能力。迁移后仅允许 `timer.reconciled` 与 `budget.sampled` 作为尾部后台/审计事件；项目重命名会提交 `project.updated` 业务事件，会使插件内迁移回滚不可用（需使用 DSH_HOME 备份恢复）；删除项目会移除其 `data-migration/<projectId>` 与备份键，已删除项目不再提供回滚。
 - 恢复后验证：项目列表、项目聚合 revision/lastSeq、策略/暂停、工作项/异常、会话绑定与工具路由。
 
 ## 8. 明确限制
 
 - 单 Host、单 owner、单进程；无多主机 HA、多租户、跨项目共享任务、跨项目统一并发调度。
-- 项目创建后无重命名/删除 UI；项目目录用于约束成果文件与 `guideline` 文档引用校验，不自动创建目录或切换 DSH 工作区；`docRef` 必须是项目目录内真实文件，缺失返回 `constraint_doc_missing`，哈希不匹配返回 `constraint_doc_hash_mismatch`。
+- 项目支持重命名与删除，但没有归档/恢复/回收站；删除不删除项目目录、不归档或删除 DSH 会话，也不撤销已产生的审批/运行历史。默认项目不可删除、只读项目不可重命名/删除、仍有活动 Run 或未完成会话创建的项目不可删除。项目目录仅在创建时自动创建（不补建已有项目的缺失目录、不切换 DSH 工作区）；`docRef` 必须是项目目录内真实文件，缺失返回 `constraint_doc_missing`，哈希不匹配返回 `constraint_doc_hash_mismatch`。
 - 任一项目聚合打不开时 Hub 会整体启动失败，未实现单项目降级运行；运维必须通过备份恢复而不删除其他项目数据。
 - 项目注册表与会话目录的新版本格式目前是启动即失败（`schema_too_new`），未实现像项目聚合那样的只读加载。
-- 通知渠道（webhook）为全局共享、默认关闭、失败不重试；结构化日志不自动轮转；指标不持久化。
+- 通知渠道（通用 webhook / 可选 DSH IM / 浏览器桌面通知）为全局共享，webhook 默认关闭，失败在内存队列内按指数退避重试（退出即丢弃）；结构化日志按大小轮转但不压缩；指标每 15 秒写辅助键，崩溃最多丢一个周期。
 - M3-5 真实验证使用任意会话 ID 验证跨项目唯一绑定与目录/路由，Agent 工具路由由单测夹具覆盖；未用真实 DSH 会话执行工具调用，会话内“工作”视图的多项目选择未做浏览器点击验证。
 - SLA 二次升级每个运行只升级一次，owner 选择“继续等待”后不再重复提醒；策略变更只影响之后的催办/升级；首次读取会话状态失败时不催办、不判失败，也不安排二次检查。
 - claim 为拉取模式，不自动向空闲席位发送领取通知或唤醒提示；领取租约只释放未开始且会话空闲或未投递的 Run，活动/等待审批会话不释放；未创建新 Release，生产 profile 未改动。
 - 会话策略限制：`phase` 可选，未填写时 `perPhase` 沿用旧运行边界；标题插件限制 80 字符、DSH 按 80 UTF-8 字节截断；预设由 DSH 校验；自动新增仅在 auto 分派且角色缺人时发生，claim 模式不自动新增席位；角色提示由工作单/预设提供，不自动修改 DSH 全局预设；未创建新 Release，生产 profile 未改动。
-- 全部项目限制：仅工作台支持全部项目且为只读；工作项分页只有状态页签与加载更多（无跨项目搜索/排序/项目筛选，无虚拟滚动）；席位最多 50、自动事件最多 100，超出截断且不翻页；自动引擎/今日自动动作使用最近 48 个 UTC 小时持久化桶（旧快照回退事件），非整小时时区跨本地午夜最多 1 小时归属误差，只统计三类事件且不区分评审通过与驳回；合计 Token 预算为各项目日预算/当日用量之和；目标/团队/设置强制单项目并退出聚合范围；未创建新 Release，生产 profile 未改动。
+- 全部项目限制：仅工作台支持全部项目且为只读；工作项分页只有状态页签与加载更多（无跨项目搜索/排序/项目筛选）；超过 100 行时列表虚拟化，席位最多 50、自动事件最多 100，超出截断且不翻页；自动引擎/今日自动动作使用最近 48 个 UTC 小时持久化桶（旧快照回退事件），非整小时时区跨本地午夜最多 1 小时归属误差，只统计三类事件且不区分评审通过与驳回；合计 Token 预算为各项目日预算/当日用量之和；目标/团队/设置强制单项目并退出聚合范围；未创建新 Release，生产 profile 未改动。
 - 自动引擎限制：小时桶按 UTC 保留 48 个，不提供更长趋势、按项目/席位下钻或小时明细；最近动作列表仍是事件列表；旧版本已压缩基线首次新自动事件后不回溯压缩前缀；未创建新 Release，生产 profile 未改动。
 - 详情与流程限制：面板深链不是服务端路由、需打开插件面板；流程只高亮上游依赖闭包，不支持手工拖拽改布局/依赖、下游高亮或节点拖拽；移动端无缩放/平移手势；详情只处理该工作项的开放异常，拒绝/取消需二次确认；视图模式、选中项与画布变换保存在当前面板内存和 URL 哈希，不写入项目聚合；未创建新 Release，生产 profile 未改动。
 - 移动端与会话视图限制：≤640px 工作台行打开可操作的底部详情抽屉（可直接处理该工作项开放异常，拒绝/取消需二次确认），收件箱与深链仍进入完整详情页；会话内“工作”视图在页面可见时每 5 秒自动刷新、隐藏标签页暂停并在恢复可见时补一次，属于轮询而非实时推送；离开视图会清理定时器与 `visibilitychange` 监听。

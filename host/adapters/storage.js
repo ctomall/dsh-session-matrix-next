@@ -29,6 +29,14 @@ export class DshTableStorage {
     requireNonEmptyString(key, '存储键')
     await this.table.put(key, structuredClone(value))
   }
+
+  async delete(key) {
+    requireNonEmptyString(key, '存储键')
+    if (typeof this.table.delete !== 'function') {
+      throw new TypeError('DSH KV 表不支持 delete，无法删除键。')
+    }
+    await this.table.delete(key)
+  }
 }
 
 /**

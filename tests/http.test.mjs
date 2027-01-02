@@ -38,6 +38,17 @@ function postRequest(path, body) {
   return request
 }
 
+function patchRequest(path, body) {
+  const request = Readable.from([Buffer.from(JSON.stringify(body))])
+  request.method = 'PATCH'
+  request.url = API_BASE + path
+  return request
+}
+
+function deleteRequest(path) {
+  return { method: 'DELETE', url: API_BASE + path }
+}
+
 function createHttp(engine, overrides = {}) {
   return new MatrixNextHttp({
     webServer: null,
@@ -227,6 +238,14 @@ test('project routes and projectId selection forward to the engine with owner ch
       calls.push({ method: 'createProject', input })
       return { project: { id: 'project_new', name: input.name, rootPath: input.rootPath } }
     },
+    async renameProject(projectId, input) {
+      calls.push({ method: 'renameProject', projectId, input })
+      return { project: { id: projectId, name: input.name }, projects: [] }
+    },
+    async deleteProject(projectId) {
+      calls.push({ method: 'deleteProject', projectId })
+      return { deleted: true, projectId, projects: [] }
+    },
     async bootstrap(options) {
       calls.push({ method: 'bootstrap', options })
       return { project: { id: 'project_b', name: 'B' }, revision: 2, lastSeq: 2, snapshot: {}, outbox: [], timers: [] }
@@ -310,9 +329,69 @@ test('project routes and projectId selection forward to the engine with owner ch
     },
   })
 
+  const renamed = new MockResponse()
+  await http.handle(patchRequest('/projects/project_new', { name: '改名项目' }), renamed, owner)
+  assert.equal(renamed.status, 200)
+  assert.equal(renamed.json().data.project.name, '改名项目')
+  assert.deepEqual(calls.at(-1), {
+    method: 'renameProject',
+    projectId: 'project_new',
+    input: { name: '改名项目' },
+  })
+
+  const deleted = new MockResponse()
+  await http.handle(deleteRequest('/projects/project_new'), deleted, owner)
+  assert.equal(deleted.status, 200)
+  assert.equal(deleted.json().data.deleted, true)
+  assert.deepEqual(calls.at(-1), { method: 'deleteProject', projectId: 'project_new' })
+
   const anonymous = new MockResponse()
   await http.handle(getRequest('/projects'), anonymous, null)
   assert.equal(anonymous.status, 401)
+})
+
+test('project lifecycle errors map to HTTP 404/409/400', async () => {
+  const http = createHttp({
+    async renameProject(projectId) {
+      const error = new Error('in use')
+      error.code = projectId === 'missing' ? 'project_not_found' : 'project_in_use'
+      error.details = { projectId, reason: 'active_runs', runIds: ['run_1'] }
+      throw error
+    },
+    async deleteProject(projectId) {
+      const error = new Error('forbidden')
+      if (projectId === 'default') error.code = 'project_delete_forbidden'
+      else if (projectId === 'dirdenied') error.code = 'project_directory_failed'
+      else error.code = 'read_only'
+      error.details = { projectId }
+      throw error
+    },
+  })
+  const missing = new MockResponse()
+  await http.handle(patchRequest('/projects/missing', { name: 'x' }), missing, owner)
+  assert.equal(missing.status, 404)
+  assert.equal(missing.json().error.code, 'project_not_found')
+
+  const inUse = new MockResponse()
+  await http.handle(patchRequest('/projects/busy', { name: 'x' }), inUse, owner)
+  assert.equal(inUse.status, 409)
+  assert.equal(inUse.json().error.code, 'project_in_use')
+  assert.equal(inUse.json().error.details.reason, 'active_runs')
+
+  const forbidden = new MockResponse()
+  await http.handle(deleteRequest('/projects/default'), forbidden, owner)
+  assert.equal(forbidden.status, 409)
+  assert.equal(forbidden.json().error.code, 'project_delete_forbidden')
+
+  const readOnly = new MockResponse()
+  await http.handle(deleteRequest('/projects/locked'), readOnly, owner)
+  assert.equal(readOnly.status, 409)
+  assert.equal(readOnly.json().error.code, 'read_only')
+
+  const directory = new MockResponse()
+  await http.handle(deleteRequest('/projects/dirdenied'), directory, owner)
+  assert.equal(directory.status, 400)
+  assert.equal(directory.json().error.code, 'project_directory_failed')
 })
 
 test('multi-project error codes map to HTTP 404/409/400', async () => {

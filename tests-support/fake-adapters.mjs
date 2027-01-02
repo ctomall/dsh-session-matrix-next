@@ -12,6 +12,10 @@ export class FakeKvTable {
     this.puts += 1
     this.records.set(key, structuredClone(value))
   }
+
+  async delete(key) {
+    this.records.delete(key)
+  }
 }
 
 export class FakeStorageDomain {

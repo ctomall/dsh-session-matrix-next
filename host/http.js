@@ -32,6 +32,8 @@ const CORE_CONFLICT_CODES = new Set([
   'session_creation_pending',
   'seat_in_use',
   'project_name_conflict',
+  'project_in_use',
+  'project_delete_forbidden',
   'no_plan_seat',
   'plan_already_exists',
 ])
@@ -58,6 +60,7 @@ const CORE_BAD_REQUEST_CODES = new Set([
   'invalid_event',
   'empty_commit',
   'project_limit',
+  'project_directory_failed',
 ])
 
 const CORE_NOT_FOUND_CODES = new Set(['not_found', 'project_not_found'])
@@ -308,7 +311,7 @@ export class MatrixNextHttp {
           return
         }
       }
-      if (path === '/projects') {
+      if (path === '/projects' || path.startsWith('/projects/')) {
         if (this.engine === null) {
           sendJson(response, 503, {
             ok: false,
@@ -316,13 +319,34 @@ export class MatrixNextHttp {
           })
           return
         }
-        if (request.method === 'GET' && typeof this.engine.listProjects === 'function') {
-          sendJson(response, 200, { ok: true, data: await this.engine.listProjects() })
-          return
-        }
-        if (request.method === 'POST' && typeof this.engine.createProject === 'function') {
-          sendJson(response, 200, { ok: true, data: await this.engine.createProject(await readJson(request)) })
-          return
+        if (path === '/projects') {
+          if (request.method === 'GET' && typeof this.engine.listProjects === 'function') {
+            sendJson(response, 200, { ok: true, data: await this.engine.listProjects() })
+            return
+          }
+          if (request.method === 'POST' && typeof this.engine.createProject === 'function') {
+            sendJson(response, 200, { ok: true, data: await this.engine.createProject(await readJson(request)) })
+            return
+          }
+        } else {
+          const match = /^\/projects\/([^/]+)$/.exec(path)
+          if (match !== null) {
+            const projectId = decodeURIComponent(match[1])
+            if (request.method === 'PATCH' && typeof this.engine.renameProject === 'function') {
+              sendJson(response, 200, {
+                ok: true,
+                data: await this.engine.renameProject(projectId, await readJson(request)),
+              })
+              return
+            }
+            if (request.method === 'DELETE' && typeof this.engine.deleteProject === 'function') {
+              sendJson(response, 200, {
+                ok: true,
+                data: await this.engine.deleteProject(projectId),
+              })
+              return
+            }
+          }
         }
       }
       if (request.method === 'GET' && path === '/update') {

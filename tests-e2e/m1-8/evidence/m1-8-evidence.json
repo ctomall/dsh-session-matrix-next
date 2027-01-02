@@ -1,6 +1,6 @@
 {
   "task": "M1-8",
-  "generatedAt": "2027-01-02T04:16:50.686Z",
+  "generatedAt": "2027-01-02T04:39:52.582Z",
   "environment": {
     "node": "v24.24.0",
     "dsh": "0.4.0-alpha.1",
@@ -155,37 +155,37 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "count": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "count": 1
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "count": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "count": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "count": 1
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "count": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "count": 1
             }
           ]
@@ -195,37 +195,37 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "state": "done"
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "state": "done"
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "state": "done"
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "state": "done"
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "state": "done"
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "state": "done"
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "state": "done"
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "state": "done"
             }
           ]
@@ -235,43 +235,43 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "attempts": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "attempts": 1
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "attempts": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "attempts": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "attempts": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "attempts": 1
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "attempts": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "attempts": 1
             }
           ]
         },
         {
-          "name": "baseline: delivery message once for review reviewRun_2b5d1b1417404dc5bfac",
+          "name": "baseline: delivery message once for review reviewRun_9a262e2a348f4d8fa064",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -287,35 +287,7 @@
           }
         },
         {
-          "name": "baseline: scripted model tool calls for review reviewRun_2b5d1b1417404dc5bfac",
-          "passed": true,
-          "actual": {
-            "matrix_work:read": 1,
-            "matrix_review": 1
-          },
-          "expected": {
-            "matrix_work:read": 1,
-            "matrix_review": 1
-          }
-        },
-        {
-          "name": "baseline: delivery message once for review reviewRun_a20e907ae8754772934f",
-          "passed": true,
-          "actual": {
-            "targetUser": 1,
-            "targetInbox": 1,
-            "userTotal": 1,
-            "inboxTotal": 1
-          },
-          "expected": {
-            "targetUser": 1,
-            "targetInbox": 1,
-            "userTotal": 1,
-            "inboxTotal": 1
-          }
-        },
-        {
-          "name": "baseline: scripted model tool calls for review reviewRun_a20e907ae8754772934f",
+          "name": "baseline: scripted model tool calls for review reviewRun_9a262e2a348f4d8fa064",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -327,7 +299,7 @@
           }
         },
         {
-          "name": "baseline: delivery message once for execute run_b88de180b346428882e1",
+          "name": "baseline: delivery message once for review reviewRun_e87d021a8d3e44be9eff",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -343,7 +315,35 @@
           }
         },
         {
-          "name": "baseline: scripted model tool calls for execute run_b88de180b346428882e1",
+          "name": "baseline: scripted model tool calls for review reviewRun_e87d021a8d3e44be9eff",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "baseline: delivery message once for execute run_51e69796a493469bb2b4",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "baseline: scripted model tool calls for execute run_51e69796a493469bb2b4",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -355,7 +355,7 @@
           }
         },
         {
-          "name": "baseline: delivery message once for execute run_f781ad3dd47645aaa090",
+          "name": "baseline: delivery message once for execute run_d8782b938595494ebe81",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -371,7 +371,7 @@
           }
         },
         {
-          "name": "baseline: scripted model tool calls for execute run_f781ad3dd47645aaa090",
+          "name": "baseline: scripted model tool calls for execute run_d8782b938595494ebe81",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -387,44 +387,44 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "type": "run.delivered",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "type": "run.delivered",
               "count": 1
             }
@@ -435,24 +435,24 @@
           "passed": true,
           "actual": [
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "type": "run.reported",
               "count": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "type": "run.reported",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "type": "run.reported",
               "count": 1
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "type": "run.reported",
               "count": 1
             }
@@ -463,24 +463,24 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "type": "review.completed",
               "count": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "type": "review.completed",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "type": "review.completed",
               "count": 1
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "type": "review.completed",
               "count": 1
             }
@@ -490,27 +490,27 @@
           "name": "baseline: scripted model saw every run",
           "passed": true,
           "actual": [
-            "reviewRun_2b5d1b1417404dc5bfac",
-            "reviewRun_a20e907ae8754772934f",
-            "run_b88de180b346428882e1",
-            "run_f781ad3dd47645aaa090"
+            "reviewRun_9a262e2a348f4d8fa064",
+            "reviewRun_e87d021a8d3e44be9eff",
+            "run_51e69796a493469bb2b4",
+            "run_d8782b938595494ebe81"
           ],
           "expected": [
-            "reviewRun_2b5d1b1417404dc5bfac",
-            "reviewRun_a20e907ae8754772934f",
-            "run_b88de180b346428882e1",
-            "run_f781ad3dd47645aaa090"
+            "reviewRun_9a262e2a348f4d8fa064",
+            "reviewRun_e87d021a8d3e44be9eff",
+            "run_51e69796a493469bb2b4",
+            "run_d8782b938595494ebe81"
           ]
         }
       ],
       "data": {
-        "objectiveId": "objective_1a1b2c415f4e4aed9116",
-        "planId": "plan_0cabc5f4f55a421ea86d",
+        "objectiveId": "objective_eb97ccc1f1334c38b6cf",
+        "planId": "plan_440de8e056aa44579e62",
         "initialAutoAssignments": [
           {
-            "workItemId": "workItem_3eef3b89bf4b44a59c38",
+            "workItemId": "workItem_662bce2e9a614528a6a2",
             "seatId": "seat_exec",
-            "runId": "run_f781ad3dd47645aaa090"
+            "runId": "run_d8782b938595494ebe81"
           }
         ],
         "crash": null,
@@ -518,13 +518,13 @@
         "lastSeq": 34,
         "items": [
           {
-            "id": "workItem_3eef3b89bf4b44a59c38",
+            "id": "workItem_662bce2e9a614528a6a2",
             "title": "Implement scripted feature",
             "state": "done",
             "reviewCycles": 1
           },
           {
-            "id": "workItem_67d648e49fa846a8b7d6",
+            "id": "workItem_0d95ddcfc3c145e5a468",
             "title": "Verify scripted feature",
             "state": "done",
             "reviewCycles": 1
@@ -532,86 +532,86 @@
         ],
         "runs": [
           {
-            "id": "reviewRun_2b5d1b1417404dc5bfac",
+            "id": "reviewRun_9a262e2a348f4d8fa064",
             "kind": "review",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_67d648e49fa846a8b7d6"
+            "workItemId": "workItem_0d95ddcfc3c145e5a468"
           },
           {
-            "id": "reviewRun_a20e907ae8754772934f",
+            "id": "reviewRun_e87d021a8d3e44be9eff",
             "kind": "review",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_3eef3b89bf4b44a59c38"
+            "workItemId": "workItem_662bce2e9a614528a6a2"
           },
           {
-            "id": "run_b88de180b346428882e1",
+            "id": "run_51e69796a493469bb2b4",
             "kind": "execute",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_67d648e49fa846a8b7d6"
+            "workItemId": "workItem_0d95ddcfc3c145e5a468"
           },
           {
-            "id": "run_f781ad3dd47645aaa090",
+            "id": "run_d8782b938595494ebe81",
             "kind": "execute",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_3eef3b89bf4b44a59c38"
+            "workItemId": "workItem_662bce2e9a614528a6a2"
           }
         ],
         "reports": [
           {
-            "runId": "run_f781ad3dd47645aaa090",
+            "runId": "run_d8782b938595494ebe81",
             "status": "done"
           },
           {
-            "runId": "run_b88de180b346428882e1",
+            "runId": "run_51e69796a493469bb2b4",
             "status": "done"
           }
         ],
         "verdicts": [
           {
-            "runId": "reviewRun_a20e907ae8754772934f",
+            "runId": "reviewRun_e87d021a8d3e44be9eff",
             "verdict": "pass"
           },
           {
-            "runId": "reviewRun_2b5d1b1417404dc5bfac",
+            "runId": "reviewRun_9a262e2a348f4d8fa064",
             "verdict": "pass"
           }
         ],
         "deliveryEffects": [
           {
-            "runId": "reviewRun_2b5d1b1417404dc5bfac",
-            "effectId": "effect_deliver_reviewRun_2b5d1b1417404dc5bfac",
+            "runId": "reviewRun_9a262e2a348f4d8fa064",
+            "effectId": "effect_deliver_reviewRun_9a262e2a348f4d8fa064",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "reviewRun_a20e907ae8754772934f",
-            "effectId": "effect_deliver_reviewRun_a20e907ae8754772934f",
+            "runId": "reviewRun_e87d021a8d3e44be9eff",
+            "effectId": "effect_deliver_reviewRun_e87d021a8d3e44be9eff",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "run_b88de180b346428882e1",
-            "effectId": "effect_deliver_run_b88de180b346428882e1",
+            "runId": "run_51e69796a493469bb2b4",
+            "effectId": "effect_deliver_run_51e69796a493469bb2b4",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "run_f781ad3dd47645aaa090",
-            "effectId": "effect_deliver_run_f781ad3dd47645aaa090",
+            "runId": "run_d8782b938595494ebe81",
+            "effectId": "effect_deliver_run_d8782b938595494ebe81",
             "state": "done",
             "attempts": 1
           }
         ],
         "deliveries": [
           {
-            "runId": "reviewRun_2b5d1b1417404dc5bfac",
+            "runId": "reviewRun_9a262e2a348f4d8fa064",
             "kind": "review",
             "targetSession": "review",
-            "rpcId": "smn-deliver:effect_deliver_reviewRun_2b5d1b1417404dc5bfac",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_9a262e2a348f4d8fa064",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -622,10 +622,10 @@
             }
           },
           {
-            "runId": "reviewRun_a20e907ae8754772934f",
+            "runId": "reviewRun_e87d021a8d3e44be9eff",
             "kind": "review",
             "targetSession": "review",
-            "rpcId": "smn-deliver:effect_deliver_reviewRun_a20e907ae8754772934f",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_e87d021a8d3e44be9eff",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -636,10 +636,10 @@
             }
           },
           {
-            "runId": "run_b88de180b346428882e1",
+            "runId": "run_51e69796a493469bb2b4",
             "kind": "execute",
             "targetSession": "exec",
-            "rpcId": "smn-deliver:effect_deliver_run_b88de180b346428882e1",
+            "rpcId": "smn-deliver:effect_deliver_run_51e69796a493469bb2b4",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -650,10 +650,10 @@
             }
           },
           {
-            "runId": "run_f781ad3dd47645aaa090",
+            "runId": "run_d8782b938595494ebe81",
             "kind": "execute",
             "targetSession": "exec",
-            "rpcId": "smn-deliver:effect_deliver_run_f781ad3dd47645aaa090",
+            "rpcId": "smn-deliver:effect_deliver_run_d8782b938595494ebe81",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -666,42 +666,42 @@
         ],
         "eventCounts": [
           {
-            "runId": "reviewRun_2b5d1b1417404dc5bfac",
+            "runId": "reviewRun_9a262e2a348f4d8fa064",
             "type": "review.completed",
             "count": 1
           },
           {
-            "runId": "reviewRun_2b5d1b1417404dc5bfac",
+            "runId": "reviewRun_9a262e2a348f4d8fa064",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "reviewRun_a20e907ae8754772934f",
+            "runId": "reviewRun_e87d021a8d3e44be9eff",
             "type": "review.completed",
             "count": 1
           },
           {
-            "runId": "reviewRun_a20e907ae8754772934f",
+            "runId": "reviewRun_e87d021a8d3e44be9eff",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_b88de180b346428882e1",
+            "runId": "run_51e69796a493469bb2b4",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_b88de180b346428882e1",
+            "runId": "run_51e69796a493469bb2b4",
             "type": "run.reported",
             "count": 1
           },
           {
-            "runId": "run_f781ad3dd47645aaa090",
+            "runId": "run_d8782b938595494ebe81",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_f781ad3dd47645aaa090",
+            "runId": "run_d8782b938595494ebe81",
             "type": "run.reported",
             "count": 1
           }
@@ -710,22 +710,22 @@
           "totalRequests": 14,
           "workOrders": [
             {
-              "runId": "reviewRun_2b5d1b1417404dc5bfac",
+              "runId": "reviewRun_9a262e2a348f4d8fa064",
               "kind": "review",
               "expectedTool": "matrix_review"
             },
             {
-              "runId": "reviewRun_a20e907ae8754772934f",
+              "runId": "reviewRun_e87d021a8d3e44be9eff",
               "kind": "review",
               "expectedTool": "matrix_review"
             },
             {
-              "runId": "run_b88de180b346428882e1",
+              "runId": "run_51e69796a493469bb2b4",
               "kind": "execute",
               "expectedTool": "matrix_work"
             },
             {
-              "runId": "run_f781ad3dd47645aaa090",
+              "runId": "run_d8782b938595494ebe81",
               "kind": "execute",
               "expectedTool": "matrix_work"
             }
@@ -785,13 +785,13 @@
           "passed": true,
           "actual": {
             "mode": "hold-work-order-response",
-            "runId": "run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
             "tool": "matrix_work",
             "final": false
           },
           "expected": {
             "mode": "hold-work-order-response",
-            "runId": "run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
             "tool": "matrix_work",
             "final": false
           }
@@ -901,21 +901,21 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "count": 1
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "count": 1
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "count": 1
             }
           ]
@@ -925,21 +925,21 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "state": "done"
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "state": "done"
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "state": "done"
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "state": "done"
             }
           ]
@@ -949,27 +949,27 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "attempts": 1
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "attempts": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "attempts": 1
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "attempts": 1
             }
           ]
         },
         {
-          "name": "crash-after-delivery: delivery message once for review reviewRun_2b97ae78c7e9485aa0d8",
+          "name": "crash-after-delivery: delivery message once for review reviewRun_e5998736398f416f8330",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -985,7 +985,7 @@
           }
         },
         {
-          "name": "crash-after-delivery: scripted model tool calls for review reviewRun_2b97ae78c7e9485aa0d8",
+          "name": "crash-after-delivery: scripted model tool calls for review reviewRun_e5998736398f416f8330",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -997,7 +997,7 @@
           }
         },
         {
-          "name": "crash-after-delivery: delivery message once for execute run_07ade0b9b1f64430a2bf",
+          "name": "crash-after-delivery: delivery message once for execute run_c61fcfcd401a4f9e98c4",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -1013,7 +1013,7 @@
           }
         },
         {
-          "name": "crash-after-delivery: scripted model tool calls for execute run_07ade0b9b1f64430a2bf",
+          "name": "crash-after-delivery: scripted model tool calls for execute run_c61fcfcd401a4f9e98c4",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -1029,24 +1029,24 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "type": "run.delivered",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "type": "run.delivered",
               "count": 1
             }
@@ -1057,14 +1057,14 @@
           "passed": true,
           "actual": [
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "type": "run.reported",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "type": "run.reported",
               "count": 1
             }
@@ -1075,14 +1075,14 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "type": "review.completed",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "type": "review.completed",
               "count": 1
             }
@@ -1092,29 +1092,29 @@
           "name": "crash-after-delivery: scripted model saw every run",
           "passed": true,
           "actual": [
-            "reviewRun_2b97ae78c7e9485aa0d8",
-            "run_07ade0b9b1f64430a2bf"
+            "reviewRun_e5998736398f416f8330",
+            "run_c61fcfcd401a4f9e98c4"
           ],
           "expected": [
-            "reviewRun_2b97ae78c7e9485aa0d8",
-            "run_07ade0b9b1f64430a2bf"
+            "reviewRun_e5998736398f416f8330",
+            "run_c61fcfcd401a4f9e98c4"
           ]
         }
       ],
       "data": {
-        "objectiveId": "objective_69cea49ac59c4652a14d",
-        "planId": "plan_d4c6a6caf1f0439888bd",
+        "objectiveId": "objective_8a1e3a54e5c74e6ca491",
+        "planId": "plan_029dc8192a374054bb38",
         "crash": {
           "stage": "after-delivery",
           "signal": "SIGKILL",
-          "at": "2027-01-02T04:15:54.801Z",
+          "at": "2027-01-02T04:38:56.261Z",
           "modelHold": "hold-work-order-response",
           "modelHeld": {
             "mode": "hold-work-order-response",
-            "runId": "run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
             "tool": "matrix_work",
             "final": false,
-            "at": "2027-01-02T04:15:54.050Z"
+            "at": "2027-01-02T04:38:55.368Z"
           },
           "pre": {
             "itemState": "assigned",
@@ -1134,7 +1134,7 @@
         "lastSeq": 52,
         "items": [
           {
-            "id": "workItem_b5aa77fabfce4340bd61",
+            "id": "workItem_a6d707b802f74338aacd",
             "title": "Deliver then crash",
             "state": "done",
             "reviewCycles": 1
@@ -1142,52 +1142,52 @@
         ],
         "runs": [
           {
-            "id": "reviewRun_2b97ae78c7e9485aa0d8",
+            "id": "reviewRun_e5998736398f416f8330",
             "kind": "review",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_b5aa77fabfce4340bd61"
+            "workItemId": "workItem_a6d707b802f74338aacd"
           },
           {
-            "id": "run_07ade0b9b1f64430a2bf",
+            "id": "run_c61fcfcd401a4f9e98c4",
             "kind": "execute",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_b5aa77fabfce4340bd61"
+            "workItemId": "workItem_a6d707b802f74338aacd"
           }
         ],
         "reports": [
           {
-            "runId": "run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
             "status": "done"
           }
         ],
         "verdicts": [
           {
-            "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+            "runId": "reviewRun_e5998736398f416f8330",
             "verdict": "pass"
           }
         ],
         "deliveryEffects": [
           {
-            "runId": "reviewRun_2b97ae78c7e9485aa0d8",
-            "effectId": "effect_deliver_reviewRun_2b97ae78c7e9485aa0d8",
+            "runId": "reviewRun_e5998736398f416f8330",
+            "effectId": "effect_deliver_reviewRun_e5998736398f416f8330",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "run_07ade0b9b1f64430a2bf",
-            "effectId": "effect_deliver_run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
+            "effectId": "effect_deliver_run_c61fcfcd401a4f9e98c4",
             "state": "done",
             "attempts": 1
           }
         ],
         "deliveries": [
           {
-            "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+            "runId": "reviewRun_e5998736398f416f8330",
             "kind": "review",
             "targetSession": "review",
-            "rpcId": "smn-deliver:effect_deliver_reviewRun_2b97ae78c7e9485aa0d8",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_e5998736398f416f8330",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -1198,10 +1198,10 @@
             }
           },
           {
-            "runId": "run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
             "kind": "execute",
             "targetSession": "exec",
-            "rpcId": "smn-deliver:effect_deliver_run_07ade0b9b1f64430a2bf",
+            "rpcId": "smn-deliver:effect_deliver_run_c61fcfcd401a4f9e98c4",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -1214,22 +1214,22 @@
         ],
         "eventCounts": [
           {
-            "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+            "runId": "reviewRun_e5998736398f416f8330",
             "type": "review.completed",
             "count": 1
           },
           {
-            "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+            "runId": "reviewRun_e5998736398f416f8330",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_07ade0b9b1f64430a2bf",
+            "runId": "run_c61fcfcd401a4f9e98c4",
             "type": "run.reported",
             "count": 1
           }
@@ -1238,12 +1238,12 @@
           "totalRequests": 21,
           "workOrders": [
             {
-              "runId": "reviewRun_2b97ae78c7e9485aa0d8",
+              "runId": "reviewRun_e5998736398f416f8330",
               "kind": "review",
               "expectedTool": "matrix_review"
             },
             {
-              "runId": "run_07ade0b9b1f64430a2bf",
+              "runId": "run_c61fcfcd401a4f9e98c4",
               "kind": "execute",
               "expectedTool": "matrix_work"
             }
@@ -1315,13 +1315,13 @@
           "passed": true,
           "actual": {
             "mode": "hold-final-tool-response",
-            "runId": "run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
             "tool": "matrix_work",
             "final": true
           },
           "expected": {
             "mode": "hold-final-tool-response",
-            "runId": "run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
             "tool": "matrix_work",
             "final": true
           }
@@ -1431,21 +1431,21 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "count": 1
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "count": 1
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "count": 1
             }
           ]
@@ -1455,21 +1455,21 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "state": "done"
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "state": "done"
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "state": "done"
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "state": "done"
             }
           ]
@@ -1479,27 +1479,27 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "attempts": 1
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "attempts": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "attempts": 1
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "attempts": 1
             }
           ]
         },
         {
-          "name": "crash-before-report: delivery message once for review reviewRun_53855023839049cb9edb",
+          "name": "crash-before-report: delivery message once for review reviewRun_d5b5f5258abf4184a145",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -1515,7 +1515,7 @@
           }
         },
         {
-          "name": "crash-before-report: scripted model tool calls for review reviewRun_53855023839049cb9edb",
+          "name": "crash-before-report: scripted model tool calls for review reviewRun_d5b5f5258abf4184a145",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -1527,7 +1527,7 @@
           }
         },
         {
-          "name": "crash-before-report: delivery message once for execute run_277c2458bdcb472990ea",
+          "name": "crash-before-report: delivery message once for execute run_5ba8e3b6f6af4d6b8b1d",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -1543,7 +1543,7 @@
           }
         },
         {
-          "name": "crash-before-report: scripted model tool calls for execute run_277c2458bdcb472990ea",
+          "name": "crash-before-report: scripted model tool calls for execute run_5ba8e3b6f6af4d6b8b1d",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -1559,24 +1559,24 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "type": "run.delivered",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "type": "run.delivered",
               "count": 1
             }
@@ -1587,14 +1587,14 @@
           "passed": true,
           "actual": [
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "type": "run.reported",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "type": "run.reported",
               "count": 1
             }
@@ -1605,14 +1605,14 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "type": "review.completed",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "type": "review.completed",
               "count": 1
             }
@@ -1622,29 +1622,29 @@
           "name": "crash-before-report: scripted model saw every run",
           "passed": true,
           "actual": [
-            "reviewRun_53855023839049cb9edb",
-            "run_277c2458bdcb472990ea"
+            "reviewRun_d5b5f5258abf4184a145",
+            "run_5ba8e3b6f6af4d6b8b1d"
           ],
           "expected": [
-            "reviewRun_53855023839049cb9edb",
-            "run_277c2458bdcb472990ea"
+            "reviewRun_d5b5f5258abf4184a145",
+            "run_5ba8e3b6f6af4d6b8b1d"
           ]
         }
       ],
       "data": {
-        "objectiveId": "objective_79e72c869fcb44f9909d",
-        "planId": "plan_1b6b9812c7c342c2888e",
+        "objectiveId": "objective_6522ef69bdd24ed5bd6d",
+        "planId": "plan_85a5ddb854454b89a129",
         "crash": {
           "stage": "before-report",
           "signal": "SIGKILL",
-          "at": "2027-01-02T04:16:01.284Z",
+          "at": "2027-01-02T04:39:02.755Z",
           "modelHold": "hold-final-tool-response",
           "modelHeld": {
             "mode": "hold-final-tool-response",
-            "runId": "run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
             "tool": "matrix_work",
             "final": true,
-            "at": "2027-01-02T04:16:00.302Z"
+            "at": "2027-01-02T04:39:01.830Z"
           },
           "pre": {
             "itemState": "assigned",
@@ -1668,7 +1668,7 @@
         "lastSeq": 71,
         "items": [
           {
-            "id": "workItem_d948c796e6724d3eb9db",
+            "id": "workItem_e8c716caa8644acb9980",
             "title": "Report then crash",
             "state": "done",
             "reviewCycles": 1
@@ -1676,52 +1676,52 @@
         ],
         "runs": [
           {
-            "id": "reviewRun_53855023839049cb9edb",
+            "id": "reviewRun_d5b5f5258abf4184a145",
             "kind": "review",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_d948c796e6724d3eb9db"
+            "workItemId": "workItem_e8c716caa8644acb9980"
           },
           {
-            "id": "run_277c2458bdcb472990ea",
+            "id": "run_5ba8e3b6f6af4d6b8b1d",
             "kind": "execute",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_d948c796e6724d3eb9db"
+            "workItemId": "workItem_e8c716caa8644acb9980"
           }
         ],
         "reports": [
           {
-            "runId": "run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
             "status": "done"
           }
         ],
         "verdicts": [
           {
-            "runId": "reviewRun_53855023839049cb9edb",
+            "runId": "reviewRun_d5b5f5258abf4184a145",
             "verdict": "pass"
           }
         ],
         "deliveryEffects": [
           {
-            "runId": "reviewRun_53855023839049cb9edb",
-            "effectId": "effect_deliver_reviewRun_53855023839049cb9edb",
+            "runId": "reviewRun_d5b5f5258abf4184a145",
+            "effectId": "effect_deliver_reviewRun_d5b5f5258abf4184a145",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "run_277c2458bdcb472990ea",
-            "effectId": "effect_deliver_run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
+            "effectId": "effect_deliver_run_5ba8e3b6f6af4d6b8b1d",
             "state": "done",
             "attempts": 1
           }
         ],
         "deliveries": [
           {
-            "runId": "reviewRun_53855023839049cb9edb",
+            "runId": "reviewRun_d5b5f5258abf4184a145",
             "kind": "review",
             "targetSession": "review",
-            "rpcId": "smn-deliver:effect_deliver_reviewRun_53855023839049cb9edb",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_d5b5f5258abf4184a145",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -1732,10 +1732,10 @@
             }
           },
           {
-            "runId": "run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
             "kind": "execute",
             "targetSession": "exec",
-            "rpcId": "smn-deliver:effect_deliver_run_277c2458bdcb472990ea",
+            "rpcId": "smn-deliver:effect_deliver_run_5ba8e3b6f6af4d6b8b1d",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -1748,22 +1748,22 @@
         ],
         "eventCounts": [
           {
-            "runId": "reviewRun_53855023839049cb9edb",
+            "runId": "reviewRun_d5b5f5258abf4184a145",
             "type": "review.completed",
             "count": 1
           },
           {
-            "runId": "reviewRun_53855023839049cb9edb",
+            "runId": "reviewRun_d5b5f5258abf4184a145",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_277c2458bdcb472990ea",
+            "runId": "run_5ba8e3b6f6af4d6b8b1d",
             "type": "run.reported",
             "count": 1
           }
@@ -1772,12 +1772,12 @@
           "totalRequests": 28,
           "workOrders": [
             {
-              "runId": "reviewRun_53855023839049cb9edb",
+              "runId": "reviewRun_d5b5f5258abf4184a145",
               "kind": "review",
               "expectedTool": "matrix_review"
             },
             {
-              "runId": "run_277c2458bdcb472990ea",
+              "runId": "run_5ba8e3b6f6af4d6b8b1d",
               "kind": "execute",
               "expectedTool": "matrix_work"
             }
@@ -2001,37 +2001,37 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "count": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "count": 1
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "count": 1
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "count": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "count": 1
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "count": 1
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "count": 1
             }
           ]
@@ -2041,37 +2041,37 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "state": "done"
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "state": "done"
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "state": "done"
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "state": "done"
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "state": "done"
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "state": "done"
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "state": "done"
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "state": "done"
             }
           ]
@@ -2081,43 +2081,43 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "attempts": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "attempts": 1
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "attempts": 2
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "attempts": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "attempts": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "attempts": 1
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "attempts": 2
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "attempts": 1
             }
           ]
         },
         {
-          "name": "crash-before-delivery: delivery message once for review reviewRun_2b667de245ad471690df",
+          "name": "crash-before-delivery: delivery message once for review reviewRun_1d47dc8f2a934f9da383",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -2133,35 +2133,7 @@
           }
         },
         {
-          "name": "crash-before-delivery: scripted model tool calls for review reviewRun_2b667de245ad471690df",
-          "passed": true,
-          "actual": {
-            "matrix_work:read": 1,
-            "matrix_review": 1
-          },
-          "expected": {
-            "matrix_work:read": 1,
-            "matrix_review": 1
-          }
-        },
-        {
-          "name": "crash-before-delivery: delivery message once for review reviewRun_ee97048b9fbf42b29209",
-          "passed": true,
-          "actual": {
-            "targetUser": 1,
-            "targetInbox": 1,
-            "userTotal": 1,
-            "inboxTotal": 1
-          },
-          "expected": {
-            "targetUser": 1,
-            "targetInbox": 1,
-            "userTotal": 1,
-            "inboxTotal": 1
-          }
-        },
-        {
-          "name": "crash-before-delivery: scripted model tool calls for review reviewRun_ee97048b9fbf42b29209",
+          "name": "crash-before-delivery: scripted model tool calls for review reviewRun_1d47dc8f2a934f9da383",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -2173,7 +2145,7 @@
           }
         },
         {
-          "name": "crash-before-delivery: delivery message once for execute run_317632b730d54ab9a92a",
+          "name": "crash-before-delivery: delivery message once for review reviewRun_36a4f99134904c2a9165",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -2189,7 +2161,35 @@
           }
         },
         {
-          "name": "crash-before-delivery: scripted model tool calls for execute run_317632b730d54ab9a92a",
+          "name": "crash-before-delivery: scripted model tool calls for review reviewRun_36a4f99134904c2a9165",
+          "passed": true,
+          "actual": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          },
+          "expected": {
+            "matrix_work:read": 1,
+            "matrix_review": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: delivery message once for execute run_8e3fc24cad7a4f59bc59",
+          "passed": true,
+          "actual": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          },
+          "expected": {
+            "targetUser": 1,
+            "targetInbox": 1,
+            "userTotal": 1,
+            "inboxTotal": 1
+          }
+        },
+        {
+          "name": "crash-before-delivery: scripted model tool calls for execute run_8e3fc24cad7a4f59bc59",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -2201,7 +2201,7 @@
           }
         },
         {
-          "name": "crash-before-delivery: delivery message once for execute run_7ad369781cce49989afc",
+          "name": "crash-before-delivery: delivery message once for execute run_de7658755a6240058f45",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -2217,7 +2217,7 @@
           }
         },
         {
-          "name": "crash-before-delivery: scripted model tool calls for execute run_7ad369781cce49989afc",
+          "name": "crash-before-delivery: scripted model tool calls for execute run_de7658755a6240058f45",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -2233,44 +2233,44 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "type": "run.delivered",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "type": "run.delivered",
               "count": 1
             }
@@ -2281,24 +2281,24 @@
           "passed": true,
           "actual": [
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "type": "run.reported",
               "count": 1
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "type": "run.reported",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "type": "run.reported",
               "count": 1
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "type": "run.reported",
               "count": 1
             }
@@ -2309,24 +2309,24 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "type": "review.completed",
               "count": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "type": "review.completed",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "type": "review.completed",
               "count": 1
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "type": "review.completed",
               "count": 1
             }
@@ -2336,37 +2336,37 @@
           "name": "crash-before-delivery: scripted model saw every run",
           "passed": true,
           "actual": [
-            "reviewRun_2b667de245ad471690df",
-            "reviewRun_ee97048b9fbf42b29209",
-            "run_317632b730d54ab9a92a",
-            "run_7ad369781cce49989afc"
+            "reviewRun_1d47dc8f2a934f9da383",
+            "reviewRun_36a4f99134904c2a9165",
+            "run_8e3fc24cad7a4f59bc59",
+            "run_de7658755a6240058f45"
           ],
           "expected": [
-            "reviewRun_2b667de245ad471690df",
-            "reviewRun_ee97048b9fbf42b29209",
-            "run_317632b730d54ab9a92a",
-            "run_7ad369781cce49989afc"
+            "reviewRun_1d47dc8f2a934f9da383",
+            "reviewRun_36a4f99134904c2a9165",
+            "run_8e3fc24cad7a4f59bc59",
+            "run_de7658755a6240058f45"
           ]
         }
       ],
       "data": {
-        "objectiveId": "objective_1fef71af43ba4f4694d9",
-        "planId": "plan_c24edeeae8404267b8d9",
-        "blockedRunId": "run_317632b730d54ab9a92a",
-        "otherRunId": "run_7ad369781cce49989afc",
+        "objectiveId": "objective_4c8b6ab5b45b43949d73",
+        "planId": "plan_55ff6f108d42488383e5",
+        "blockedRunId": "run_8e3fc24cad7a4f59bc59",
+        "otherRunId": "run_de7658755a6240058f45",
         "crash": {
           "stage": "before-delivery",
           "signal": "SIGKILL",
-          "at": "2027-01-02T04:16:10.570Z",
+          "at": "2027-01-02T04:39:12.257Z",
           "probePhase": "blocking-first-prompt",
           "pre": {
             "itemStates": [
               {
-                "itemId": "workItem_8b283a69e6d74409b79a",
+                "itemId": "workItem_fe6eb866a8514c71be26",
                 "state": "assigned"
               },
               {
-                "itemId": "workItem_72c7fffeb75a475589b7",
+                "itemId": "workItem_96677ec0b0684fb69f74",
                 "state": "assigned"
               }
             ],
@@ -2399,13 +2399,13 @@
         "lastSeq": 103,
         "items": [
           {
-            "id": "workItem_8b283a69e6d74409b79a",
+            "id": "workItem_fe6eb866a8514c71be26",
             "title": "First delivery crash",
             "state": "done",
             "reviewCycles": 1
           },
           {
-            "id": "workItem_72c7fffeb75a475589b7",
+            "id": "workItem_96677ec0b0684fb69f74",
             "title": "Second delivery waits",
             "state": "done",
             "reviewCycles": 1
@@ -2413,86 +2413,86 @@
         ],
         "runs": [
           {
-            "id": "reviewRun_2b667de245ad471690df",
+            "id": "reviewRun_1d47dc8f2a934f9da383",
             "kind": "review",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_72c7fffeb75a475589b7"
+            "workItemId": "workItem_96677ec0b0684fb69f74"
           },
           {
-            "id": "reviewRun_ee97048b9fbf42b29209",
+            "id": "reviewRun_36a4f99134904c2a9165",
             "kind": "review",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_8b283a69e6d74409b79a"
+            "workItemId": "workItem_fe6eb866a8514c71be26"
           },
           {
-            "id": "run_317632b730d54ab9a92a",
+            "id": "run_8e3fc24cad7a4f59bc59",
             "kind": "execute",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_72c7fffeb75a475589b7"
+            "workItemId": "workItem_96677ec0b0684fb69f74"
           },
           {
-            "id": "run_7ad369781cce49989afc",
+            "id": "run_de7658755a6240058f45",
             "kind": "execute",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_8b283a69e6d74409b79a"
+            "workItemId": "workItem_fe6eb866a8514c71be26"
           }
         ],
         "reports": [
           {
-            "runId": "run_317632b730d54ab9a92a",
+            "runId": "run_8e3fc24cad7a4f59bc59",
             "status": "done"
           },
           {
-            "runId": "run_7ad369781cce49989afc",
+            "runId": "run_de7658755a6240058f45",
             "status": "done"
           }
         ],
         "verdicts": [
           {
-            "runId": "reviewRun_2b667de245ad471690df",
+            "runId": "reviewRun_1d47dc8f2a934f9da383",
             "verdict": "pass"
           },
           {
-            "runId": "reviewRun_ee97048b9fbf42b29209",
+            "runId": "reviewRun_36a4f99134904c2a9165",
             "verdict": "pass"
           }
         ],
         "deliveryEffects": [
           {
-            "runId": "reviewRun_2b667de245ad471690df",
-            "effectId": "effect_deliver_reviewRun_2b667de245ad471690df",
+            "runId": "reviewRun_1d47dc8f2a934f9da383",
+            "effectId": "effect_deliver_reviewRun_1d47dc8f2a934f9da383",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "reviewRun_ee97048b9fbf42b29209",
-            "effectId": "effect_deliver_reviewRun_ee97048b9fbf42b29209",
+            "runId": "reviewRun_36a4f99134904c2a9165",
+            "effectId": "effect_deliver_reviewRun_36a4f99134904c2a9165",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "run_317632b730d54ab9a92a",
-            "effectId": "effect_deliver_run_317632b730d54ab9a92a",
+            "runId": "run_8e3fc24cad7a4f59bc59",
+            "effectId": "effect_deliver_run_8e3fc24cad7a4f59bc59",
             "state": "done",
             "attempts": 2
           },
           {
-            "runId": "run_7ad369781cce49989afc",
-            "effectId": "effect_deliver_run_7ad369781cce49989afc",
+            "runId": "run_de7658755a6240058f45",
+            "effectId": "effect_deliver_run_de7658755a6240058f45",
             "state": "done",
             "attempts": 1
           }
         ],
         "deliveries": [
           {
-            "runId": "reviewRun_2b667de245ad471690df",
+            "runId": "reviewRun_1d47dc8f2a934f9da383",
             "kind": "review",
             "targetSession": "review",
-            "rpcId": "smn-deliver:effect_deliver_reviewRun_2b667de245ad471690df",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_1d47dc8f2a934f9da383",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -2503,10 +2503,10 @@
             }
           },
           {
-            "runId": "reviewRun_ee97048b9fbf42b29209",
+            "runId": "reviewRun_36a4f99134904c2a9165",
             "kind": "review",
             "targetSession": "review",
-            "rpcId": "smn-deliver:effect_deliver_reviewRun_ee97048b9fbf42b29209",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_36a4f99134904c2a9165",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -2517,10 +2517,10 @@
             }
           },
           {
-            "runId": "run_317632b730d54ab9a92a",
+            "runId": "run_8e3fc24cad7a4f59bc59",
             "kind": "execute",
             "targetSession": "exec",
-            "rpcId": "smn-deliver:effect_deliver_run_317632b730d54ab9a92a",
+            "rpcId": "smn-deliver:effect_deliver_run_8e3fc24cad7a4f59bc59",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -2531,10 +2531,10 @@
             }
           },
           {
-            "runId": "run_7ad369781cce49989afc",
+            "runId": "run_de7658755a6240058f45",
             "kind": "execute",
             "targetSession": "exec",
-            "rpcId": "smn-deliver:effect_deliver_run_7ad369781cce49989afc",
+            "rpcId": "smn-deliver:effect_deliver_run_de7658755a6240058f45",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -2547,42 +2547,42 @@
         ],
         "eventCounts": [
           {
-            "runId": "reviewRun_2b667de245ad471690df",
+            "runId": "reviewRun_1d47dc8f2a934f9da383",
             "type": "review.completed",
             "count": 1
           },
           {
-            "runId": "reviewRun_2b667de245ad471690df",
+            "runId": "reviewRun_1d47dc8f2a934f9da383",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "reviewRun_ee97048b9fbf42b29209",
+            "runId": "reviewRun_36a4f99134904c2a9165",
             "type": "review.completed",
             "count": 1
           },
           {
-            "runId": "reviewRun_ee97048b9fbf42b29209",
+            "runId": "reviewRun_36a4f99134904c2a9165",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_317632b730d54ab9a92a",
+            "runId": "run_8e3fc24cad7a4f59bc59",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_317632b730d54ab9a92a",
+            "runId": "run_8e3fc24cad7a4f59bc59",
             "type": "run.reported",
             "count": 1
           },
           {
-            "runId": "run_7ad369781cce49989afc",
+            "runId": "run_de7658755a6240058f45",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_7ad369781cce49989afc",
+            "runId": "run_de7658755a6240058f45",
             "type": "run.reported",
             "count": 1
           }
@@ -2591,22 +2591,22 @@
           "totalRequests": 40,
           "workOrders": [
             {
-              "runId": "reviewRun_2b667de245ad471690df",
+              "runId": "reviewRun_1d47dc8f2a934f9da383",
               "kind": "review",
               "expectedTool": "matrix_review"
             },
             {
-              "runId": "reviewRun_ee97048b9fbf42b29209",
+              "runId": "reviewRun_36a4f99134904c2a9165",
               "kind": "review",
               "expectedTool": "matrix_review"
             },
             {
-              "runId": "run_317632b730d54ab9a92a",
+              "runId": "run_8e3fc24cad7a4f59bc59",
               "kind": "execute",
               "expectedTool": "matrix_work"
             },
             {
-              "runId": "run_7ad369781cce49989afc",
+              "runId": "run_de7658755a6240058f45",
               "kind": "execute",
               "expectedTool": "matrix_work"
             }
@@ -2682,13 +2682,13 @@
           "passed": true,
           "actual": {
             "mode": "hold-work-order-response",
-            "runId": "run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
             "tool": "matrix_work",
             "final": false
           },
           "expected": {
             "mode": "hold-work-order-response",
-            "runId": "run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
             "tool": "matrix_work",
             "final": false
           }
@@ -2798,21 +2798,21 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "count": 1
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "count": 1
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "count": 1
             }
           ]
@@ -2822,21 +2822,21 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "state": "done"
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "state": "done"
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "state": "done"
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "state": "done"
             }
           ]
@@ -2846,27 +2846,27 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "attempts": 1
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "attempts": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "attempts": 1
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "attempts": 1
             }
           ]
         },
         {
-          "name": "crash-after-accepted-prompt: delivery message once for review reviewRun_15f305d4640c4c58b781",
+          "name": "crash-after-accepted-prompt: delivery message once for review reviewRun_0e3086ca31144ba39ad5",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -2882,7 +2882,7 @@
           }
         },
         {
-          "name": "crash-after-accepted-prompt: scripted model tool calls for review reviewRun_15f305d4640c4c58b781",
+          "name": "crash-after-accepted-prompt: scripted model tool calls for review reviewRun_0e3086ca31144ba39ad5",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -2894,7 +2894,7 @@
           }
         },
         {
-          "name": "crash-after-accepted-prompt: delivery message once for execute run_fdf714a3078b4b88ab2d",
+          "name": "crash-after-accepted-prompt: delivery message once for execute run_2efb3c2332a945438eeb",
           "passed": true,
           "actual": {
             "targetUser": 1,
@@ -2910,7 +2910,7 @@
           }
         },
         {
-          "name": "crash-after-accepted-prompt: scripted model tool calls for execute run_fdf714a3078b4b88ab2d",
+          "name": "crash-after-accepted-prompt: scripted model tool calls for execute run_2efb3c2332a945438eeb",
           "passed": true,
           "actual": {
             "matrix_work:read": 1,
@@ -2926,24 +2926,24 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "type": "run.delivered",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "type": "run.delivered",
               "count": 1
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "type": "run.delivered",
               "count": 1
             }
@@ -2954,14 +2954,14 @@
           "passed": true,
           "actual": [
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "type": "run.reported",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "type": "run.reported",
               "count": 1
             }
@@ -2972,14 +2972,14 @@
           "passed": true,
           "actual": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "type": "review.completed",
               "count": 1
             }
           ],
           "expected": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "type": "review.completed",
               "count": 1
             }
@@ -2989,29 +2989,29 @@
           "name": "crash-after-accepted-prompt: scripted model saw every run",
           "passed": true,
           "actual": [
-            "reviewRun_15f305d4640c4c58b781",
-            "run_fdf714a3078b4b88ab2d"
+            "reviewRun_0e3086ca31144ba39ad5",
+            "run_2efb3c2332a945438eeb"
           ],
           "expected": [
-            "reviewRun_15f305d4640c4c58b781",
-            "run_fdf714a3078b4b88ab2d"
+            "reviewRun_0e3086ca31144ba39ad5",
+            "run_2efb3c2332a945438eeb"
           ]
         }
       ],
       "data": {
-        "objectiveId": "objective_39d9414737f44a348210",
-        "planId": "plan_c80257fde172483fb064",
+        "objectiveId": "objective_b4e06ef671f44d5e92e2",
+        "planId": "plan_19f0e1b3812c4a2e9037",
         "crash": {
           "stage": "after-accepted-prompt",
           "signal": "SIGKILL",
-          "at": "2027-01-02T04:16:21.748Z",
+          "at": "2027-01-02T04:39:23.304Z",
           "modelHold": "hold-work-order-response",
           "modelHeld": {
             "mode": "hold-work-order-response",
-            "runId": "run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
             "tool": "matrix_work",
             "final": false,
-            "at": "2027-01-02T04:16:20.197Z"
+            "at": "2027-01-02T04:39:21.966Z"
           },
           "pre": {
             "itemState": "assigned",
@@ -3035,7 +3035,7 @@
         "lastSeq": 123,
         "items": [
           {
-            "id": "workItem_fbc926dd14fd4b37a0eb",
+            "id": "workItem_a44a9e1723614700998a",
             "title": "Accepted prompt crash",
             "state": "done",
             "reviewCycles": 1
@@ -3043,52 +3043,52 @@
         ],
         "runs": [
           {
-            "id": "reviewRun_15f305d4640c4c58b781",
+            "id": "reviewRun_0e3086ca31144ba39ad5",
             "kind": "review",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_fbc926dd14fd4b37a0eb"
+            "workItemId": "workItem_a44a9e1723614700998a"
           },
           {
-            "id": "run_fdf714a3078b4b88ab2d",
+            "id": "run_2efb3c2332a945438eeb",
             "kind": "execute",
             "state": "settled",
             "attemptNo": 1,
-            "workItemId": "workItem_fbc926dd14fd4b37a0eb"
+            "workItemId": "workItem_a44a9e1723614700998a"
           }
         ],
         "reports": [
           {
-            "runId": "run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
             "status": "done"
           }
         ],
         "verdicts": [
           {
-            "runId": "reviewRun_15f305d4640c4c58b781",
+            "runId": "reviewRun_0e3086ca31144ba39ad5",
             "verdict": "pass"
           }
         ],
         "deliveryEffects": [
           {
-            "runId": "reviewRun_15f305d4640c4c58b781",
-            "effectId": "effect_deliver_reviewRun_15f305d4640c4c58b781",
+            "runId": "reviewRun_0e3086ca31144ba39ad5",
+            "effectId": "effect_deliver_reviewRun_0e3086ca31144ba39ad5",
             "state": "done",
             "attempts": 1
           },
           {
-            "runId": "run_fdf714a3078b4b88ab2d",
-            "effectId": "effect_deliver_run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
+            "effectId": "effect_deliver_run_2efb3c2332a945438eeb",
             "state": "done",
             "attempts": 1
           }
         ],
         "deliveries": [
           {
-            "runId": "reviewRun_15f305d4640c4c58b781",
+            "runId": "reviewRun_0e3086ca31144ba39ad5",
             "kind": "review",
             "targetSession": "review",
-            "rpcId": "smn-deliver:effect_deliver_reviewRun_15f305d4640c4c58b781",
+            "rpcId": "smn-deliver:effect_deliver_reviewRun_0e3086ca31144ba39ad5",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -3099,10 +3099,10 @@
             }
           },
           {
-            "runId": "run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
             "kind": "execute",
             "targetSession": "exec",
-            "rpcId": "smn-deliver:effect_deliver_run_fdf714a3078b4b88ab2d",
+            "rpcId": "smn-deliver:effect_deliver_run_2efb3c2332a945438eeb",
             "userMessages": 1,
             "inboxSplices": 1,
             "userMessageTotal": 1,
@@ -3115,22 +3115,22 @@
         ],
         "eventCounts": [
           {
-            "runId": "reviewRun_15f305d4640c4c58b781",
+            "runId": "reviewRun_0e3086ca31144ba39ad5",
             "type": "review.completed",
             "count": 1
           },
           {
-            "runId": "reviewRun_15f305d4640c4c58b781",
+            "runId": "reviewRun_0e3086ca31144ba39ad5",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
             "type": "run.delivered",
             "count": 1
           },
           {
-            "runId": "run_fdf714a3078b4b88ab2d",
+            "runId": "run_2efb3c2332a945438eeb",
             "type": "run.reported",
             "count": 1
           }
@@ -3139,12 +3139,12 @@
           "totalRequests": 47,
           "workOrders": [
             {
-              "runId": "reviewRun_15f305d4640c4c58b781",
+              "runId": "reviewRun_0e3086ca31144ba39ad5",
               "kind": "review",
               "expectedTool": "matrix_review"
             },
             {
-              "runId": "run_fdf714a3078b4b88ab2d",
+              "runId": "run_2efb3c2332a945438eeb",
               "kind": "execute",
               "expectedTool": "matrix_work"
             }
@@ -3271,10 +3271,10 @@
         }
       ],
       "data": {
-        "objectiveId": "objective_1bf5a69a4cd644699962",
-        "planRunId": "planRun_a6f95f7effc143809bcb",
-        "planId": "plan_ac8a1a7ba99b4715b8b8",
-        "itemId": "workItem_e790c1793a9d458ea4b5",
+        "objectiveId": "objective_cb5dfc891b7448ab96ee",
+        "planRunId": "planRun_9b7b54171ea144179382",
+        "planId": "plan_2af2a95413e946cd8980",
+        "itemId": "workItem_5330ff1840304a57870a",
         "beforeRevision": 98
       }
     },
@@ -3334,11 +3334,11 @@
           "passed": true,
           "actual": {
             "bound": true,
-            "seatId": "seat_b57e0306b154466f8fac"
+            "seatId": "seat_870e1859ba144f90840e"
           },
           "expected": {
             "bound": true,
-            "seatId": "seat_b57e0306b154466f8fac"
+            "seatId": "seat_870e1859ba144f90840e"
           }
         },
         {
@@ -3385,8 +3385,8 @@
         }
       ],
       "data": {
-        "seatId": "seat_b57e0306b154466f8fac",
-        "sessionId": "3d229ca7-c854-4181-9cba-39622b865083",
+        "seatId": "seat_870e1859ba144f90840e",
+        "sessionId": "11c90743-2629-46c4-b218-435f5073423e",
         "projectId": "project_default",
         "unboundOperation": "m18_seat-lifecycle_unbind_32",
         "liveAgentAfterUnbind": true
@@ -3455,8 +3455,8 @@
         }
       ],
       "data": {
-        "seatId": "seat_3b4201109e3a4f4b9617",
-        "sessionId": "a3f19e93-77b8-4f70-b295-92ab4230787d",
+        "seatId": "seat_a779fa8b790145859555",
+        "sessionId": "0f77c031-959b-4e79-9f38-b2a2a06d5664",
         "projectId": "project_default",
         "sessionListedAfterRestart": true
       }
@@ -3578,22 +3578,22 @@
         }
       ],
       "data": {
-        "objectiveId": "objective_729fb935604a44e7a1c4",
-        "itemId": "workItem_3c885ab5f7fd409db446",
-        "runId": "run_c464640ebafe46fb89c6",
-        "firstSlaTimerId": "timer_run_sla_run_c464640ebafe46fb89c6",
-        "escalationTimerId": "timer_run_sla_escalation_run_c464640ebafe46fb89c6",
-        "exceptionId": "exception_7ff7c196fdb04b36b06d",
+        "objectiveId": "objective_88c88bdeda4048bb9c72",
+        "itemId": "workItem_f3ec4583af7248dea0c3",
+        "runId": "run_2efe2efa4b8f4fcab0e6",
+        "firstSlaTimerId": "timer_run_sla_run_2efe2efa4b8f4fcab0e6",
+        "escalationTimerId": "timer_run_sla_escalation_run_2efe2efa4b8f4fcab0e6",
+        "exceptionId": "exception_bdfdfc9bb04d4d80b6d0",
         "modelHold": {
           "mode": "hold-work-order-response",
-          "runId": "run_c464640ebafe46fb89c6"
+          "runId": "run_2efe2efa4b8f4fcab0e6"
         },
-        "nudgeId": "smn-nudge:timer_run_sla_run_c464640ebafe46fb89c6",
-        "deliveryId": "smn-deliver:effect_deliver_run_c464640ebafe46fb89c6",
+        "nudgeId": "smn-nudge:timer_run_sla_run_2efe2efa4b8f4fcab0e6",
+        "deliveryId": "smn-deliver:effect_deliver_run_2efe2efa4b8f4fcab0e6",
         "auditAt": {
-          "first": "2027-01-02T04:16:39.785Z",
-          "escalation": "2027-01-02T04:16:45.784Z",
-          "continue": "2027-01-02T04:16:45.784Z"
+          "first": "2027-01-02T04:39:41.379Z",
+          "escalation": "2027-01-02T04:39:47.375Z",
+          "continue": "2027-01-02T04:39:47.375Z"
         }
       }
     },
@@ -3700,17 +3700,17 @@
         }
       ],
       "data": {
-        "projectId": "project_85f0d803945343c29d96",
-        "reviewerSeatId": "seat_5ff689ae22f14072858a",
-        "reviewerSessionId": "e541cc3f-d811-4e9d-b4d8-5f0cca2c76da",
-        "autoSeatId": "seat_auto_8e096ddd828049d88a25",
-        "firstAutoSessionId": "c7372acb-0c12-48bc-841f-1ea4029546a6",
-        "rotatedAutoSessionId": "708055c5-7388-4ded-9ec3-71c10768015b",
-        "rotatedReviewerSessionId": "ef9c2eda-2a40-4149-9269-1032552d9bf1",
-        "firstItemId": "workItem_02aa368295b84bcbbbc8",
-        "secondItemId": "workItem_d9b592c2b991460c8ec0",
+        "projectId": "project_fe3d6671f32d4e0c9bd7",
+        "reviewerSeatId": "seat_3e6045768c8a45018c09",
+        "reviewerSessionId": "b5687ef1-b1a7-4fc4-bbbd-daa16f22bf5e",
+        "autoSeatId": "seat_auto_22aefe6ad1b9498ab2ce",
+        "firstAutoSessionId": "057ad59e-c50d-4fbd-9e81-421aade3b0a3",
+        "rotatedAutoSessionId": "fb5e5dfb-9365-41e2-9cc4-d3eb1511cf8d",
+        "rotatedReviewerSessionId": "617622b3-1c5d-402e-9d34-86ffde79825f",
+        "firstItemId": "workItem_c8ee3581c8474f40ab5d",
+        "secondItemId": "workItem_5344d48b89c54bc4bd5c",
         "newlyArchived": [
-          "59868c42-fd5d-4b73-9403-244542f01d3b"
+          "4416bd16-ccfa-4dd7-a2db-a130145a6cb7"
         ]
       }
     }

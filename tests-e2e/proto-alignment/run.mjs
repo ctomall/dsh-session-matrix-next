@@ -646,7 +646,7 @@ async function seedPaginationProject(api) {
   })
   const projectId = created.project.id
   await api.command('policy.update', 'proto-page-policy', { assignment: { mode: 'manual' } }, projectId)
-  for (let batch = 0; batch < 3; batch += 1) {
+  for (let batch = 0; batch < 8; batch += 1) {
     const objective = await api.command('objective.create', 'proto-page-objective-' + batch, {
       title: '分页验证目标 ' + (batch + 1),
       brief: '用于全部项目工作项分页验证',
@@ -667,7 +667,23 @@ async function seedPaginationProject(api) {
       items,
     }, projectId)
   }
-  return { projectId, name, itemCount: 60 }
+  return { projectId, name, itemCount: 160 }
+}
+
+async function seedLifecycleProject(api) {
+  const name = '生命周期验证'
+  const rootPath = join(workDir, 'lifecycle-project', 'nested')
+  const created = await api.request('/projects', {
+    method: 'POST',
+    body: { name, rootPath },
+  })
+  return {
+    projectId: created.project.id,
+    name,
+    rootPath,
+    directoryCreated: created.directoryCreated === true,
+    directoryExists: existsSync(rootPath),
+  }
 }
 
 async function main() {
@@ -788,6 +804,14 @@ async function main() {
   evidence.stages.ownerUiProject = ownerUiProject
   const paginationProject = await seedPaginationProject(api)
   evidence.stages.paginationProject = paginationProject
+  const lifecycleProject = await seedLifecycleProject(api)
+  evidence.stages.lifecycleProject = lifecycleProject
+  check('项目创建自动创建项目目录', lifecycleProject.directoryCreated === true
+    && lifecycleProject.directoryExists === true
+    && existsSync(lifecycleProject.rootPath), {
+    rootPath: lifecycleProject.rootPath,
+    directoryCreated: lifecycleProject.directoryCreated,
+  })
   const firstAggregatePage = await api.request('/core/workbench-all?itemScope=pending&itemLimit=5')
   const secondAggregatePage = await api.request(
     '/core/workbench-all?itemScope=pending&itemLimit=5&itemCursor=' + encodeURIComponent(firstAggregatePage.itemPage.nextCursor),
@@ -903,10 +927,64 @@ async function main() {
     })
     await loadMoreButton.click()
     await page.waitForFunction(() => (
-      document.querySelectorAll('.smn-v3-work-list .smn-wb-item').length > 50
+      document.querySelectorAll('.smn-v3-work-list .smn-wb-item').length === 100
+      && !document.querySelector('.smn-virtual-list')
     ), null, { timeout: 30000 })
     const aggregateAfterMore = await page.locator('.smn-v3-work-list .smn-wb-item').count()
-    check('全部项目工作项“加载更多”追加下一页', aggregateAfterMore > 50, { aggregateAfterMore })
+    const virtualBeforeThreshold = await page.locator('.smn-virtual-list').count()
+    check('全部项目工作项“加载更多”追加下一页且未超过阈值时不虚拟化', aggregateAfterMore === 100
+      && virtualBeforeThreshold === 0, { aggregateAfterMore, virtualBeforeThreshold })
+    await loadMoreButton.click()
+    await page.waitForFunction(() => {
+      const container = document.querySelector('.smn-virtual-list[data-virtualized="true"]')
+      return container !== null && Number(container.getAttribute('data-total')) >= 150
+    }, null, { timeout: 30000 })
+    const virtualBefore = await page.evaluate(() => {
+      const container = document.querySelector('.smn-virtual-list')
+      const rendered = Array.from(container.querySelectorAll('.smn-wb-item')).map(el => el.getAttribute('data-work-item-id'))
+      return {
+        total: Number(container.getAttribute('data-total')),
+        renderedCount: rendered.length,
+        declaredRendered: Number(container.getAttribute('data-rendered')),
+        rowHeight: Number(container.getAttribute('data-row-height')),
+        viewportHeight: container.clientHeight,
+        firstKey: rendered[0] ?? null,
+        lastKey: rendered[rendered.length - 1] ?? null,
+      }
+    })
+    check('全部项目工作项超过 100 项后启用虚拟滚动', virtualBefore.total >= 150
+      && virtualBefore.renderedCount < virtualBefore.total
+      && virtualBefore.renderedCount === virtualBefore.declaredRendered
+      && virtualBefore.renderedCount <= 50
+      && virtualBefore.viewportHeight === 480
+      && virtualBefore.rowHeight === 96, virtualBefore)
+    await page.evaluate(() => {
+      const container = document.querySelector('.smn-virtual-list')
+      container.scrollTop = container.scrollHeight
+    })
+    await page.waitForFunction(previousKey => {
+      const container = document.querySelector('.smn-virtual-list')
+      const first = container?.querySelector('.smn-wb-item')?.getAttribute('data-work-item-id')
+      return Boolean(first) && first !== previousKey
+    }, virtualBefore.firstKey, { timeout: 30000 })
+    const virtualAfter = await page.evaluate(() => {
+      const container = document.querySelector('.smn-virtual-list')
+      const rendered = Array.from(container.querySelectorAll('.smn-wb-item')).map(el => el.getAttribute('data-work-item-id'))
+      return {
+        total: Number(container.getAttribute('data-total')),
+        renderedCount: rendered.length,
+        firstKey: rendered[0] ?? null,
+        lastKey: rendered[rendered.length - 1] ?? null,
+      }
+    })
+    check('虚拟滚动后仅更新渲染窗口', virtualAfter.firstKey !== virtualBefore.firstKey
+      && virtualAfter.lastKey !== virtualBefore.lastKey
+      && virtualAfter.renderedCount === virtualBefore.renderedCount
+      && virtualAfter.renderedCount < virtualAfter.total, {
+      beforeFirst: virtualBefore.firstKey,
+      afterFirst: virtualAfter.firstKey,
+      renderedCount: virtualAfter.renderedCount,
+    })
     for (const tabName of ['目标', '团队', '设置']) {
       await page.getByRole('tab', { name: tabName, exact: true }).click()
       await page.waitForFunction(() => (
@@ -1013,6 +1091,57 @@ async function main() {
       && await page.locator('[data-detail-decision] [data-detail-exception="gate_rejected"]').getByRole('button', { name: '取消工作项', exact: true }).count() === 1)
     await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
     await page.waitForSelector('.smn-v3-work-tabs', { timeout: 30000 })
+
+    await projectSelect.selectOption(lifecycleProject.projectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, lifecycleProject.projectId, { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-work-tabs', { timeout: 30000 })
+    await page.getByRole('button', { name: '管理项目', exact: true }).click()
+    await page.waitForSelector('.smn-project-manage', { timeout: 30000 })
+    const renameInput = page.locator('.smn-project-manage input[aria-label="重命名项目"]')
+    const renameInitial = await renameInput.inputValue()
+    check('单项目头部提供管理项目入口并预填当前名称', renameInitial === lifecycleProject.name, { renameInitial })
+    await renameInput.fill('生命周期已重命名')
+    await page.locator('.smn-project-manage').getByRole('button', { name: '保存名称', exact: true }).click()
+    await page.waitForFunction(name => {
+      const select = document.querySelector('#smn-project-select')
+      const option = select ? Array.from(select.options).find(item => item.value === select.value) : null
+      return option?.textContent === name
+        && !document.querySelector('.smn-project-manage')
+        && document.querySelector('.smn-notice')?.textContent?.includes('项目已重命名')
+    }, '生命周期已重命名', { timeout: 30000 })
+    const renamedBoot = await api.request('/core/bootstrap', { projectId: lifecycleProject.projectId })
+    const renamedOptions = (await page.locator('#smn-project-select option').allTextContents()).map(text => text.trim())
+    check('项目重命名更新选择器与项目数据且不改变项目 ID', renamedBoot.snapshot.project.name === '生命周期已重命名'
+      && renamedBoot.snapshot.project.id === lifecycleProject.projectId
+      && renamedOptions.includes('生命周期已重命名'), { renamedOptions })
+
+    await page.getByRole('button', { name: '管理项目', exact: true }).click()
+    await page.waitForSelector('.smn-project-manage', { timeout: 30000 })
+    await page.locator('.smn-project-manage').getByRole('button', { name: '删除项目', exact: true }).click()
+    const deleteHint = await page.locator('.smn-project-manage .smn-project-manage-hint').innerText()
+    const confirmDeleteButton = page.locator('.smn-project-manage').getByRole('button', { name: '确认删除', exact: true })
+    check('删除项目需要内联二次确认并说明影响范围', deleteHint.includes('不会删除项目目录或 DSH 会话')
+      && await confirmDeleteButton.count() === 1, { deleteHint })
+    await confirmDeleteButton.click()
+    await page.waitForFunction(expected => {
+      const select = document.querySelector('#smn-project-select')
+      if (!select || select.value !== expected.defaultId) return false
+      if (document.querySelector('.smn-project-manage')) return false
+      if (Array.from(select.options).some(option => option.value === expected.removedId)) return false
+      return document.querySelector('.smn-notice')?.textContent?.includes('项目已删除')
+    }, { defaultId: seeded.defaultProjectId, removedId: lifecycleProject.projectId }, { timeout: 30000 })
+    const projectsAfterDelete = (await api.request('/projects')).projects
+    const optionValuesAfterDelete = (await page.locator('#smn-project-select option').evaluateAll(options => options.map(option => option.value)))
+      .filter(value => value !== '__all__')
+    check('删除项目后选择器移除该项目并回退到默认项目，目录保留', projectsAfterDelete.every(project => project.id !== lifecycleProject.projectId)
+      && optionValuesAfterDelete.includes(lifecycleProject.projectId) === false
+      && optionValuesAfterDelete.length === projectsAfterDelete.length
+      && await projectSelect.inputValue() === seeded.defaultProjectId
+      && existsSync(lifecycleProject.rootPath), {
+      projectCount: projectsAfterDelete.length,
+      optionValuesAfterDelete,
+      directoryExists: existsSync(lifecycleProject.rootPath),
+    })
     await projectSelect.selectOption(seeded.defaultProjectId)
     await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, seeded.defaultProjectId, { timeout: 30000 })
     await page.waitForSelector('.smn-v3-work-tabs', { timeout: 30000 })

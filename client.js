@@ -52,6 +52,12 @@ window.__ModuleLoader__.load({
     const FLOW_MAX_PAN = 1600
     const DESKTOP_NOTIFY_STORAGE_KEY = 'smn-next-desktop-notify'
     const DESKTOP_NOTIFY_POLL_MS = 10000
+    const VIRTUAL_LIST_THRESHOLD = 100
+    const VIRTUAL_DESKTOP_ROW_HEIGHT = 96
+    const VIRTUAL_MOBILE_ROW_HEIGHT = 96
+    const VIRTUAL_DESKTOP_VIEWPORT_HEIGHT = 480
+    const VIRTUAL_MOBILE_VIEWPORT_HEIGHT = 360
+    const VIRTUAL_OVERSCAN = 6
     const MOBILE_ACTIVE_STATES = new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human'])
     const MOBILE_PENDING_STATES = new Set(['open', 'ready'])
     const MOBILE_FINISHED_STATES = new Set(['done', 'cancelled', 'superseded'])
@@ -538,6 +544,48 @@ window.__ModuleLoader__.load({
         && item.waitingOn?.reason === 'execution'
     }
 
+    function VirtualizedWorkList({
+      items,
+      renderItem,
+      resetKey = '',
+      rowHeight = VIRTUAL_DESKTOP_ROW_HEIGHT,
+      viewportHeight = VIRTUAL_DESKTOP_VIEWPORT_HEIGHT,
+      threshold = VIRTUAL_LIST_THRESHOLD,
+      label = '工作项列表',
+      variant = 'desktop',
+      itemClassName = 'smn-v3-work-list',
+    }) {
+      const [scrollTop, setScrollTop] = useState(0)
+      useEffect(() => {
+        setScrollTop(0)
+      }, [resetKey])
+      const total = items.length
+      if (total <= threshold) {
+        return h('ul', { className: itemClassName }, items.map((item, index) => renderItem(item, index)))
+      }
+      const start = Math.max(0, Math.min(total - 1, Math.floor(scrollTop / rowHeight) - VIRTUAL_OVERSCAN))
+      const end = Math.max(start + 1, Math.min(total, Math.ceil((scrollTop + viewportHeight) / rowHeight) + VIRTUAL_OVERSCAN))
+      const rendered = items.slice(start, end)
+      return h('div', {
+        className: 'smn-virtual-list' + (variant === 'mobile' ? ' smn-virtual-list-mobile' : ''),
+        tabIndex: 0,
+        role: 'region',
+        'aria-label': label,
+        'data-virtualized': 'true',
+        'data-total': total,
+        'data-rendered': rendered.length,
+        'data-row-height': rowHeight,
+        onScroll: event => setScrollTop(event.currentTarget.scrollTop),
+      }, h('ul', {
+        className: itemClassName,
+        style: {
+          paddingTop: start * rowHeight,
+          paddingBottom: (total - end) * rowHeight,
+          '--smn-virtual-row': rowHeight + 'px',
+        },
+      }, rendered.map((item, index) => renderItem(item, start + index))))
+    }
+
     function useMediaQuery(query) {
       const [matches, setMatches] = useState(() => {
         if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -939,6 +987,13 @@ window.__ModuleLoader__.load({
       .smn-project-create-actions { display: flex; align-items: center; gap: 8px; }
       .smn-project-error { margin: 4px 0 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.45; }
       .smn-project-create .smn-project-error { flex: 1 1 100%; margin: 0; }
+      .smn-project-manage { flex-direction: column; align-items: stretch; }
+      .smn-project-manage-form { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+      .smn-project-manage-delete { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-project-manage-hint { flex: 1 1 220px; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; }
+      .smn-project-manage-warn { color: var(--dsw-alias-state-error-primary); }
+      .smn-project-manage-actions { display: flex; align-items: center; gap: 8px; }
+      .smn-project-create .smn-project-manage-actions { margin-left: auto; }
       .smn-version { display: inline-flex; align-items: center; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .smn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color var(--smn-duration-fast) var(--smn-ease), border-color var(--smn-duration-fast) var(--smn-ease), color var(--smn-duration-fast) var(--smn-ease), transform var(--smn-duration-fast) var(--smn-ease); }
       .smn-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
@@ -1423,6 +1478,14 @@ window.__ModuleLoader__.load({
       .smn-v3-work-toolbar .smn-input { flex: 1 1 200px; min-height: 32px; padding: 6px 10px; font-size: 12px; }
       .smn-v3-work-list { margin: 0; padding: 0; list-style: none; }
       .smn-v3-work-list .smn-wb-item:first-child { border-top: 0; }
+      .smn-virtual-list { height: 480px; overflow-y: auto; margin-top: 12px; padding-right: 4px; overscroll-behavior: contain; }
+      .smn-virtual-list:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 8px; }
+      .smn-virtual-list .smn-v3-work-list { margin: 0; }
+      .smn-virtual-list .smn-v3-work-list .smn-wb-item { height: var(--smn-virtual-row, 96px); overflow: hidden; box-sizing: border-box; align-items: center; }
+      .smn-virtual-list .smn-v3-work-list .smn-wb-item:first-child { border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-virtual-list-mobile { height: 360px; }
+      .smn-virtual-list .smn-mobile-list { margin: 0; }
+      .smn-virtual-list .smn-mobile-list .smn-mobile-row-item { height: var(--smn-virtual-row, 96px); overflow: hidden; box-sizing: border-box; }
       .smn-v3-work-empty { margin: 14px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
       .smn-v3-dist-body { display: flex; align-items: center; gap: 16px; margin-top: 14px; }
       .smn-v3-donut-wrap { position: relative; flex: 0 0 112px; width: 112px; height: 112px; }
@@ -5556,6 +5619,39 @@ window.__ModuleLoader__.load({
             }, loadingMore ? '正在加载…' : '加载更多工作项'),
             h('span', { className: 'smn-wb-more-meta' }, '已显示 ' + items.length + ' / ' + itemTotal + ' 个工作项'))
         : null
+      const renderAllProjectItem = item => {
+        const state = workItemDisplayState(item)
+        const waiting = waitingOnRowText(item)
+        return h('li', {
+          key: (item.projectId ?? '') + ':' + item.id,
+          className: 'smn-wb-item',
+          'data-work-item-id': (item.projectId ?? '') + ':' + item.id,
+        },
+        h('div', { className: 'smn-wb-item-main' },
+          h('div', { className: 'smn-wb-item-titlewrap smn-v3-all-inbox-titlewrap' },
+            h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
+            h('button', {
+              type: 'button',
+              className: 'smn-wb-item-title smn-link',
+              onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(item.projectId, { workItemId: item.id }) },
+            }, item.title),
+            item.projectName ? h('span', { className: 'smn-v3-all-project-tag' }, item.projectName) : null),
+          h('div', { className: 'smn-wb-item-meta' },
+            h('span', null, state.label),
+            item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+            item.phase ? h('span', null, '阶段 ' + item.phase) : null,
+            item.objectiveTitle ? h('span', null, '目标 ' + item.objectiveTitle) : null,
+            waiting ? h('span', null, waiting) : null,
+            item.reviewCycles > 0 ? h('span', null, '评审轮次 ' + item.reviewCycles) : null)),
+        h('div', { className: 'smn-wb-item-side' },
+          h('button', {
+            type: 'button',
+            className: 'smn-btn quiet',
+            disabled: busy || loading,
+            'aria-label': '查看工作项：' + item.title,
+            onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(item.projectId, { workItemId: item.id }) },
+          }, '查看')))
+      }
       const workCard = h('section', { className: 'smn-v3-card', 'aria-label': '全部项目工作项' },
         h('div', { className: 'smn-v3-card-head' },
           h('div', { className: 'smn-v3-card-title' }, '工作项'),
@@ -5576,38 +5672,14 @@ window.__ModuleLoader__.load({
           ? h('p', { className: 'smn-v3-work-empty' }, loading
               ? '正在读取工作项…'
               : '当前范围没有工作项。可切换状态页签，或进入具体项目查看目标与流程。')
-          : h('ul', { className: 'smn-v3-work-list' }, items.map(item => {
-              const state = workItemDisplayState(item)
-              const waiting = waitingOnRowText(item)
-              return h('li', {
-                key: (item.projectId ?? '') + ':' + item.id,
-                className: 'smn-wb-item',
-                'data-work-item-id': (item.projectId ?? '') + ':' + item.id,
-              },
-              h('div', { className: 'smn-wb-item-main' },
-                h('div', { className: 'smn-wb-item-titlewrap smn-v3-all-inbox-titlewrap' },
-                  h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
-                  h('button', {
-                    type: 'button',
-                    className: 'smn-wb-item-title smn-link',
-                    onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(item.projectId, { workItemId: item.id }) },
-                  }, item.title),
-                  item.projectName ? h('span', { className: 'smn-v3-all-project-tag' }, item.projectName) : null),
-                h('div', { className: 'smn-wb-item-meta' },
-                  h('span', null, state.label),
-                  item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
-                  item.phase ? h('span', null, '阶段 ' + item.phase) : null,
-                  item.objectiveTitle ? h('span', null, '目标 ' + item.objectiveTitle) : null,
-                  waiting ? h('span', null, waiting) : null,
-                  item.reviewCycles > 0 ? h('span', null, '评审轮次 ' + item.reviewCycles) : null)),
-              h('div', { className: 'smn-wb-item-side' },
-                h('button', {
-                  type: 'button',
-                  className: 'smn-btn quiet',
-                  disabled: busy || loading,
-                  'aria-label': '查看工作项：' + item.title,
-                  onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(item.projectId, { workItemId: item.id }) },
-                }, '查看')))})),
+          : h(VirtualizedWorkList, {
+              items,
+              renderItem: renderAllProjectItem,
+              resetKey: itemScope,
+              rowHeight: VIRTUAL_DESKTOP_ROW_HEIGHT,
+              viewportHeight: VIRTUAL_DESKTOP_VIEWPORT_HEIGHT,
+              label: '全部项目工作项列表',
+            }),
         loadMoreBlock)
 
       const engineCard = h('section', { className: 'smn-v3-card', 'aria-label': '全部项目自动引擎' },
@@ -5965,29 +6037,45 @@ window.__ModuleLoader__.load({
         { id: 'done', label: '最近完成', count: doneCount },
       ]
       const workRows = mobile
-        ? h('ul', { className: 'smn-mobile-list' }, filteredItems.map(item => h(MobileWorkItemRow, {
-            key: item.id,
-            item,
-            seatsById,
-            runsById,
-            onOpen: openDetail,
-          })))
-        : h('ul', { className: 'smn-v3-work-list' }, filteredItems.map(item => h(WorkItemRow, {
-            key: item.id,
-            item,
-            seats,
-            workItemsById,
-            runsById,
-            verdicts,
-            outbox,
-            busy: controlsBusy,
-            capabilityMap,
-            activeRunsBySeat,
-            onAssign,
-            onOpenItem,
-            objectiveTitle: objectiveTitleById.get(item.objectiveId) ?? '',
-            assignmentMode,
-          })))
+        ? h(VirtualizedWorkList, {
+            items: filteredItems,
+            itemClassName: 'smn-mobile-list',
+            renderItem: item => h(MobileWorkItemRow, {
+              key: item.id,
+              item,
+              seatsById,
+              runsById,
+              onOpen: openDetail,
+            }),
+            resetKey: (core?.project?.id ?? '') + ':' + workFilter + ':' + search,
+            rowHeight: VIRTUAL_MOBILE_ROW_HEIGHT,
+            viewportHeight: VIRTUAL_MOBILE_VIEWPORT_HEIGHT,
+            label: '工作项列表',
+            variant: 'mobile',
+          })
+        : h(VirtualizedWorkList, {
+            items: filteredItems,
+            renderItem: item => h(WorkItemRow, {
+              key: item.id,
+              item,
+              seats,
+              workItemsById,
+              runsById,
+              verdicts,
+              outbox,
+              busy: controlsBusy,
+              capabilityMap,
+              activeRunsBySeat,
+              onAssign,
+              onOpenItem,
+              objectiveTitle: objectiveTitleById.get(item.objectiveId) ?? '',
+              assignmentMode,
+            }),
+            resetKey: (core?.project?.id ?? '') + ':' + workFilter + ':' + search,
+            rowHeight: VIRTUAL_DESKTOP_ROW_HEIGHT,
+            viewportHeight: VIRTUAL_DESKTOP_VIEWPORT_HEIGHT,
+            label: '工作项列表',
+          })
       const workCard = h('section', { className: 'smn-v3-card', 'aria-label': '工作项' },
         h('div', { className: 'smn-v3-card-head' },
           h('div', { className: 'smn-v3-card-title' }, '工作项'),
@@ -6317,6 +6405,11 @@ window.__ModuleLoader__.load({
       const [newProjectRoot, setNewProjectRoot] = useState('')
       const [projectCreateBusy, setProjectCreateBusy] = useState(false)
       const [projectCreateError, setProjectCreateError] = useState('')
+      const [showManageProject, setShowManageProject] = useState(false)
+      const [renameProjectName, setRenameProjectName] = useState('')
+      const [projectManageBusy, setProjectManageBusy] = useState(false)
+      const [projectManageError, setProjectManageError] = useState('')
+      const [deleteProjectConfirm, setDeleteProjectConfirm] = useState(false)
       const [goalsCore, setGoalsCore] = useState(null)
       const [goalsLoading, setGoalsLoading] = useState(true)
       const [goalsError, setGoalsError] = useState('')
@@ -6470,6 +6563,70 @@ window.__ModuleLoader__.load({
           setProjectCreateError(friendlyFailure(failed, '创建项目失败，请检查 DSH 连接后重试。'))
         } finally {
           setProjectCreateBusy(false)
+        }
+      }
+
+      function toggleManageProject() {
+        if (showManageProject) {
+          setShowManageProject(false)
+          setDeleteProjectConfirm(false)
+          setProjectManageError('')
+          return
+        }
+        const current = projects.find(project => project.id === projectId)
+        setRenameProjectName(current?.name ?? '')
+        setProjectCreateError('')
+        setShowCreateProject(false)
+        setProjectManageError('')
+        setDeleteProjectConfirm(false)
+        setShowManageProject(true)
+      }
+
+      async function renameProject(event) {
+        event.preventDefault()
+        if (projectManageBusy || !projectId || !renameProjectName.trim()) return
+        setProjectManageBusy(true)
+        setProjectManageError('')
+        try {
+          const data = await request('/projects/' + encodeURIComponent(projectId), {
+            method: 'PATCH',
+            body: JSON.stringify({ name: renameProjectName.trim() }),
+          }, { skipProject: true })
+          if (Array.isArray(data?.projects)) setProjects(data.projects)
+          if (data?.project?.name) setRenameProjectName(data.project.name)
+          const changed = data?.renamed !== false
+          await loadCore({ quiet: true })
+          if (tab === 'goals') void loadGoalsCore()
+          setCoreNotice(changed ? '项目已重命名。' : '项目名称未变化。')
+          setShowManageProject(false)
+          setDeleteProjectConfirm(false)
+        } catch (failed) {
+          setProjectManageError(friendlyFailure(failed, '重命名项目失败，请稍后重试。'))
+        } finally {
+          setProjectManageBusy(false)
+        }
+      }
+
+      async function deleteProject() {
+        if (projectManageBusy || !projectId || !deleteProjectConfirm) return
+        setProjectManageBusy(true)
+        setProjectManageError('')
+        try {
+          const data = await request('/projects/' + encodeURIComponent(projectId), { method: 'DELETE' }, { skipProject: true })
+          const remaining = Array.isArray(data?.projects) ? data.projects : []
+          if (Array.isArray(data?.projects)) setProjects(remaining)
+          const nextId = remaining.some(project => project.id === data?.defaultProjectId)
+            ? data.defaultProjectId
+            : remaining[0]?.id
+          setShowManageProject(false)
+          setDeleteProjectConfirm(false)
+          setRenameProjectName('')
+          if (nextId) await activateProject(nextId)
+          setCoreNotice('项目已删除。')
+        } catch (failed) {
+          setProjectManageError(friendlyFailure(failed, '删除项目失败，请稍后重试。'))
+        } finally {
+          setProjectManageBusy(false)
         }
       }
 
@@ -7378,6 +7535,9 @@ window.__ModuleLoader__.load({
                     title: '切换项目',
                     onChange: event => {
                       const next = event.target.value
+                      setShowManageProject(false)
+                      setDeleteProjectConfirm(false)
+                      setProjectManageError('')
                       if (next === ALL_PROJECTS_VALUE) {
                         if (detailItemId) closeItemDetail()
                         setPendingException(null)
@@ -7403,8 +7563,19 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   setShowCreateProject(value => !value)
                   setProjectCreateError('')
+                  setShowManageProject(false)
+                  setDeleteProjectConfirm(false)
+                  setProjectManageError('')
                 },
-              }, showCreateProject ? '取消新建' : '新建项目')),
+              }, showCreateProject ? '取消新建' : '新建项目'),
+              !aggregateWorkbench && projectId && projects.length > 0
+                ? h('button', {
+                    className: 'smn-btn quiet',
+                    type: 'button',
+                    disabled: coreBusy || projectCreateBusy || projectManageBusy,
+                    onClick: toggleManageProject,
+                  }, showManageProject ? '取消管理' : '管理项目')
+                : null),
             h('p', { className: 'smn-sub' }, tabSubtitle),
             projectsError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectsError) : null,
             showCreateProject
@@ -7438,6 +7609,56 @@ window.__ModuleLoader__.load({
                       disabled: projectCreateBusy || !newProjectName.trim(),
                     }, projectCreateBusy ? '创建中…' : '创建项目')),
                   projectCreateError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectCreateError) : null)
+              : null,
+            showManageProject && !aggregateWorkbench && projectId
+              ? h('div', { className: 'smn-project-create smn-project-manage' },
+                  h('form', { className: 'smn-project-manage-form', onSubmit: renameProject },
+                    h('label', { className: 'smn-project-field' },
+                      h('span', { className: 'smn-project-field-label' }, '重命名当前项目'),
+                      h('input', {
+                        className: 'smn-input',
+                        value: renameProjectName,
+                        maxLength: 120,
+                        disabled: projectManageBusy,
+                        placeholder: '项目名称',
+                        'aria-label': '重命名项目',
+                        onChange: event => setRenameProjectName(event.target.value),
+                      })),
+                    h('div', { className: 'smn-project-manage-actions' },
+                      h('button', {
+                        className: 'smn-btn primary',
+                        type: 'submit',
+                        disabled: projectManageBusy || !renameProjectName.trim(),
+                      }, projectManageBusy ? '保存中…' : '保存名称'))),
+                  h('div', { className: 'smn-project-manage-delete' },
+                    deleteProjectConfirm
+                      ? h('p', { className: 'smn-project-manage-hint smn-project-manage-warn' }, '确认删除该项目？删除后不可恢复；不会删除项目目录或 DSH 会话；有活动运行或未完成会话创建时会被拒绝。')
+                      : h('p', { className: 'smn-project-manage-hint' }, '重命名只更新项目显示名称；删除会清理项目存储记录与会话绑定。'),
+                    h('div', { className: 'smn-project-manage-actions' },
+                      deleteProjectConfirm
+                        ? [
+                            h('button', {
+                              key: 'confirm',
+                              type: 'button',
+                              className: 'smn-btn primary',
+                              disabled: projectManageBusy,
+                              onClick: () => void deleteProject(),
+                            }, projectManageBusy ? '删除中…' : '确认删除'),
+                            h('button', {
+                              key: 'cancel',
+                              type: 'button',
+                              className: 'smn-btn quiet',
+                              disabled: projectManageBusy,
+                              onClick: () => setDeleteProjectConfirm(false),
+                            }, '取消'),
+                          ]
+                        : h('button', {
+                            type: 'button',
+                            className: 'smn-btn quiet',
+                            disabled: projectManageBusy,
+                            onClick: () => setDeleteProjectConfirm(true),
+                          }, '删除项目'))),
+                  projectManageError ? h('p', { className: 'smn-project-error', role: 'alert' }, projectManageError) : null)
               : null),
           h('div', { className: 'smn-v3-head-actions' },
             (tab === 'workbench' || tab === 'goals') && !aggregateWorkbench && core
