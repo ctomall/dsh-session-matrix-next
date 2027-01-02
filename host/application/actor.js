@@ -83,7 +83,7 @@ function validateCommand(command) {
 function planEffects(snapshot, eventSpecs) {
   const effects = []
   for (const spec of eventSpecs) {
-    if (spec.type === 'workItem.assigned') {
+    if (spec.type === 'workItem.assigned' || spec.type === 'workItem.claimed') {
       const seat = snapshot.seats[spec.payload.seatId]
       effects.push({
         id: 'effect_deliver_' + spec.payload.runId,
@@ -238,6 +238,14 @@ function planTimers({ aggregate, finalState, now }) {
       ).toISOString()
       add(escalationKind, run.id, escalationDueAt)
     }
+  }
+  for (const run of sortedRuns) {
+    if (run.kind !== 'execute') continue
+    if (!['queued', 'dispatching', 'delivered', 'active'].includes(run.state)) continue
+    if (typeof run.claimExpiresAt !== 'string') continue
+    const claimDueMs = Date.parse(run.claimExpiresAt)
+    if (Number.isNaN(claimDueMs)) continue
+    add('claim.expire', run.id, new Date(claimDueMs).toISOString())
   }
   const sortedSeats = Object.values(finalState.seats ?? {})
     .sort((left, right) => compareText(left.id, right.id))
@@ -414,6 +422,7 @@ function eventLogFields(projectId, event, aggregate, operationId, commandType) {
       workItemId = payload.workItemId ?? payload.id ?? null
       break
     case 'workItem.assigned':
+    case 'workItem.claimed':
       workItemId = payload.id ?? payload.workItemId ?? null
       runId = payload.runId ?? null
       break
@@ -471,6 +480,7 @@ function eventLogFields(projectId, event, aggregate, operationId, commandType) {
         || payload.kind === 'review.sla'
         || payload.kind === 'run.sla.escalation'
         || payload.kind === 'review.sla.escalation'
+        || payload.kind === 'claim.expire'
       ) {
         runId = payload.refId ?? null
         if (runId !== null) {

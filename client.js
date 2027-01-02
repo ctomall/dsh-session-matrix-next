@@ -152,6 +152,7 @@ window.__ModuleLoader__.load({
       'review.sla': '评审超时检查',
       'run.sla.escalation': '执行 SLA 升级',
       'review.sla.escalation': '评审 SLA 升级',
+      'claim.expire': '领取租约到期',
       'run.retry': '重试退避',
       'seat.recover': '席位恢复',
     }
@@ -178,6 +179,10 @@ window.__ModuleLoader__.load({
       const retention = policy?.retention ?? {}
       const sessions = policy?.sessions ?? {}
       return {
+        assignmentMode: ['auto', 'manual', 'claim'].includes(policy?.assignment?.mode)
+          ? policy.assignment.mode
+          : 'auto',
+        claimSec: policySeconds(policy?.assignment?.claimTimeoutMs, 120),
         maxCycles: String(review.maxCycles ?? 2),
         maxAttempts: String(retry.maxAttempts ?? 2),
         backoffBaseSec: policySeconds(retry.backoffBaseMs, 30),
@@ -204,6 +209,8 @@ window.__ModuleLoader__.load({
         return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max
       }
       return integerIn(form.maxCycles, 1, 20)
+        && (form.assignmentMode === 'auto' || form.assignmentMode === 'manual' || form.assignmentMode === 'claim')
+        && integerIn(form.claimSec, 1, 86400)
         && integerIn(form.maxAttempts, 0, 20)
         && integerIn(form.backoffBaseSec, 1, 3600)
         && integerIn(form.backoffMaxSec, 1, 3600)
@@ -1581,7 +1588,7 @@ window.__ModuleLoader__.load({
           })))
     }
 
-    function WorkItemRow({ item, seats, workItemsById, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign, objectiveTitle = '', onOpenItem }) {
+    function WorkItemRow({ item, seats, workItemsById, runsById, verdicts, outbox, busy, capabilityMap, activeRunsBySeat, onAssign, objectiveTitle = '', onOpenItem, assignmentMode = 'auto' }) {
       const [seatId, setSeatId] = useState('')
       const state = workItemDisplayState(item)
       const assigneeSeatId = item.assigneeSeatId ?? item.seatId ?? null
@@ -1624,6 +1631,9 @@ window.__ModuleLoader__.load({
             dependencies.length ? h('span', { className: 'smn-wb-item-acceptance', title: dependencies.join(' · ') }, '依赖：' + dependencies.join(' · ')) : null,
             objectiveTitle ? h('span', { className: 'smn-wb-item-acceptance', title: objectiveTitle }, '目标：' + objectiveTitle) : null,
             run ? h('span', null, '运行 ' + (RUN_STATE[run.state]?.label ?? run.state) + (pendingDelivery ? ' · 待投递' : '')) : null,
+            run?.claimExpiresAt && ['queued', 'dispatching', 'delivered'].includes(run.state)
+              ? h('span', null, '领取租约至 ' + formatClock(run.claimExpiresAt))
+              : null,
             assigneeSeatId ? h('span', null, '席位 ' + (assigneeSeat?.label ?? assigneeSeatId)) : null,
             item.state === 'review' && !item.reviewerSeatId ? h('span', null, '等待评审席位') : null,
             item.reviewerSeatId ? h('span', null, '评审 ' + (reviewerSeat?.label ?? item.reviewerSeatId)) : null,
@@ -1631,6 +1641,7 @@ window.__ModuleLoader__.load({
             lastVerdict ? h('span', null, '结论 ' + (lastVerdict.verdict === 'pass' ? '通过' : '驳回')) : null)),
         item.state === 'ready' && item.waitingOn?.kind === 'assignment'
           ? h('div', { className: 'smn-wb-item-side' },
+              assignmentMode === 'claim' ? h('span', { className: 'smn-wb-hint' }, '领取模式：等待席位领取') : null,
               eligibleSeats.length
                 ? h(React.Fragment, null,
                     h('select', {
@@ -2365,7 +2376,7 @@ window.__ModuleLoader__.load({
               [['brand', '执行完成', ' → 自动评审；评审由独立席位完成，默认不通过则返工'],
                 ['success', '评审通过', ' → 完成并解锁后继；高风险过发布门禁'],
                 ['warn', '评审驳回', ' → 带发现返工'],
-                ['neutral', '依赖满足', ' → 事件驱动自动分派' + (snapshot.policy?.assignment?.mode === 'manual' ? '（当前为手动分派）' : '（无需人工点击）')],
+                ['neutral', '依赖满足', ' → ' + (snapshot.policy?.assignment?.mode === 'claim' ? '等待席位领取（当前为 claim 模式）' : '事件驱动自动分派' + (snapshot.policy?.assignment?.mode === 'manual' ? '（当前为手动分派）' : '（无需人工点击）'))],
                 ['warn', '超时或未汇报', ' → 先催办；重试耗尽或会话终态无汇报后升级']].map((rule, index) => h('li', { key: index },
                 h('span', { className: 'smn-wb-dot tone-' + rule[0], 'aria-hidden': true }),
                 h('span', null, h('b', null, rule[1]), rule[2])))))),
@@ -3079,6 +3090,7 @@ window.__ModuleLoader__.load({
       const paused = schedule === 'paused'
       const [form, setForm] = useState(() => policyFormFrom(policy))
       const policyKey = JSON.stringify({
+        assignment: policy?.assignment,
         review: policy?.review,
         retry: policy?.retry,
         sla: policy?.sla,
@@ -3112,6 +3124,10 @@ window.__ModuleLoader__.load({
         event.preventDefault()
         if (!valid || busy) return
         void onUpdatePolicy({
+          assignment: {
+            mode: form.assignmentMode,
+            claimTimeoutMs: Number(form.claimSec) * 1000,
+          },
           review: { maxCycles: Number(form.maxCycles) },
           retry: {
             maxAttempts: Number(form.maxAttempts),
@@ -3186,6 +3202,23 @@ window.__ModuleLoader__.load({
             }, paused ? '恢复自动推进' : '暂停自动调度'))),
         h('form', { className: 'smn-policy-form', onSubmit: save },
           h('div', { className: 'smn-policy-grid' },
+            h('fieldset', { className: 'smn-policy-group' },
+              h('legend', { className: 'smn-policy-legend' }, '分派方式'),
+              h('p', { className: 'smn-policy-hint' }, '自动分派由引擎选择席位；手动分派由 owner 在工作台指定；领取模式由绑定席位通过 matrix_work 领取就绪工作项，未开始执行的领取会在超时后释放。'),
+              h('div', { className: 'smn-policy-fields' },
+                h('label', { className: 'smn-policy-field' },
+                  h('span', { className: 'smn-policy-label' }, '分派模式'),
+                  h('select', {
+                    className: 'smn-select',
+                    value: form.assignmentMode,
+                    disabled: busy,
+                    'aria-label': '分派模式',
+                    onChange: event => setField('assignmentMode', event.target.value),
+                  },
+                  h('option', { value: 'auto' }, '自动分派'),
+                  h('option', { value: 'manual' }, '手动分派'),
+                  h('option', { value: 'claim' }, '领取模式（claim）'))),
+                numberField('claimSec', '领取超时', 1, 86400, '秒'))),
             h('fieldset', { className: 'smn-policy-group' },
               h('legend', { className: 'smn-policy-legend' }, '审批门禁'),
               h('p', { className: 'smn-policy-hint' }, '按风险级别设置执行前或完成后的 owner 批准；显式要求审批的工作项始终受控。'),
@@ -4098,7 +4131,7 @@ window.__ModuleLoader__.load({
         const scheduleValue = schedule.state === 'paused' ? '已暂停' : '运行中'
         const scheduleHelp = schedule.state === 'paused'
           ? (schedule.pauseReason || '自动推进已暂停')
-          : (schedule.assignmentMode === 'manual' ? '手动分派' : '自动分派')
+          : (schedule.assignmentMode === 'claim' ? '领取模式' : schedule.assignmentMode === 'manual' ? '手动分派' : '自动分派')
         const outboxValue = (outbox.pending ?? 0) + ' / ' + (outbox.failed ?? 0)
         const outboxHelp = '待执行 / 失败 · 投递中 ' + (outbox.inflight ?? 0) + ' · 已完成 ' + (outbox.done ?? 0)
         const timerHelp = '等待中的截止时间' + (timers.nextDueAt ? ' · 最近 ' + formatDateTime(timers.nextDueAt) : '')
@@ -4989,7 +5022,9 @@ window.__ModuleLoader__.load({
           activeRunsBySeat.set(run.seatId, (activeRunsBySeat.get(run.seatId) ?? 0) + 1)
         }
       }
-      const assignmentMode = snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto'
+      const assignmentMode = ['manual', 'claim'].includes(snapshot.policy?.assignment?.mode)
+        ? snapshot.policy.assignment.mode
+        : 'auto'
       const pendingDelivery = counts?.pendingDelivery ?? outbox.filter(effect => effect.state === 'pending' || effect.state === 'inflight').length
       const openExceptionCount = counts?.exceptions?.open ?? openExceptions.length
       const objectiveTotal = counts?.objectives ?? objectives.length
@@ -5003,7 +5038,7 @@ window.__ModuleLoader__.load({
       const budgetFlag = budget?.violations?.length > 0
         ? ' · 预算/上下文已达上限'
         : (budget?.warnings?.length > 0 ? ' · 预算接近上限' : '')
-      const projectMeta = objectiveTotal + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptionCount ? ' · ' + openExceptionCount + ' 项待你处理' : '') + (assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '') + budgetFlag
+      const projectMeta = objectiveTotal + ' 个目标 · ' + seats.length + ' 个席位' + (pendingDelivery ? ' · ' + pendingDelivery + ' 个待投递' : '') + (openExceptionCount ? ' · ' + openExceptionCount + ' 项待你处理' : '') + (assignmentMode === 'claim' ? ' · 领取模式' : assignmentMode === 'manual' ? ' · 手动分派' : ' · 自动分派') + (schedule === 'paused' ? ' · 自动推进已暂停' : '') + budgetFlag
 
       const stateTotals = stateCounts ?? v3Counts(workItems)
       const activeCount = ['assigned', 'running', 'review', 'blocked', 'waiting_human'].reduce((sum, state) => sum + (stateTotals[state] ?? 0), 0)
@@ -5166,6 +5201,7 @@ window.__ModuleLoader__.load({
             onAssign,
             onOpenItem,
             objectiveTitle: objectiveTitleById.get(item.objectiveId) ?? '',
+            assignmentMode,
           })))
       const workCard = h('section', { className: 'smn-v3-card', 'aria-label': '工作项' },
         h('div', { className: 'smn-v3-card-head' },
@@ -5901,7 +5937,8 @@ window.__ModuleLoader__.load({
       }
 
       async function setAssignmentMode(mode) {
-        return submitCore('policy.update', { assignment: { mode } }, mode === 'auto' ? '已切换为自动分派。' : '已切换为手动分派。')
+        const label = mode === 'auto' ? '自动分派' : mode === 'manual' ? '手动分派' : mode === 'claim' ? '领取模式' : mode
+        return submitCore('policy.update', { assignment: { mode } }, '已切换为' + label + '。')
       }
 
       async function updatePolicy(patch, notice = '策略已保存。') {

@@ -108,6 +108,7 @@ function deadlineView(aggregate, item) {
         || timer.kind === 'review.sla'
         || timer.kind === 'run.sla.escalation'
         || timer.kind === 'review.sla.escalation'
+        || timer.kind === 'claim.expire'
         || timer.kind === 'run.retry'
       )
     ))

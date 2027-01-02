@@ -255,6 +255,7 @@ export class TimerManager {
       || timer.kind === 'review.sla'
       || timer.kind === 'run.sla.escalation'
       || timer.kind === 'review.sla.escalation'
+      || timer.kind === 'claim.expire'
     const nowMs = Date.parse(this.clock())
     const dueMs = Date.parse(timer.dueAt)
     this.structuredLogger?.info?.('timer', 'timer.fired', {
@@ -271,6 +272,49 @@ export class TimerManager {
 
   async fireTimer(timer, aggregate) {
     const snapshot = aggregate.snapshot
+    if (timer.kind === 'claim.expire') {
+      const run = snapshot.runs?.[timer.refId]
+      if (run === undefined || run.kind !== 'execute') {
+        await this.submitTimerFire(timer, false)
+        return
+      }
+      const item = snapshot.workItems?.[run.workItemId]
+      const waiting = item?.waitingOn
+      const activeClaim = item !== undefined
+        && item.state === 'assigned'
+        && waiting?.kind === 'run'
+        && waiting.refId === run.id
+      if (
+        !activeClaim
+        || run.reportIdempotencyKey !== undefined
+        || !['queued', 'dispatching', 'delivered'].includes(run.state)
+      ) {
+        await this.submitTimerFire(timer, false)
+        return
+      }
+      if (run.state === 'queued' || run.state === 'dispatching') {
+        await this.submitTimerFire(timer, true)
+        return
+      }
+      let state = null
+      let stateError = null
+      try {
+        const timeout = timeoutSignal(this.promptTimeoutMs)
+        try {
+          state = await this.sessions.state(run.sessionId, { signal: timeout.signal })
+        } finally {
+          timeout.clear()
+        }
+      } catch (error) {
+        stateError = error
+        this.log('warn', '读取领取会话状态失败：' + timer.id, error)
+      }
+      const idle = stateError === null
+        ? isIdleSessionState(state)
+        : isSessionNotFound(stateError)
+      await this.submitTimerFire(timer, idle)
+      return
+    }
     if (timer.kind === 'run.retry') {
       await this.submitTimerFire(timer, false)
       return

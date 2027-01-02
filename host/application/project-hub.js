@@ -1627,6 +1627,11 @@ export class ProjectHub {
     return runtime.core.agentWorkReport(sessionId, input)
   }
 
+  async agentWorkClaim(sessionId, workItemId) {
+    const runtime = this.runtimeForSession(sessionId, { strict: true })
+    return runtime.core.agentWorkClaim(sessionId, workItemId)
+  }
+
   async agentReview(sessionId, input) {
     const runtime = this.runtimeForSession(sessionId, { strict: true })
     return runtime.core.agentReview(sessionId, input)

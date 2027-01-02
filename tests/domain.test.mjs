@@ -14,6 +14,7 @@ import {
   budgetStatus,
   workItemRequiresCompletionGate,
   constraintGuardReason,
+  assignmentPolicyOf,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -1518,6 +1519,7 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
   assert.equal(h.state.policy.sla.executeMs, 600_000)
   assert.equal(h.state.policy.sla.reviewMs, 1_200_000)
   assert.equal(h.state.policy.sla.escalationMs, 120_000)
+  assert.deepEqual(h.state.policy.assignment, { mode: 'auto', claimTimeoutMs: 120_000 })
   assert.deepEqual(h.state.policy.sessions, {
     autoCreateSeats: false,
     rotationMode: 'manual',
@@ -1526,6 +1528,7 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
   })
 
   h.apply('policy.updated', {
+    assignment: { mode: 'claim', claimTimeoutMs: 5_000 },
     review: { maxCycles: 1 },
     retry: {
       maxAttempts: 1,
@@ -1544,6 +1547,7 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
     },
   })
   assert.equal(h.state.policy.review.maxCycles, 1)
+  assert.deepEqual(h.state.policy.assignment, { mode: 'claim', claimTimeoutMs: 5_000 })
   assert.equal(h.state.policy.retry.maxAttempts, 1)
   assert.equal(h.state.policy.retry.backoffMaxMs, 2_000)
   assert.equal(h.state.policy.retry.quarantineAfterFailures, 2)
@@ -1564,6 +1568,8 @@ test('policy updates expose gates, retry, review and SLA settings with validatio
     { retry: { unknown: 1 } },
     { sla: { executeMs: 999 } },
     { sla: { escalationMs: 999 } },
+    { assignment: { mode: 'sometimes' } },
+    { assignment: { claimTimeoutMs: 999 } },
     { gates: { executionRisks: ['critical'] } },
     { gates: { completionRisks: ['high', 'high'] } },
     { review: {} },
@@ -2137,4 +2143,142 @@ test('rejected plans count revisions, fail at the limit and allow an explicit re
   assert.equal(h.state.runs.plan_run_2.seatId, 'seat_coord')
   assertProjectInvariants(h.state)
   assert.deepEqual(replayProject(h.events), h.state)
+})
+
+test('claim mode validates actor, seat, capacity, pause and lease release', () => {
+  const h = new Harness()
+  addItem(h, 'item_a', { requiredRole: 'backend' })
+  addItem(h, 'item_b', { requiredRole: 'backend' })
+  h.apply('policy.updated', {
+    assignment: { mode: 'claim', claimTimeoutMs: 30_000 },
+  })
+  assert.deepEqual(planAutoAssignments(h.state), [])
+
+  throwsCode(
+    () => h.apply('workItem.claimed', {
+      id: 'item_a',
+      runId: 'run_wrong_actor',
+      seatId: 'seat_exec',
+    }, { actor: { kind: 'agent', id: 'session_reviewer' } }),
+    'not_your_seat',
+  )
+  throwsCode(
+    () => h.apply('workItem.claimed', {
+      id: 'item_a',
+      runId: 'run_wrong_role',
+      seatId: 'seat_reviewer',
+    }, { actor: { kind: 'agent', id: 'session_reviewer' } }),
+    'capability_mismatch',
+  )
+
+  h.apply('project.paused', { reason: 'claim test' })
+  throwsCode(
+    () => h.apply('workItem.claimed', {
+      id: 'item_a',
+      runId: 'run_paused',
+      seatId: 'seat_exec',
+    }, { actor: { kind: 'agent', id: 'session_exec' } }),
+    'invalid_transition',
+  )
+  h.apply('project.resumed', {})
+
+  const claimed = h.apply('workItem.claimed', {
+    id: 'item_a',
+    runId: 'run_a',
+    seatId: 'seat_exec',
+  }, { actor: { kind: 'agent', id: 'session_exec' } })
+  assert.equal(h.state.workItems.item_a.state, 'assigned')
+  assert.equal(h.state.workItems.item_a.assigneeSeatId, 'seat_exec')
+  assert.equal(h.state.runs.run_a.state, 'queued')
+  assert.equal(h.state.seats.seat_exec.sessionWorkItemId, 'item_a')
+  assert.equal(
+    Date.parse(h.state.runs.run_a.claimExpiresAt) - Date.parse(claimed.at),
+    30_000,
+  )
+  assert.deepEqual(planAutoAssignments(h.state), [])
+
+  throwsCode(
+    () => h.apply('workItem.claimed', {
+      id: 'item_b',
+      runId: 'run_b',
+      seatId: 'seat_exec',
+    }, { actor: { kind: 'agent', id: 'session_exec' } }),
+    'capacity_exceeded',
+  )
+
+  h.apply('timer.fired', {
+    timerId: 'timer_claim_a',
+    kind: 'claim.expire',
+    refId: 'run_a',
+    sessionIdle: false,
+  })
+  assert.equal(h.state.runs.run_a.state, 'queued')
+  h.apply('timer.fired', {
+    timerId: 'timer_claim_a',
+    kind: 'claim.expire',
+    refId: 'run_a',
+    sessionIdle: true,
+  })
+  assert.equal(h.state.runs.run_a.state, 'cancelled')
+  assert.equal(h.state.runs.run_a.cancellationReason, 'claim_expired')
+  assert.equal(h.state.workItems.item_a.state, 'ready')
+  assert.equal(h.state.workItems.item_a.waitingOn.kind, 'assignment')
+  assert.equal(h.state.seats.seat_exec.sessionWorkItemId, null)
+
+  h.apply('workItem.claimed', {
+    id: 'item_a',
+    runId: 'run_a2',
+    seatId: 'seat_exec',
+  }, { actor: { kind: 'agent', id: 'session_exec' } })
+  assert.equal(h.state.runs.run_a2.attemptNo, 2)
+  assert.equal(h.state.workItems.item_a.state, 'assigned')
+
+  const concurrency = new Harness()
+  addItem(concurrency, 'item_c', { requiredRole: 'backend' })
+  addItem(concurrency, 'item_d', { requiredRole: 'backend' })
+  concurrency.apply('policy.updated', {
+    assignment: { mode: 'claim' },
+    budgets: { project: { maxConcurrentRuns: 1 } },
+  })
+  concurrency.apply('seat.rolesUpdated', {
+    seatId: 'seat_exec',
+    capacity: { maxRuns: 2 },
+  })
+  concurrency.apply('workItem.claimed', {
+    id: 'item_c',
+    runId: 'run_c',
+    seatId: 'seat_exec',
+  }, { actor: { kind: 'agent', id: 'session_exec' } })
+  throwsCode(
+    () => concurrency.apply('workItem.claimed', {
+      id: 'item_d',
+      runId: 'run_d',
+      seatId: 'seat_exec',
+    }, { actor: { kind: 'agent', id: 'session_exec' } }),
+    'capacity_exceeded',
+  )
+
+  const auto = new Harness()
+  addItem(auto, 'item_e', { requiredRole: 'backend' })
+  throwsCode(
+    () => auto.apply('workItem.claimed', {
+      id: 'item_e',
+      runId: 'run_e',
+      seatId: 'seat_exec',
+    }, { actor: { kind: 'agent', id: 'session_exec' } }),
+    'invalid_transition',
+  )
+
+  const legacy = new Harness()
+  delete legacy.state.policy.assignment.claimTimeoutMs
+  assertProjectInvariants(legacy.state)
+  assert.deepEqual(assignmentPolicyOf(legacy.state.policy), {
+    mode: 'auto',
+    claimTimeoutMs: 120_000,
+  })
+  legacy.apply('policy.updated', { assignment: { mode: 'claim' } })
+  assert.deepEqual(assignmentPolicyOf(legacy.state.policy), {
+    mode: 'claim',
+    claimTimeoutMs: 120_000,
+  })
 })

@@ -256,6 +256,26 @@ const COMMANDS = {
       }
     },
   },
+  'workItem.claim': {
+    eventType: 'workItem.claimed',
+    prepare(payload) {
+      const input = requireObject(payload, 'workItem.claim 参数')
+      const runId = input.runId ?? generateId('run')
+      const id = input.id ?? input.workItemId ?? null
+      return {
+        payload: {
+          id,
+          seatId: input.seatId ?? null,
+          runId,
+        },
+        result: {
+          workItemId: id,
+          runId,
+          claimed: true,
+        },
+      }
+    },
+  },
   'review.request': {
     eventType: 'review.requested',
     prepare(payload) {

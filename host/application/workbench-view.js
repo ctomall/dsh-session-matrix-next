@@ -70,6 +70,7 @@ function minimalRun(run) {
     seatId: run.seatId,
     kind: run.kind,
     state: run.state,
+    claimExpiresAt: run.claimExpiresAt ?? null,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
   }

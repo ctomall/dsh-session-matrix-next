@@ -22,6 +22,7 @@ const EVENT_TITLES = Object.freeze({
   'workItem.ready': '工作项已就绪',
   'workItem.gateRequired': '等待人工门禁',
   'workItem.assigned': '工作项已分派',
+  'workItem.claimed': '工作项已被领取',
   'workItem.gateResolved': '门禁已决定',
   'workItem.unblocked': '阻塞已解除',
   'workItem.cancelled': '工作项已取消',
@@ -77,6 +78,7 @@ const TIMER_LABELS = Object.freeze({
   'review.sla': '评审超时检查',
   'run.sla.escalation': '执行 SLA 升级',
   'review.sla.escalation': '评审 SLA 升级',
+  'claim.expire': '领取超时检查',
   'run.retry': '重试退避',
   'seat.recover': '席位恢复',
 })
@@ -259,6 +261,12 @@ function summarizeEvent(snapshot, event) {
       return [title, label ? '分派给 ' + label : '', run === null ? '' : runLabel(run)]
         .filter(Boolean).join(' · ')
     }
+    case 'workItem.claimed': {
+      const run = runFor(snapshot, payload.runId)
+      const label = seatLabel(snapshot, payload.seatId)
+      return [title, label ? '由 ' + label + ' 领取' : '', run === null ? '' : runLabel(run)]
+        .filter(Boolean).join(' · ')
+    }
     case 'workItem.gateResolved': {
       const decision = payload.decision === 'reject' ? '拒绝' : payload.decision === 'approve' ? '批准' : asText(payload.decision)
       return [title, decision ? '决定：' + decision : ''].filter(Boolean).join(' · ')
@@ -394,7 +402,9 @@ function scheduleView(snapshot) {
     state: project.schedule === 'paused' ? 'paused' : 'running',
     pausedAt: project.pausedAt ?? null,
     pauseReason: project.pauseReason ?? null,
-    assignmentMode: snapshot.policy?.assignment?.mode === 'manual' ? 'manual' : 'auto',
+    assignmentMode: ['auto', 'manual', 'claim'].includes(snapshot.policy?.assignment?.mode)
+      ? snapshot.policy.assignment.mode
+      : 'auto',
     quarantinedSeats: seats.filter(seat => seat.state === 'bound' && seat.quarantined === true).length,
   }
 }

@@ -42,7 +42,7 @@ export const RUN_STATES = [
 export const TERMINAL_RUN_STATES = ['settled', 'failed', 'cancelled']
 export const RUN_KINDS = ['execute', 'review', 'plan']
 export const RISK_LEVELS = ['low', 'medium', 'high']
-export const ASSIGNMENT_MODES = ['auto', 'manual']
+export const ASSIGNMENT_MODES = ['auto', 'manual', 'claim']
 export const SESSION_ROTATION_MODES = ['manual', 'perWorkItem', 'perPhase']
 
 export const RETRY_BACKOFF_BASE_MS = 30_000
@@ -50,6 +50,7 @@ export const RETRY_BACKOFF_MAX_MS = 300_000
 export const RUN_SLA_MS = 10 * 60_000
 export const REVIEW_SLA_MS = 20 * 60_000
 export const SLA_ESCALATION_DEFAULT_MS = 2 * 60_000
+export const DEFAULT_CLAIM_TIMEOUT_MS = 2 * 60_000
 export const BUDGET_WARN_RATIO = 0.8
 
 export const POLICY_LIMITS = Object.freeze({
@@ -62,6 +63,7 @@ export const POLICY_LIMITS = Object.freeze({
   slaExecuteMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
   slaReviewMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
   slaEscalationMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
+  assignmentClaimTimeoutMs: Object.freeze({ min: 1_000, max: 86_400_000 }),
   budgetsProjectDailyTokens: Object.freeze({ min: 0, max: 1_000_000_000 }),
   budgetsProjectDailyWakeups: Object.freeze({ min: 0, max: 1_000_000 }),
   budgetsProjectMaxConcurrentRuns: Object.freeze({ min: 1, max: 100 }),
@@ -75,7 +77,7 @@ export const POLICY_LIMITS = Object.freeze({
 
 export function createDefaultPolicy() {
   return {
-    assignment: { mode: 'auto' },
+    assignment: { mode: 'auto', claimTimeoutMs: DEFAULT_CLAIM_TIMEOUT_MS },
     review: { maxCycles: 2 },
     retry: {
       maxAttempts: 2,
@@ -141,6 +143,21 @@ export function slaPolicyOf(policy) {
     escalationMs: Number.isSafeInteger(raw.escalationMs)
       ? raw.escalationMs
       : SLA_ESCALATION_DEFAULT_MS,
+  }
+}
+
+/**
+ * Read assignment policy with safe defaults for older snapshots and for
+ * policies that predate the claim timeout. Claim mode is explicit; anything
+ * unknown falls back to automatic assignment.
+ */
+export function assignmentPolicyOf(policy) {
+  const raw = policy?.assignment ?? {}
+  return {
+    mode: ASSIGNMENT_MODE_SET.has(raw.mode) ? raw.mode : 'auto',
+    claimTimeoutMs: Number.isSafeInteger(raw.claimTimeoutMs)
+      ? raw.claimTimeoutMs
+      : DEFAULT_CLAIM_TIMEOUT_MS,
   }
 }
 
@@ -559,11 +576,27 @@ function parsePolicyPatch(value) {
   const patch = {}
   if (Object.hasOwn(value, 'assignment')) {
     assert(isPlainObject(value.assignment), 'invalid_payload', 'assignment 策略必须是对象。')
+    assert(Object.keys(value.assignment).length > 0, 'invalid_payload', 'assignment 策略至少需要一个字段。')
+    const assignment = {}
     for (const field of Object.keys(value.assignment)) {
-      assert(field === 'mode', 'invalid_payload', 'assignment 策略包含不支持的字段：' + field)
+      if (field === 'mode') {
+        assert(
+          ASSIGNMENT_MODE_SET.has(value.assignment.mode),
+          'invalid_payload',
+          '分派模式必须是 auto / manual / claim。',
+        )
+        assignment.mode = value.assignment.mode
+      } else if (field === 'claimTimeoutMs') {
+        assignment.claimTimeoutMs = policyInteger(
+          value.assignment.claimTimeoutMs,
+          'assignment.claimTimeoutMs',
+          POLICY_LIMITS.assignmentClaimTimeoutMs,
+        )
+      } else {
+        assert(false, 'invalid_payload', 'assignment 策略包含不支持的字段：' + field)
+      }
     }
-    assert(ASSIGNMENT_MODE_SET.has(value.assignment.mode), 'invalid_payload', '自动分派模式必须是 auto 或 manual。')
-    patch.assignment = { mode: value.assignment.mode }
+    patch.assignment = assignment
   }
   if (Object.hasOwn(value, 'review')) {
     assert(isPlainObject(value.review), 'invalid_payload', 'review 策略必须是对象。')
@@ -722,7 +755,7 @@ function parsePolicyPatch(value) {
 
 function mergePolicyPatch(current, patch) {
   const next = structuredClone(current)
-  if (patch.assignment !== undefined) next.assignment = { ...patch.assignment }
+  if (patch.assignment !== undefined) next.assignment = { ...(next.assignment ?? {}), ...patch.assignment }
   if (patch.review !== undefined) next.review = { ...next.review, ...patch.review }
   if (patch.retry !== undefined) next.retry = { ...next.retry, ...patch.retry }
   if (patch.sla !== undefined) next.sla = { ...next.sla, ...patch.sla }
@@ -986,6 +1019,33 @@ export function planAutoAssignments(state) {
     activeTotal += 1
   }
   return assignments
+}
+
+/**
+ * Ready work that a bound seat may claim right now in claim mode. The helper
+ * mirrors the claim reducer's permission, capacity and pause checks so the
+ * Agent list and the command share one eligibility rule.
+ */
+export function claimableWorkItemsForSeat(state, seat) {
+  if (assignmentPolicyOf(state.policy).mode !== 'claim') return []
+  if (state.project?.schedule === 'paused') return []
+  if (!isPlainObject(seat) || seat.state !== 'bound' || seat.quarantined === true) return []
+  const projectMax = state.policy?.budgets?.project?.maxConcurrentRuns ?? 4
+  if (activeProjectRunCount(state) >= projectMax) return []
+  if (activeSeatRunCount(state, seat.id) >= seat.capacity.maxRuns) return []
+  const catalog = roleCatalogOf(state)
+  return Object.values(state.workItems ?? {})
+    .filter(item => (
+      item.state === 'ready'
+      && item.waitingOn?.kind === 'assignment'
+      && !executionGatePending(state, item)
+    ))
+    .filter(item => seatSupportsWorkItem(catalog, seat, item))
+    .filter(item => !seatRotationRequiredForItem(state, seat, item))
+    .sort((left, right) => (
+      compareStrings(String(left.createdAt ?? ''), String(right.createdAt ?? ''))
+      || compareStrings(left.id, right.id)
+    ))
 }
 
 function seatHasPlanCapability(state, seat) {
@@ -2075,6 +2135,48 @@ function cancelNonTerminalRuns(state, item, at, reason) {
     run.cancellationReason = reason
     run.updatedAt = at
   }
+}
+
+function assignExecutionRun(draft, item, seat, runId, at, {
+  idempotencyKey = null,
+  claim = false,
+} = {}) {
+  const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'execute').length + 1
+  const run = {
+    id: runId,
+    projectId: draft.project.id,
+    workItemId: item.id,
+    objectiveId: null,
+    kind: 'execute',
+    seatId: seat.id,
+    sessionId: seat.sessionId,
+    attemptNo,
+    state: 'queued',
+    idempotencyKey: idempotencyKey ?? ('execute:' + runId),
+    deliveryId: null,
+    messageId: null,
+    receiptSeq: null,
+    constraintsVersion: draft.project.constraintsVersion ?? 0,
+    constraintSnapshot: executeConstraintsForItem(draft, item),
+    createdAt: at,
+    updatedAt: at,
+  }
+  if (claim) {
+    run.claimedAt = at
+    run.claimExpiresAt = new Date(
+      Date.parse(at) + assignmentPolicyOf(draft.policy).claimTimeoutMs,
+    ).toISOString()
+  }
+  draft.runs[runId] = run
+  seat.sessionWorkItemId = item.id
+  item.runIds.push(runId)
+  touchWorkItem(item, at, {
+    state: 'assigned',
+    assigneeSeatId: seat.id,
+    reviewerSeatId: null,
+    waitingOn: { kind: 'run', refId: runId },
+  })
+  return run
 }
 
 function applyRunFailure(draft, run, { at, retryable, error }) {
@@ -3608,34 +3710,64 @@ function applyPreparedEvent(draft, event) {
         'session_rotation_required',
         '席位当前会话需要先换新后再分派该工作项。',
       )
-      const attemptNo = workItemRuns(draft, item).filter(run => run.kind === 'execute').length + 1
-      draft.runs[payload.runId] = {
-        id: payload.runId,
-        projectId: event.projectId,
-        workItemId: item.id,
-        objectiveId: null,
-        kind: 'execute',
-        seatId: seat.id,
-        sessionId: seat.sessionId,
-        attemptNo,
-        state: 'queued',
-        idempotencyKey: payload.idempotencyKey ?? ('execute:' + payload.runId),
-        deliveryId: null,
-        messageId: null,
-        receiptSeq: null,
-        constraintsVersion: draft.project.constraintsVersion ?? 0,
-        constraintSnapshot: executeConstraintsForItem(draft, item),
-        createdAt: event.at,
-        updatedAt: event.at,
-      }
-      seat.sessionWorkItemId = item.id
-      item.runIds.push(payload.runId)
-      touchWorkItem(item, event.at, {
-        state: 'assigned',
-        assigneeSeatId: seat.id,
-        reviewerSeatId: null,
-        waitingOn: { kind: 'run', refId: payload.runId },
+      assignExecutionRun(draft, item, seat, payload.runId, event.at, {
+        idempotencyKey: payload.idempotencyKey ?? null,
       })
+      break
+    }
+
+    case 'workItem.claimed': {
+      assert(
+        assignmentPolicyOf(draft.policy).mode === 'claim',
+        'invalid_transition',
+        '只有 claim 分派模式可以领取工作项。',
+      )
+      const item = requireWorkItem(draft, payload.id)
+      assert(item.state === 'ready', 'invalid_transition', '只有 ready 工作项可以领取。')
+      assert(item.waitingOn?.kind === 'assignment', 'invalid_transition', '工作项当前不在等待分派。')
+      assert(
+        !executionGatePending(draft, item),
+        'gate_required',
+        '工作项需要人工门禁批准后才能领取。',
+      )
+      assertNonEmptyString(payload.runId, '运行 ID')
+      assert(draft.runs[payload.runId] === undefined, 'duplicate', '运行已存在：' + payload.runId)
+      const seat = requireSeat(draft, payload.seatId)
+      assert(seat.state === 'bound', 'invalid_transition', '席位当前未绑定。')
+      assert(
+        event.actor?.kind === 'agent' && event.actor.id === seat.sessionId,
+        'not_your_seat',
+        '工作项只能由领取席位当前绑定的会话发起领取。',
+      )
+      assert(seat.quarantined !== true, 'invalid_transition', '席位当前处于隔离期，暂不能领取工作项。')
+      assert(
+        seatSupportsWorkItem(roleCatalogOf(draft), seat, item),
+        'capability_mismatch',
+        '席位不具备工作项要求的角色或能力。',
+      )
+      assert(
+        activeSeatRunCount(draft, seat.id) < seat.capacity.maxRuns,
+        'capacity_exceeded',
+        '席位容量已满：' + seat.id,
+      )
+      const projectMax = draft.policy?.budgets?.project?.maxConcurrentRuns ?? 4
+      assert(
+        activeProjectRunCount(draft) < projectMax,
+        'capacity_exceeded',
+        '项目并发已满，暂不能领取工作项。',
+      )
+      assert(
+        draft.project?.schedule !== 'paused',
+        'invalid_transition',
+        '项目自动推进已暂停，暂不能领取工作项。',
+      )
+      assert(activeRunsOfKind(draft, item, 'execute').length === 0, 'active_run_exists', '工作项已有未结束的执行运行。')
+      assert(
+        !seatRotationRequiredForItem(draft, seat, item),
+        'session_rotation_required',
+        '席位当前会话需要先换新后再领取该工作项。',
+      )
+      assignExecutionRun(draft, item, seat, payload.runId, event.at, { claim: true })
       break
     }
 
@@ -4179,6 +4311,36 @@ function applyPreparedEvent(draft, event) {
         seat.updatedAt = event.at
         break
       }
+      if (payload.kind === 'claim.expire') {
+        const run = draft.runs[payload.refId]
+        if (run === undefined || run.kind !== 'execute') break
+        if (run.state !== 'queued' && run.state !== 'dispatching' && run.state !== 'delivered') break
+        if (run.reportIdempotencyKey !== undefined) break
+        if (payload.sessionIdle !== true) break
+        const item = draft.workItems[run.workItemId]
+        if (
+          item === undefined
+          || item.state !== 'assigned'
+          || item.waitingOn?.kind !== 'run'
+          || item.waitingOn.refId !== run.id
+        ) break
+        run.state = 'cancelled'
+        run.cancelledAt = event.at
+        run.cancellationReason = 'claim_expired'
+        run.updatedAt = event.at
+        const seat = draft.seats?.[run.seatId]
+        if (seat !== undefined && seat.sessionWorkItemId === item.id) {
+          seat.sessionWorkItemId = null
+          seat.updatedAt = event.at
+        }
+        touchWorkItem(item, event.at, {
+          state: 'ready',
+          waitingOn: { kind: 'assignment' },
+          assigneeSeatId: null,
+          reviewerSeatId: null,
+        })
+        break
+      }
       const run = draft.runs[payload.refId]
       if (payload.kind === 'run.retry') {
         if (run === undefined || run.kind !== 'execute') break
@@ -4329,6 +4491,16 @@ export function assertProjectInvariants(state) {
     isPlainObject(state.policy?.assignment) && ASSIGNMENT_MODE_SET.has(state.policy.assignment.mode),
     'invariant_violation',
     '自动分派策略无效。',
+  )
+  assert(
+    state.policy.assignment.claimTimeoutMs === undefined
+      || (
+        Number.isSafeInteger(state.policy.assignment.claimTimeoutMs)
+        && state.policy.assignment.claimTimeoutMs >= POLICY_LIMITS.assignmentClaimTimeoutMs.min
+        && state.policy.assignment.claimTimeoutMs <= POLICY_LIMITS.assignmentClaimTimeoutMs.max
+      ),
+    'invariant_violation',
+    'assignment.claimTimeoutMs 无效。',
   )
   assert(isPlainObject(state.policy?.review), 'invariant_violation', 'review 策略无效。')
   assertInvariantPolicyInteger(state.policy.review.maxCycles, 'review.maxCycles', POLICY_LIMITS.reviewMaxCycles)
@@ -4624,7 +4796,7 @@ export function assertProjectInvariants(state) {
     assert(run.deliveryId === null || (typeof run.deliveryId === 'string' && run.deliveryId.length > 0), 'invariant_violation', '运行 deliveryId 无效：' + id)
     assert(run.messageId === null || (typeof run.messageId === 'string' && run.messageId.length > 0), 'invariant_violation', '运行 messageId 无效：' + id)
     assert(run.receiptSeq === null || (Number.isSafeInteger(run.receiptSeq) && run.receiptSeq >= 0), 'invariant_violation', '运行 receiptSeq 无效：' + id)
-    for (const field of ['slaNudgedAt', 'slaEscalatedAt']) {
+    for (const field of ['slaNudgedAt', 'slaEscalatedAt', 'claimedAt', 'claimExpiresAt']) {
       assert(
         run[field] === undefined
           || run[field] === null

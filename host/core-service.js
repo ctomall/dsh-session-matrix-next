@@ -1,11 +1,22 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
 import { CommitStore } from './infra/commit-store.js'
 import { openDshTableStorage } from './adapters/storage.js'
-import { SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION, PLAN_LIMITS, budgetStatus, constraintGuardReason, matchesConstraintPattern, normalizeReport, normalizeVerdict, planAutomaticSessionRotations } from './domain/model.js'
+import {
+  SCHEMA_VERSION as PROJECTION_SCHEMA_VERSION,
+  PLAN_LIMITS,
+  assignmentPolicyOf,
+  budgetStatus,
+  claimableWorkItemsForSeat,
+  constraintGuardReason,
+  matchesConstraintPattern,
+  normalizeReport,
+  normalizeVerdict,
+  planAutomaticSessionRotations,
+} from './domain/model.js'
 import { LEGACY_STATE_SCHEMA_VERSION } from './infra/data-version.js'
 import { buildWorkOrderForRun } from './application/work-order.js'
 import { buildSessionWork } from './application/session-work.js'
@@ -61,6 +72,7 @@ export const AGENT_COMMAND_TYPES = new Set([
   'review.complete',
   'plan.submit',
   'plan.reject',
+  'workItem.claim',
 ])
 
 export const TIMER_COMMAND_TYPES = new Set([
@@ -669,10 +681,65 @@ export class CoreService {
           updatedAt: run.updatedAt,
         }
       })
+    const assignment = assignmentPolicyOf(aggregate.snapshot.policy)
+    const available = assignment.mode === 'claim'
+      ? claimableWorkItemsForSeat(aggregate.snapshot, seat).map(item => ({
+          workItemId: item.id,
+          title: item.title,
+          objectiveId: item.objectiveId,
+          objectiveTitle: aggregate.snapshot.objectives?.[item.objectiveId]?.title ?? null,
+          requiredRole: item.requiredRole,
+          requiredCapabilities: [...(item.requiredCapabilities ?? [])],
+          risk: item.risk,
+          createdAt: item.createdAt,
+        }))
+      : []
     return {
       seat: seatView(seat),
+      assignmentMode: assignment.mode,
       runs,
+      available,
     }
+  }
+
+  async agentWorkClaim(sessionId, workItemId) {
+    await this.requireOpen()
+    if (typeof workItemId !== 'string' || workItemId.trim().length === 0) {
+      throw new CommandError('invalid_command', 'matrix_work claim 需要非空的 workItemId。')
+    }
+    const targetId = workItemId.trim()
+    return this.withAgentLock('claim:' + targetId, async () => {
+      await this.actor.ensureLoaded()
+      const seat = requireBoundSeat(this.actor.current().snapshot, sessionId)
+      const result = await this.submitAgentCommand(sessionId, {
+        type: 'workItem.claim',
+        operationId: 'agent-claim:' + randomUUID(),
+        payload: { id: targetId, seatId: seat.id },
+      })
+      const after = this.actor.current().snapshot
+      const runId = typeof result.data?.runId === 'string' ? result.data.runId : null
+      const run = runId === null ? null : after.runs[runId] ?? null
+      const item = run?.workItemId ? after.workItems[run.workItemId] ?? null : null
+      return {
+        claimed: true,
+        workItemId: targetId,
+        runId,
+        seat: seatView(seat),
+        runState: run?.state ?? null,
+        claimExpiresAt: run?.claimExpiresAt ?? null,
+        workItem: item === null
+          ? null
+          : {
+              id: item.id,
+              title: item.title,
+              objectiveId: item.objectiveId,
+              requiredRole: item.requiredRole,
+              requiredCapabilities: [...(item.requiredCapabilities ?? [])],
+              risk: item.risk,
+              acceptanceCriteria: [...(item.acceptanceCriteria ?? [])],
+            },
+      }
+    })
   }
 
   async agentWorkRead(sessionId, runId) {

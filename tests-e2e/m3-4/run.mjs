@@ -349,6 +349,21 @@ function summarizeBootstrap(boot) {
 
 function stateOnly(summary) {
   const { revision, lastSeq, ...rest } = summary
+  // New optional policy fields are backfilled with defaults when an older
+  // projection is loaded. Compare the effective assignment lease setting so
+  // the migration/preservation checks keep their original scope.
+  if (rest.policy?.assignment) {
+    return {
+      ...rest,
+      policy: {
+        ...rest.policy,
+        assignment: {
+          ...rest.policy.assignment,
+          claimTimeoutMs: rest.policy.assignment.claimTimeoutMs ?? 120_000,
+        },
+      },
+    }
+  }
   return rest
 }
 

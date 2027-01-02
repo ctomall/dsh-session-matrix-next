@@ -360,3 +360,147 @@ test('CoreService notifies seat change listeners only for seat bindings and role
     await engine.close()
   }
 })
+
+test('claim mode lists eligible ready work and validates seat, project capacity, pause and role permissions', async () => {
+  const storageDomain = new FakeStorageDomain()
+  const sessions = new FakeSessionAdapter()
+  const engine = new CoreService({
+    storageDomain,
+    sessions,
+    projectId: 'project_claim',
+    projectName: 'Claim project',
+    rootPath: '/tmp/claim-project',
+  })
+  await engine.open()
+  let opNo = 0
+  async function command(type, payload) {
+    opNo += 1
+    const view = await engine.bootstrap()
+    return engine.submitCommand({
+      type,
+      operationId: 'op_claim_' + opNo,
+      expectedRevision: view.revision,
+      payload,
+    })
+  }
+  try {
+    const session = await sessions.createSession({ cwd: '/tmp/claim-project', agentPreset: 'standard' })
+    const otherSession = await sessions.createSession({ cwd: '/tmp/claim-project', agentPreset: 'standard' })
+    const frontendSession = await sessions.createSession({ cwd: '/tmp/claim-project', agentPreset: 'standard' })
+    const objective = await command('objective.create', {
+      title: 'Claim goal',
+      brief: '',
+      risk: 'low',
+    })
+    await command('seat.bind', {
+      seatId: 'seat_exec',
+      sessionId: session.sessionId,
+      label: 'Executor',
+      roles: ['backend'],
+      capacity: { maxRuns: 1 },
+    })
+    await command('seat.bind', {
+      seatId: 'seat_other',
+      sessionId: otherSession.sessionId,
+      label: 'Other Executor',
+      roles: ['backend'],
+      capacity: { maxRuns: 1 },
+    })
+    await command('seat.bind', {
+      seatId: 'seat_frontend',
+      sessionId: frontendSession.sessionId,
+      label: 'Frontend',
+      roles: ['frontend'],
+      capacity: { maxRuns: 1 },
+    })
+    await command('policy.update', {
+      assignment: { mode: 'claim', claimTimeoutMs: 60_000 },
+    })
+    const itemIds = []
+    for (const title of ['Claim A', 'Claim B', 'Claim C']) {
+      const item = await command('workItem.create', {
+        objectiveId: objective.data.objectiveId,
+        title,
+        brief: '',
+        acceptanceCriteria: [title],
+        requiredRole: 'backend',
+        requiredCapabilities: [],
+        dependencies: [],
+        risk: 'medium',
+        requiresApproval: false,
+      })
+      itemIds.push(item.data.workItemId)
+    }
+    let view = await engine.bootstrap()
+    assert.equal(Object.keys(view.snapshot.runs).length, 0)
+    const listBefore = await engine.agentWorkList(session.sessionId)
+    assert.equal(listBefore.assignmentMode, 'claim')
+    assert.deepEqual(
+      listBefore.available.map(item => item.workItemId).sort(),
+      [...itemIds].sort(),
+    )
+    assert.equal(listBefore.runs.length, 0)
+    assert.deepEqual((await engine.agentWorkList(frontendSession.sessionId)).available, [])
+
+    await command('project.pause', { reason: 'claim pause check' })
+    assert.deepEqual((await engine.agentWorkList(session.sessionId)).available, [])
+    await assert.rejects(
+      () => engine.agentWorkClaim(session.sessionId, itemIds[0]),
+      error => error.code === 'invalid_transition',
+    )
+    await command('project.resume', {})
+
+    const claimedA = await engine.agentWorkClaim(session.sessionId, itemIds[0])
+    assert.equal(claimedA.claimed, true)
+    assert.equal(claimedA.workItemId, itemIds[0])
+    assert.equal(claimedA.seat.id, 'seat_exec')
+    assert.equal(claimedA.runState, 'queued')
+    assert.equal(typeof claimedA.claimExpiresAt, 'string')
+    view = await engine.bootstrap()
+    const runA = view.snapshot.runs[claimedA.runId]
+    assert.equal(runA.state, 'queued')
+    assert.equal(typeof runA.claimedAt, 'string')
+    assert.equal(
+      Date.parse(runA.claimExpiresAt) - Date.parse(runA.claimedAt),
+      60_000,
+    )
+    assert.equal(view.snapshot.workItems[itemIds[0]].state, 'assigned')
+    assert.equal(view.snapshot.seats.seat_exec.sessionWorkItemId, itemIds[0])
+    assert.deepEqual((await engine.agentWorkList(session.sessionId)).available, [])
+    await assert.rejects(
+      () => engine.agentWorkClaim(otherSession.sessionId, itemIds[0]),
+      error => error.code === 'invalid_transition',
+    )
+    await assert.rejects(
+      () => engine.agentWorkClaim(session.sessionId, itemIds[1]),
+      error => error.code === 'capacity_exceeded',
+    )
+
+    await command('seat.roles', { seatId: 'seat_exec', capacity: { maxRuns: 3 } })
+    await command('policy.update', { budgets: { project: { maxConcurrentRuns: 2 } } })
+    const claimedB = await engine.agentWorkClaim(session.sessionId, itemIds[1])
+    assert.equal(claimedB.runState, 'queued')
+    await assert.rejects(
+      () => engine.agentWorkClaim(session.sessionId, itemIds[2]),
+      error => error.code === 'capacity_exceeded',
+    )
+    await assert.rejects(
+      () => engine.agentWorkClaim(otherSession.sessionId, itemIds[2]),
+      error => error.code === 'capacity_exceeded',
+    )
+    await assert.rejects(
+      () => engine.agentWorkClaim(frontendSession.sessionId, itemIds[2]),
+      error => error.code === 'capability_mismatch',
+    )
+    const claimedEvents = engine.actor.current().events
+      .filter(event => event.type === 'workItem.claimed')
+    assert.equal(claimedEvents.length, 2)
+    assert.deepEqual(claimedEvents.map(event => event.actor), [
+      { kind: 'agent', id: session.sessionId },
+      { kind: 'agent', id: session.sessionId },
+    ])
+    assert.ok(claimedEvents.every(event => event.payload.seatId === 'seat_exec'))
+  } finally {
+    await engine.close()
+  }
+})

@@ -1,20 +1,20 @@
 {
-  "startedAt": "2027-01-01T13:27:37.790Z",
+  "startedAt": "2027-01-02T01:54:15.101Z",
   "checks": [
     {
       "name": "原型验证数据已写入：目标/工作项/席位",
       "passed": true,
-      "detail": "{\"objectiveId\":\"objective_c371cb353996493591db\",\"itemCount\":7,\"seatCount\":5,\"assignedSeatLabel\":\"后端 2\",\"defaultProjectId\":\"project_default\"}"
+      "detail": "{\"objectiveId\":\"objective_46c266cd786c472daf3a\",\"itemCount\":7,\"seatCount\":5,\"assignedSeatLabel\":\"后端 2\",\"defaultProjectId\":\"project_default\"}"
     },
     {
       "name": "全部项目聚合接口返回项目计数与带项目标签的收件箱",
       "passed": true,
-      "detail": "{\"secondProject\":{\"projectId\":\"project_5196ab50e92e47808725\",\"name\":\"备份复核\",\"objectiveId\":\"objective_09f17dcdcce849e198ea\",\"itemTitle\":\"备份恢复演练\"},\"projects\":[{\"id\":\"project_default\",\"name\":\"默认项目\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1,\"open\":5,\"ready\":1}},{\"id\":\"project_5196ab50e92e47808725\",\"name\":\"备份复核\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1}}],\"inbox\":[{\"projectId\":\"project_5196ab50e92e47808725\",\"projectName\":\"备份复核\",\"id\":\"exception_27d0a9735aa1493090b2\",\"kind\":\"gate\",\"title\":\"备份恢复演练\"},{\"projectId\":\"project_default\",\"projectName\":\"默认项目\",\"id\":\"exception_a68a4c2ddc9f4f3a91a6\",\"kind\":\"not_retryable\",\"title\":\"数据模型迁移\"}],\"totals\":{\"projects\":2,\"workItems\":8,\"stateCounts\":{\"waiting_human\":2,\"open\":5,\"ready\":1},\"activeWorkItems\":2,\"pendingWorkItems\":6,\"doneWorkItems\":0,\"activeRuns\":0,\"seats\":7,\"openExceptions\":2,\"inboxReturned\":2,\"inboxTruncated\":false}}"
+      "detail": "{\"secondProject\":{\"projectId\":\"project_b3fb71aff232403ab4b1\",\"name\":\"备份复核\",\"objectiveId\":\"objective_2a5a0c71b7c44164930c\",\"itemTitle\":\"备份恢复演练\"},\"projects\":[{\"id\":\"project_default\",\"name\":\"默认项目\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1,\"open\":5,\"ready\":1}},{\"id\":\"project_b3fb71aff232403ab4b1\",\"name\":\"备份复核\",\"openExceptions\":1,\"stateCounts\":{\"waiting_human\":1}}],\"inbox\":[{\"projectId\":\"project_default\",\"projectName\":\"默认项目\",\"id\":\"exception_be905886e9884aebba53\",\"kind\":\"not_retryable\",\"title\":\"数据模型迁移\"},{\"projectId\":\"project_b3fb71aff232403ab4b1\",\"projectName\":\"备份复核\",\"id\":\"exception_56ff85ff8450459f8529\",\"kind\":\"gate\",\"title\":\"备份恢复演练\"}],\"totals\":{\"projects\":2,\"workItems\":8,\"stateCounts\":{\"waiting_human\":2,\"open\":5,\"ready\":1},\"activeWorkItems\":2,\"pendingWorkItems\":6,\"doneWorkItems\":0,\"activeRuns\":0,\"seats\":7,\"openExceptions\":2,\"inboxReturned\":2,\"inboxTruncated\":false}}"
     },
     {
       "name": "按工作项自动轮换：新工作项触发空闲席位换新会话且不自动分派",
       "passed": true,
-      "detail": "{\"projectId\":\"project_31cbbeabdef14356a026\",\"name\":\"自动轮换验证\",\"seatId\":\"seat_e210fd5616dd44a4a78c\",\"secondItemId\":\"workItem_0364b4b51df942999737\",\"oldSessionId\":\"proto-auto-rotate-old\",\"seat\":{\"sessionId\":\"11381f93-9144-4746-891c-3fb1cde5f067\",\"bindingEpoch\":2,\"sessionWorkItemId\":null,\"sessionHistory\":[{\"sessionId\":\"proto-auto-rotate-old\",\"replacedBy\":\"11381f93-9144-4746-891c-3fb1cde5f067\",\"reason\":\"per_work_item\"}]},\"secondItem\":{\"state\":\"ready\",\"assigneeSeatId\":null}}"
+      "detail": "{\"projectId\":\"project_96b49a3b0bb74e8a93cf\",\"name\":\"自动轮换验证\",\"seatId\":\"seat_bf301cd72b7b44649c19\",\"secondItemId\":\"workItem_0804c04704d8401f9e58\",\"oldSessionId\":\"proto-auto-rotate-old\",\"seat\":{\"sessionId\":\"f8ce0243-a266-45c6-b55c-3f39cf2e4b30\",\"bindingEpoch\":2,\"sessionWorkItemId\":null,\"sessionHistory\":[{\"sessionId\":\"proto-auto-rotate-old\",\"replacedBy\":\"f8ce0243-a266-45c6-b55c-3f39cf2e4b30\",\"reason\":\"per_work_item\"}]},\"secondItem\":{\"state\":\"ready\",\"assigneeSeatId\":null}}"
     },
     {
       "name": "一级页签为 工作台 / 目标 / 团队 / 设置",
@@ -44,7 +44,7 @@
     {
       "name": "工作台可切换全部项目，显示聚合 KPI、项目状态与带项目标签的收件箱",
       "passed": true,
-      "detail": "{\"aggregateRows\":5,\"aggregateTags\":[\"备份复核\",\"默认项目\"]}"
+      "detail": "{\"aggregateRows\":5,\"aggregateTags\":[\"默认项目\",\"备份复核\"]}"
     },
     {
       "name": "全部项目收件箱“稍后”本地隐藏，刷新后重新出现",
@@ -54,7 +54,7 @@
     {
       "name": "全部项目处理进入对应项目的收件箱抽屉",
       "passed": true,
-      "detail": "{\"projectId\":\"project_5196ab50e92e47808725\"}"
+      "detail": "{\"projectId\":\"project_b3fb71aff232403ab4b1\"}"
     },
     {
       "name": "目标流程显示根目标与工作项节点，统计与成员卡可见",
@@ -89,7 +89,7 @@
     {
       "name": "会话选择器标出并禁用已绑定到其他项目的会话",
       "passed": true,
-      "detail": "{\"projectName\":\"备份复核\",\"sessionId\":\"c4d7e6ef-676c-4e9e-b3d0-d41d0e0f8d8e\"}"
+      "detail": "{\"projectName\":\"备份复核\",\"sessionId\":\"e1d44406-12d3-464c-913e-6a5f2e7f6ca8\"}"
     },
     {
       "name": "席位行打开席位详情抽屉并可编辑角色/容量",
@@ -104,7 +104,7 @@
     {
       "name": "团队页可新建普通 DSH 会话并立即绑定为席位",
       "passed": true,
-      "detail": "{\"seatId\":\"seat_2771b40f090b463d97eb\",\"sessionId\":\"ddca54bf-15a5-43e2-a316-89a049b6f5c7\"}"
+      "detail": "{\"seatId\":\"seat_a5ab0dc3e271459299ec\",\"sessionId\":\"fdc566bd-334b-4695-ac90-acf42c3af35f\"}"
     },
     {
       "name": "新建席位详情提供解绑入口",
@@ -114,12 +114,12 @@
     {
       "name": "解绑保留席位与会话记录并注销活动绑定",
       "passed": true,
-      "detail": "{\"seat\":{\"id\":\"seat_2771b40f090b463d97eb\",\"projectId\":\"project_default\",\"sessionId\":\"ddca54bf-15a5-43e2-a316-89a049b6f5c7\",\"label\":\"新建会话席\",\"roles\":[\"qa\"],\"capacity\":{\"maxRuns\":1},\"state\":\"removed\",\"bindingEpoch\":2,\"sessionWorkItemId\":null,\"failureStreak\":0,\"quarantined\":false,\"quarantineUntil\":null,\"createdAt\":\"2027-01-01T13:28:25.080Z\",\"updatedAt\":\"2027-01-01T13:28:25.599Z\",\"unboundAt\":\"2027-01-01T13:28:25.599Z\",\"unboundReason\":\"owner\"},\"session\":{\"sessionId\":\"ddca54bf-15a5-43e2-a316-89a049b6f5c7\",\"updatedAt\":1798810105066,\"agentAvailable\":true,\"formatStatus\":\"current\",\"running\":false,\"blank\":true,\"cwd\":\"/data/会话矩阵插件/dsh-session-matrix-next\",\"projections\":{\"kind\":\"sequenced\",\"asOfSeq\":2,\"values\":{\"userQuestions\":{\"active\":[],\"settled\":[]},\"sessionListMetadata\":{\"blank\":true,\"lastPromptAt\":null},\"tokenUsage\":{\"uncachedInputTokens\":0,\"outputTokens\":0,\"cacheReadTokens\":0,\"cacheWriteTokens\":0},\"title\":null,\"agentPreset\":\"standard\",\"goal\":null,\"workingDirectory\":\"/data/会话矩阵插件/dsh-session-matrix-next\",\"modelSelection\":{\"lastUsed\":null,\"next\":null},\"permissions\":{\"currentValue\":\"workspace-write\"},\"agentPresetSelectable\":true,\"inbox\":{\"next-turn\":[],\"next-step\":[]},\"subagentCatalog\":[],\"subagentTiming\":{\"settledMs\":0},\"subagent\":null,\"agentTeam\":{\"enabled\":false,\"tasks\":[]},\"plan\":{\"active\":false,\"pending\":false},\"conversationContinuation\":null}},\"archived\":false,\"matrixBinding\":null}}"
+      "detail": "{\"seat\":{\"id\":\"seat_a5ab0dc3e271459299ec\",\"projectId\":\"project_default\",\"sessionId\":\"fdc566bd-334b-4695-ac90-acf42c3af35f\",\"label\":\"新建会话席\",\"roles\":[\"qa\"],\"capacity\":{\"maxRuns\":1},\"state\":\"removed\",\"bindingEpoch\":2,\"sessionWorkItemId\":null,\"failureStreak\":0,\"quarantined\":false,\"quarantineUntil\":null,\"createdAt\":\"2027-01-02T01:55:01.717Z\",\"updatedAt\":\"2027-01-02T01:55:02.258Z\",\"unboundAt\":\"2027-01-02T01:55:02.258Z\",\"unboundReason\":\"owner\"},\"session\":{\"sessionId\":\"fdc566bd-334b-4695-ac90-acf42c3af35f\",\"updatedAt\":1798854901703,\"agentAvailable\":true,\"formatStatus\":\"current\",\"running\":false,\"blank\":true,\"cwd\":\"/data/会话矩阵插件/dsh-session-matrix-next\",\"projections\":{\"kind\":\"sequenced\",\"asOfSeq\":2,\"values\":{\"userQuestions\":{\"active\":[],\"settled\":[]},\"sessionListMetadata\":{\"blank\":true,\"lastPromptAt\":null},\"tokenUsage\":{\"uncachedInputTokens\":0,\"outputTokens\":0,\"cacheReadTokens\":0,\"cacheWriteTokens\":0},\"title\":null,\"agentPreset\":\"standard\",\"goal\":null,\"workingDirectory\":\"/data/会话矩阵插件/dsh-session-matrix-next\",\"modelSelection\":{\"lastUsed\":null,\"next\":null},\"permissions\":{\"currentValue\":\"workspace-write\"},\"agentPresetSelectable\":true,\"inbox\":{\"next-turn\":[],\"next-step\":[]},\"subagentCatalog\":[],\"subagentTiming\":{\"settledMs\":0},\"subagent\":null,\"agentTeam\":{\"enabled\":false,\"tasks\":[]},\"plan\":{\"active\":false,\"pending\":false},\"conversationContinuation\":null}},\"archived\":false,\"matrixBinding\":null}}"
     },
     {
       "name": "空闲席位可换新会话继续，旧会话进入审计历史",
       "passed": true,
-      "detail": "{\"seatId\":\"seat_0660f2fedf7e4c75b511\",\"oldSessionId\":\"proto-session-backend-1\",\"newSessionId\":\"18cc4266-a80e-4b96-9a27-93e610b2061c\"}"
+      "detail": "{\"seatId\":\"seat_a1e6e448618140408a9a\",\"oldSessionId\":\"proto-session-backend-1\",\"newSessionId\":\"9818f486-8858-441b-b2f6-df460033c578\"}"
     },
     {
       "name": "策略页显示会话与成员策略字段",
@@ -139,7 +139,7 @@
     {
       "name": "约束任务类型与文档引用保存后在项目规约中可见",
       "passed": true,
-      "detail": "{\"savedConstraint\":{\"id\":\"constraint_6788da406c994176b608\",\"type\":\"guideline\",\"title\":\"部署规范（验证）\",\"description\":\"\",\"enabled\":true,\"reviewRequired\":false,\"scope\":{\"roles\":[\"backend\"],\"paths\":[],\"actions\":[],\"taskTypes\":[\"deploy\"]},\"docRef\":{\"path\":\"AGENTS.md\",\"hash\":\"sha256-demo-agent\"}}}"
+      "detail": "{\"savedConstraint\":{\"id\":\"constraint_5071fcfca0254ed985d6\",\"type\":\"guideline\",\"title\":\"部署规范（验证）\",\"description\":\"\",\"enabled\":true,\"reviewRequired\":false,\"scope\":{\"roles\":[\"backend\"],\"paths\":[],\"actions\":[],\"taskTypes\":[\"deploy\"]},\"docRef\":{\"path\":\"AGENTS.md\",\"hash\":\"sha256-demo-agent\"}}}"
     },
     {
       "name": "规划失败的目标显示失败状态与重试规划入口",
@@ -149,7 +149,7 @@
     {
       "name": "规划失败后可重试并生成新的计划运行",
       "passed": true,
-      "detail": "{\"runs\":[{\"id\":\"planRun_4901bf90a4e744c2ab17\",\"state\":\"failed\",\"attemptNo\":1},{\"id\":\"planRun_f017648002a244c0a885\",\"state\":\"queued\",\"attemptNo\":2}]}"
+      "detail": "{\"runs\":[{\"id\":\"planRun_8a9600dc36ae487d8521\",\"state\":\"failed\",\"attemptNo\":1},{\"id\":\"planRun_ed2524efc13e48e29e05\",\"state\":\"failed\",\"attemptNo\":2}]}"
     },
     {
       "name": "设置-策略页显示可配置的 SLA 二次升级延迟",
@@ -172,24 +172,34 @@
       "detail": "{\"roles\":[\"backend\",\"frontend\",\"qa\",\"review\",\"coordinator\",\"member\"]}"
     },
     {
+      "name": "设置-策略页显示自动/手动/领取分派模式与领取超时",
+      "passed": true,
+      "detail": "{\"assignmentOptions\":[\"自动分派\",\"手动分派\",\"领取模式（claim）\"],\"claimTimeoutSec\":\"120\"}"
+    },
+    {
+      "name": "领取模式可保存并在工作台提示，随后可恢复手动分派",
+      "passed": true,
+      "detail": "{\"claimMode\":\"claim\",\"claimHintVisible\":true,\"restoredMode\":\"manual\"}"
+    },
+    {
       "name": "工作项详情显示依赖并允许尚未开始的工作项编辑",
       "passed": true,
-      "detail": "{\"itemId\":\"workItem_b906567b451049278e2b\"}"
+      "detail": "{\"itemId\":\"workItem_b673036276944f5aa6a5\"}"
     },
     {
       "name": "依赖编辑可选择替代前置并移除旧依赖",
       "passed": true,
-      "detail": "{\"itemBId\":\"workItem_b906567b451049278e2b\"}"
+      "detail": "{\"itemBId\":\"workItem_b673036276944f5aa6a5\"}"
     },
     {
       "name": "工作项详情保存依赖后重新计算并保留审计事件",
       "passed": true,
-      "detail": "{\"itemId\":\"workItem_b906567b451049278e2b\",\"dependencies\":[\"workItem_fab1a1b6112f4ad4afb2\"],\"state\":\"open\"}"
+      "detail": "{\"itemId\":\"workItem_b673036276944f5aa6a5\",\"dependencies\":[\"workItem_706257111a62452aa994\"],\"state\":\"open\"}"
     },
     {
       "name": "依赖编辑写入工作项审计时间线",
       "passed": true,
-      "detail": "{\"itemId\":\"workItem_b906567b451049278e2b\",\"timeline\":[{\"type\":\"workItem.dependenciesUpdated\",\"title\":\"工作项依赖已更新\"},{\"type\":\"workItem.created\",\"title\":\"工作项已创建\"}]}"
+      "detail": "{\"itemId\":\"workItem_b673036276944f5aa6a5\",\"timeline\":[{\"type\":\"workItem.dependenciesUpdated\",\"title\":\"工作项依赖已更新\"},{\"type\":\"workItem.created\",\"title\":\"工作项已创建\"}]}"
     },
     {
       "name": "390px 工作台无横向溢出、页签保留、仅显示前 4 个 KPI、隐藏右侧数据列",
@@ -208,8 +218,8 @@
     }
   ],
   "summary": {
-    "total": 41,
-    "passed": 41,
+    "total": 43,
+    "passed": 43,
     "failed": 0
   },
   "screenshots": [
@@ -242,28 +252,28 @@
     "dsh": "/data/dsh/bin/dsh",
     "profile": "next-proto",
     "source": "link:/data/会话矩阵插件/dsh-session-matrix-next",
-    "origin": "http://127.0.0.1:39135",
+    "origin": "http://127.0.0.1:33901",
     "isolation": "temporary DSH_HOME; no production profile changes"
   },
   "stages": {
     "seed": {
-      "objectiveId": "objective_c371cb353996493591db",
+      "objectiveId": "objective_46c266cd786c472daf3a",
       "itemCount": 7,
       "seatCount": 5,
       "assignedSeatLabel": "后端 2",
       "defaultProjectId": "project_default"
     },
     "crossProjectSeat": {
-      "projectId": "project_5196ab50e92e47808725",
+      "projectId": "project_b3fb71aff232403ab4b1",
       "projectName": "备份复核",
-      "seatId": "seat_4c6aa1832c724949970a",
-      "sessionId": "c4d7e6ef-676c-4e9e-b3d0-d41d0e0f8d8e"
+      "seatId": "seat_dc1e12f9d1a8469697ab",
+      "sessionId": "e1d44406-12d3-464c-913e-6a5f2e7f6ca8"
     },
     "allProjects": {
       "secondProject": {
-        "projectId": "project_5196ab50e92e47808725",
+        "projectId": "project_b3fb71aff232403ab4b1",
         "name": "备份复核",
-        "objectiveId": "objective_09f17dcdcce849e198ea",
+        "objectiveId": "objective_2a5a0c71b7c44164930c",
         "itemTitle": "备份恢复演练"
       },
       "projects": [
@@ -278,7 +288,7 @@
           }
         },
         {
-          "id": "project_5196ab50e92e47808725",
+          "id": "project_b3fb71aff232403ab4b1",
           "name": "备份复核",
           "openExceptions": 1,
           "stateCounts": {
@@ -288,18 +298,18 @@
       ],
       "inbox": [
         {
-          "projectId": "project_5196ab50e92e47808725",
-          "projectName": "备份复核",
-          "id": "exception_27d0a9735aa1493090b2",
-          "kind": "gate",
-          "title": "备份恢复演练"
-        },
-        {
           "projectId": "project_default",
           "projectName": "默认项目",
-          "id": "exception_a68a4c2ddc9f4f3a91a6",
+          "id": "exception_be905886e9884aebba53",
           "kind": "not_retryable",
           "title": "数据模型迁移"
+        },
+        {
+          "projectId": "project_b3fb71aff232403ab4b1",
+          "projectName": "备份复核",
+          "id": "exception_56ff85ff8450459f8529",
+          "kind": "gate",
+          "title": "备份恢复演练"
         }
       ],
       "totals": {
@@ -321,19 +331,19 @@
       }
     },
     "autoRotation": {
-      "projectId": "project_31cbbeabdef14356a026",
+      "projectId": "project_96b49a3b0bb74e8a93cf",
       "name": "自动轮换验证",
-      "seatId": "seat_e210fd5616dd44a4a78c",
-      "secondItemId": "workItem_0364b4b51df942999737",
+      "seatId": "seat_bf301cd72b7b44649c19",
+      "secondItemId": "workItem_0804c04704d8401f9e58",
       "oldSessionId": "proto-auto-rotate-old",
       "seat": {
-        "sessionId": "11381f93-9144-4746-891c-3fb1cde5f067",
+        "sessionId": "f8ce0243-a266-45c6-b55c-3f39cf2e4b30",
         "bindingEpoch": 2,
         "sessionWorkItemId": null,
         "sessionHistory": [
           {
             "sessionId": "proto-auto-rotate-old",
-            "replacedBy": "11381f93-9144-4746-891c-3fb1cde5f067",
+            "replacedBy": "f8ce0243-a266-45c6-b55c-3f39cf2e4b30",
             "reason": "per_work_item"
           }
         ]
@@ -344,20 +354,20 @@
       }
     },
     "planProject": {
-      "projectId": "project_92fd3a6e27fa4cba8472",
-      "objectiveId": "objective_d8690f75fb24427da7f8",
-      "planRunId": "planRun_4901bf90a4e744c2ab17",
+      "projectId": "project_e64a9793b21640c0a60c",
+      "objectiveId": "objective_7549630d06d64a5bad78",
+      "planRunId": "planRun_8a9600dc36ae487d8521",
       "title": "自动拆解验证",
       "failedCode": "session/not-found"
     },
     "ownerUiProject": {
-      "projectId": "project_bed0392f93764c688171",
+      "projectId": "project_1272cce605a842099945",
       "name": "编排编辑验证",
-      "objectiveId": "objective_8874bd08e8524017b96c",
+      "objectiveId": "objective_e9116e80f09d4c689957",
       "title": "角色与依赖编辑验证",
-      "itemAId": "workItem_09b85b30b73a43339cf8",
-      "itemBId": "workItem_b906567b451049278e2b",
-      "itemCId": "workItem_fab1a1b6112f4ad4afb2",
+      "itemAId": "workItem_5de7e0e8436c4722b5f5",
+      "itemBId": "workItem_b673036276944f5aa6a5",
+      "itemCId": "workItem_706257111a62452aa994",
       "itemATitle": "依赖编辑前置",
       "itemBTitle": "依赖编辑待改",
       "itemCTitle": "依赖编辑替代"
@@ -407,5 +417,5 @@
     }
   },
   "expectedConsoleNote": "none",
-  "finishedAt": "2027-01-01T13:28:31.376Z"
+  "finishedAt": "2027-01-02T01:55:08.740Z"
 }

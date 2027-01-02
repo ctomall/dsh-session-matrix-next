@@ -972,3 +972,60 @@ test('restart recovers a persisted timer and fires an overdue run after reconcil
   assert.equal(events.some(event => event.type === 'timer.fired'), true)
   await engineTwo.close()
 })
+
+test('claim leases release unstarted work and never interrupt an active session', async () => {
+  const context = await setup()
+  const { engine, sessions, clock, worker, timers, executorSession, objectiveId } = context
+  let view = await engine.bootstrap()
+  await engine.submitCommand({
+    type: 'policy.update',
+    operationId: nextOperation('claim_lease_policy'),
+    expectedRevision: view.revision,
+    payload: { assignment: { mode: 'claim', claimTimeoutMs: 5_000 } },
+  })
+  const item = await createItem(engine, objectiveId)
+  const itemId = item.workItemId
+  assert.equal(await worker.tick(), 0)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.workItems[itemId].state, 'ready')
+  assert.equal(Object.keys(view.snapshot.runs).length, 0)
+
+  const queued = await engine.agentWorkClaim(executorSession.sessionId, itemId)
+  view = await engine.bootstrap()
+  let timer = view.timers.find(entry => entry.kind === 'claim.expire' && entry.refId === queued.runId)
+  assert.ok(timer)
+  assert.equal(timer.firedAt, null)
+  clock.advance(5_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.runs[queued.runId].state, 'cancelled')
+  assert.equal(view.snapshot.runs[queued.runId].cancellationReason, 'claim_expired')
+  assert.equal(view.snapshot.workItems[itemId].state, 'ready')
+  assert.equal(view.snapshot.seats.seat_exec.sessionWorkItemId, null)
+  const queuedEffect = view.outbox.find(effect => effect.payload?.runId === queued.runId)
+  assert.equal(queuedEffect?.state, 'failed')
+
+  const delivered = await engine.agentWorkClaim(executorSession.sessionId, itemId)
+  assert.equal(await worker.tick(), 1)
+  sessions.finishTurn(executorSession.sessionId)
+  clock.advance(5_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.runs[delivered.runId].state, 'cancelled')
+  assert.equal(view.snapshot.runs[delivered.runId].cancellationReason, 'claim_expired')
+  assert.equal(view.snapshot.workItems[itemId].state, 'ready')
+  assert.equal(openExceptionOf(view, itemId), null)
+
+  const active = await engine.agentWorkClaim(executorSession.sessionId, itemId)
+  assert.equal(await worker.tick(), 1)
+  assert.equal(sessions.requireSession(executorSession.sessionId).state.running, true)
+  clock.advance(5_000)
+  assert.equal(await timers.tick(), 1)
+  view = await engine.bootstrap()
+  assert.equal(view.snapshot.runs[active.runId].state, 'delivered')
+  assert.equal(view.snapshot.workItems[itemId].state, 'assigned')
+  assert.equal(view.snapshot.seats.seat_exec.sessionWorkItemId, itemId)
+  timer = view.timers.find(entry => entry.kind === 'claim.expire' && entry.refId === active.runId)
+  assert.ok(timer?.firedAt)
+  assert.equal(openExceptionOf(view, itemId), null)
+})

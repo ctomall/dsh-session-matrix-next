@@ -17,9 +17,10 @@ export function createMatrixWorkTool(core) {
     name: 'matrix_work',
     host: 'independent',
     description:
-      'Read and report Session Matrix work assigned to the bound seat of this session. '
+      'Read, claim and report Session Matrix work for the bound seat of this session. '
       + 'The seat identity comes from this session; projectId and seatId are not accepted. '
-      + 'action=list returns runs assigned to this seat, including report/verdict status. '
+      + 'action=list returns runs assigned to this seat, including report/verdict status, and in claim assignment mode the ready items this seat may claim. '
+      + 'action=claim with workItemId claims an eligible ready item in claim assignment mode, creating an execution run and a lease that is released if the claim never starts. '
       + 'action=read with runId returns the full structured work order (including dependencies, reportHistory and reviewHistory), work item, run, current report or verdict, and the latest execution report. '
       + 'action=report with runId submits the structured result for an execute run: for status=done, summary, artifacts[] (at least one { path, description? } relative to the project root) and checks[] (at least one { name, status: pass|fail|skipped, detail? }) are required; for status=blocked, summary and blockedReason are required. '
       + 'A submitted execute run is settled automatically; a done report starts an independent review run when a review seat is available. '
@@ -30,8 +31,12 @@ export function createMatrixWorkTool(core) {
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'read', 'report'],
-          description: 'Operation: list work, read one work order, or report a result.',
+          enum: ['list', 'claim', 'read', 'report'],
+          description: 'Operation: list work, claim available work, read one work order, or report a result.',
+        },
+        workItemId: {
+          type: 'string',
+          description: 'Ready work item to claim. Required for action=claim; only in claim assignment mode.',
         },
         runId: {
           type: 'string',
@@ -113,6 +118,13 @@ export function createMatrixWorkTool(core) {
           ok: true,
           action,
           ...(await core.agentWorkList(sessionId)),
+        }
+      }
+      if (action === 'claim') {
+        return {
+          ok: true,
+          action,
+          ...(await core.agentWorkClaim(sessionId, args.workItemId)),
         }
       }
       if (action === 'read') {

@@ -97,7 +97,7 @@
 - [x] **P0 任务 2：席位生命周期** —— 新增 `seat.create`/`seat.unbind` owner 命令与 `seat.unbound` 事件；Team 页可新建普通 DSH 会话并立即绑定、空闲席位二次确认解绑（保留 `state=removed` 记录、会话与历史任务），会话选择器标出并禁用跨项目已绑定/冲突会话；`seat.create`/`seat.rotate` 使用创建日志、已提交 operation 幂等预检和失败归档补偿，启动时清理孤儿会话；真实 DSH M1-8 新增 `seat-lifecycle` 8 项（新建会话安装三个矩阵工具、解绑后工具注销且会话保留）与 `orphan-cleanup` 5 项（重启后真实归档遗留未绑定会话），完整 M1-8 8 个场景 169 项通过；原型对齐 33/33（新建、解绑确认、跨项目标识；0 pageerror/console error）；`pnpm test` 204 项、`pnpm run check` 通过。限制：新建会话使用项目目录与 DSH 默认预设，标题/预设与 `autoCreateSeats` 真实 DSH 路径留给后续会话策略任务；解绑要求无活动 Run/未完成工作项，不归档旧会话，已解绑席位 ID 不可复用；归档不可用/失败时保留日志并在重启或同 `operationId` 重试时再尝试。证据见 [VERIFICATION-SEAT-LIFECYCLE.md](VERIFICATION-SEAT-LIFECYCLE.md)、[VERIFICATION-M1-8.md](VERIFICATION-M1-8.md) 与 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
 - [x] **P1 任务 3：** 工作项依赖编辑与角色-能力目录维护的 owner 界面 —— 新增 owner 命令 `workItem.dependencies`、事件 `workItem.dependenciesUpdated` 与诊断标题；仅未开始执行（无 Run）的待依赖、待分派或执行前门禁工作项可调整依赖，保存时校验字段、数量、唯一性、存在性与自依赖，并对整个依赖图做环检测（`dependency_cycle` → HTTP 409），随后重新计算 `open/dependency`、`ready/assignment` 或 `waiting_human/gate` 并清空分派/评审席位；角色目录沿用 `project.update` 的安全校验，在设置-策略页新增角色与能力目录卡片，支持增删角色、编辑能力、保留名称/重复/数量校验与直接引用提示；工作项详情页新增依赖编辑、候选选择与移除。`pnpm test` 207 项通过（新增领域、CoreService 与 HTTP 映射测试），真实 DSH 原型对齐 40/40（新增 7 项角色/依赖 UI 检查，0 pageerror、0 console error），M1-8 回归 8 个场景 169 项通过。限制：依赖编辑仅限尚未开始执行的工作项，无拖拽/批量编辑；被席位、约束或未完成工作项直接引用的角色不能移除，需先处理引用；未创建新 Release，生产 profile 未改动。证据见 [VERIFICATION-OWNER-UI.md](VERIFICATION-OWNER-UI.md) 与 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)。
 - [x] **P1 任务 4：** SLA 二次升级——活动/等待审批会话催办后的升级路径 —— 策略新增 `sla.escalationMs`（默认 120 秒，范围 1 秒–24 小时；旧快照与未更新策略回退默认值）。首次 `run.sla`/`review.sla` 检查仍在会话空闲时按 `no_report`/`no_verdict` 失败；会话运行或等待审批时只催办一次并记录 `slaNudgedAt`，Actor 持久化安排 `run.sla.escalation`/`review.sla.escalation`。二次检查若会话已空闲则按原超时路径失败；仍活动/等待审批（或无法确认状态）时记录 `slaEscalatedAt`，打开 owner 收件箱 `sla_escalated` 异常（`continue` 继续等待 / `cancel` 取消工作项），不判失败、不取消、不重投、不重复催办。owner 选择继续等待会清除升级标记并保持运行；选择取消结束工作项与运行；运行正常汇报/评审完成后自动关闭该异常。设置-策略页新增“催办后升级”字段，收件箱显示“SLA 升级”与“继续等待/取消工作项”，Webhook 与诊断使用同一标签。`pnpm test` 212 项通过，M1-8 9 个场景 175 项通过（新增 `sla-escalation` 6 项：真实 DSH 运行会话首次催办、持久二次检查、owner 升级、继续等待与取消，0 重复投递），原型对齐 41/41（新增策略页 SLA 延迟字段检查），M3-4 升级/回滚回归 29/29。限制：二次升级只发生一次，owner 选择继续等待后不再重复提醒；策略变更只影响之后发生的催办与升级；会话状态读取失败的首次检查不催办也不判失败。未创建新 Release，生产 profile 未改动。证据见 [VERIFICATION-SLA-ESCALATION.md](VERIFICATION-SLA-ESCALATION.md)。
-- [ ] **P1 任务 5：** claim 分派模式。
+- [x] **P1 任务 5：** claim 分派模式 —— `policy.assignment.mode` 支持 `auto`/`manual`/`claim`，并新增 `assignment.claimTimeoutMs`（默认 120 秒，1 秒–24 小时；旧快照回退默认值）。新增 agent-only `workItem.claim` 命令与 `workItem.claimed` 事件，`matrix_work` 工具新增 `action=list`（claim 模式返回该席位可领取的就绪工作项）与 `action=claim`（`workItemId`）。领取校验绑定席位、角色/能力、席位容量、项目并发、项目暂停、隔离与换新要求；领取创建执行 Run 与领取租约，`claim.expire` 持久定时器在未开始且会话空闲/未投递时释放回 `ready`，取消 Run、清理席位当前工作项并释放容量；活动或等待审批会话不被打断，之后沿用正常 SLA。设置-策略页新增“分派方式”与“领取超时”，工作台待安排项和运行显示领取模式/租约，诊断与节点使用领取事件/定时器标签。`pnpm test` 215 项通过；真实 DSH M1-8 9 个场景 175 项、原型对齐 43/43（新增分派模式/领取超时与领取模式工作台提示检查）、M3-4 升级/回滚回归 29/29。限制：claim 是拉取模式，席位会话需自行调用 `matrix_work`（当前不自动唤醒空闲会话）；租约只释放未开始且会话空闲或未投递的 Run，活动/等待审批会话不释放；每个领取 Run 一个租约，策略变更只影响之后创建的领取。未创建新 Release，生产 profile 未改动。证据见 [VERIFICATION-CLAIM.md](VERIFICATION-CLAIM.md)。
 - [ ] **P1 任务 6：** 会话策略补齐——`autoCreateSeats` 真实 DSH、显式阶段、新会话标题/预设与失败清理。
 - [ ] **P1 任务 7：** “全部项目”工作台补齐——默认范围、工作项分页与引擎/席位/今日指标。
 - [ ] **P1 任务 8：** 工作台自动引擎持久化小时统计。
@@ -110,11 +110,11 @@
 - [ ] **P2 任务 15：** 真实 DSH 验证补齐——自动席位、约束负向、预算唤醒/高水位、工具路由与 `restart-required`。
 - [ ] **发布任务 16：** 发布新 Release 并更新生产 profile（需 owner 明确授权；当前仍未创建新 Release、未改动生产 profile）。
 
-任务 1–4 完成后，插件面板旧目标仍为 40/40 完成；新目标为 4/16 完成，剩余 12 项保持待办。旧目标的历史说明文字无法通过当前生产插件 API 改写，后续以新目标和 Timeline 为准。
+任务 1–5 完成后，插件面板旧目标仍为 40/40 完成；新目标为 5/16 完成，剩余 11 项保持待办。旧目标的历史说明文字无法通过当前生产插件 API 改写，后续以新目标和 Timeline 为准。
 
 ## 对应关系
 
 - 插件面板里的开发目标与任务使用同一份清单；首版已发布为 v0.1.0/v0.1.1，M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1、M2-2、M2-3、M2-4、M2-5、M2-6 与 M2-7、M3-1、M3-2、M3-3、M3-4、M3-5、M3-6 已在仓库 `main` 完成但尚未发布为新的 Release；M2 策略与体验阶段已全部完成，M3 规模与生产化阶段已全部完成（M3-6 发布/回滚演练与 GitHub 更新链路回归完成；未创建新 Release）。
-- 后续补齐目标“完整方案未达标项补齐”在插件面板和 Timeline 同步跟踪；任务 1（协调者自动拆解）、任务 2（席位生命周期）、任务 3（工作项依赖编辑与角色-能力目录维护）与任务 4（SLA 二次升级）已完成，任务 5–15 与发布任务 16 待办。
+- 后续补齐目标“完整方案未达标项补齐”在插件面板和 Timeline 同步跟踪；任务 1（协调者自动拆解）、任务 2（席位生命周期）、任务 3（工作项依赖编辑与角色-能力目录维护）、任务 4（SLA 二次升级）与任务 5（claim 分派模式）已完成，任务 6–15 与发布任务 16 待办。
 - DSH 的长期目标与 Timeline 按里程碑跟踪同一批工作；任何任务完成时，需要同步更新插件数据、Timeline 和本文档。
 - 设计依据：`架构设计文档-会话矩阵插件.md` 与 `会话矩阵插件-完整方案.md`（本地设计文档，不包含在本代码仓库中）。

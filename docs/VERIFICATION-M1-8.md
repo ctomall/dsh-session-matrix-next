@@ -1,6 +1,6 @@
 # M1-8 脚本化模型端到端与崩溃恢复验证记录
 
-验证时间：2027-01-01（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-01T13:27:31Z`。<br>
+验证时间：2027-01-02（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-02T01:56:31Z`。<br>
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项；后续补齐目标又新增 `seat-lifecycle`、`orphan-cleanup` 与 `sla-escalation` 场景，验证席位创建/解绑时的矩阵工具生命周期、启动时孤儿会话归档，以及活动会话首次催办后的二次检查与 owner 升级路径。
 
@@ -18,10 +18,10 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 
 ## 自动化与端到端结果
 
-- `pnpm test`：**212 项通过**，0 失败。
+- `pnpm test`：**215 项通过**，0 失败。
 - `pnpm run check`：通过（含 `tests-e2e/m1-8/run.mjs`、`model-server.mjs` 与探针的 `node --check`）。
 - `node tests-e2e/m1-8/run.mjs`：**9 个场景全部通过，共 175 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
-- 本轮（P1 任务 4，SLA 二次升级）在改动后运行 M1-8，新增 `sla-escalation` 6 项，完整结果为 9 个场景 175 项；本轮的 `pnpm test` 为 212 项通过。
+- 本轮（P1 任务 5，claim 分派模式）在改动后运行 M1-8；本轮未新增真实 DSH 场景，结果保持 9 个场景 175 项。claim 的 Agent 工具/命令与租约释放由单测覆盖，策略字段与领取模式提示由原型对齐脚本覆盖；本轮的 `pnpm test` 为 215 项通过。
 - 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。`seat-lifecycle` 与 `orphan-cleanup` 分别断言矩阵工具安装/注销、会话跨项目绑定与归档、创建日志清理和已解绑席位记录保留；`sla-escalation` 断言首次催办、持久二次检查、owner 升级、无重复投递与继续/取消决定。
 
 ### 场景结果总览
@@ -138,7 +138,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 ## 自动化与本地检查
 
 ```text
-pnpm test                    # 212 项通过，0 失败
+pnpm test                    # 215 项通过，0 失败
 pnpm run check               # 通过（含 e2e 脚本语法检查）
 node tests-e2e/m1-8/run.mjs  # 9 个场景全部通过，175 项断言
 git diff --check             # 通过

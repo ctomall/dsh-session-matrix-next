@@ -69,6 +69,10 @@ function makeCore(bindings = new Map()) {
       calls.push({ method: 'list', sessionId })
       return { seat: { id: 'seat_1', label: 'Executor', roles: ['backend'] }, runs: [] }
     },
+    async agentWorkClaim(sessionId, workItemId) {
+      calls.push({ method: 'claim', sessionId, workItemId })
+      return { claimed: true, workItemId, runId: 'run_claim' }
+    },
     async agentWorkRead(sessionId, runId) {
       calls.push({ method: 'read', sessionId, runId })
       return { seat: { id: 'seat_1' }, workOrder: { runId }, run: { id: runId } }
@@ -133,7 +137,8 @@ test('SeatToolManager installs work, review and plan tools only on bound agents 
   assert.equal(tool.host, 'independent')
   assert.equal(tool.name, 'matrix_work')
   assert.deepEqual(tool.parameters.required, ['action'])
-  assert.deepEqual(tool.parameters.properties.action.enum, ['list', 'read', 'report'])
+  assert.deepEqual(tool.parameters.properties.action.enum, ['list', 'claim', 'read', 'report'])
+  assert.equal(tool.parameters.properties.workItemId.type, 'string')
   assert.equal(tool.parameters.additionalProperties, false)
   assert.equal(tool.parameters.properties.artifacts.items.additionalProperties, false)
   assert.deepEqual(tool.parameters.properties.checks.items.properties.status.enum, ['pass', 'fail', 'skipped'])
@@ -144,6 +149,13 @@ test('SeatToolManager installs work, review and plan tools only on bound agents 
   assert.equal(list.action, 'list')
   assert.equal(core.calls.at(-1).method, 'list')
   assert.equal(core.calls.at(-1).sessionId, 'session_1')
+
+  const claim = await tool.execute({ action: 'claim', workItemId: 'item_1' }, { agent: { id: 'session_1' } })
+  assert.equal(claim.ok, true)
+  assert.equal(claim.action, 'claim')
+  assert.equal(claim.claimed, true)
+  assert.equal(claim.runId, 'run_claim')
+  assert.deepEqual(core.calls.at(-1), { method: 'claim', sessionId: 'session_1', workItemId: 'item_1' })
 
   const read = await tool.execute({ action: 'read', runId: 'run_1' }, { agent: { id: 'session_1' } })
   assert.equal(read.workOrder.runId, 'run_1')

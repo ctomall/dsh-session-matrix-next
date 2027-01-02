@@ -1056,6 +1056,45 @@ async function main() {
       roles: restoredRoleCatalog.map(role => role.id),
     })
 
+    const assignmentSelect = page.locator('.smn-policy select[aria-label="分派模式"]')
+    const assignmentOptions = await assignmentSelect.locator('option').allTextContents()
+    const claimTimeoutSec = await page.locator('.smn-policy input[aria-label="领取超时"]').inputValue()
+    check('设置-策略页显示自动/手动/领取分派模式与领取超时', assignmentOptions.includes('自动分派')
+      && assignmentOptions.includes('手动分派')
+      && assignmentOptions.includes('领取模式（claim）')
+      && claimTimeoutSec === '120', { assignmentOptions, claimTimeoutSec })
+    await assignmentSelect.selectOption('claim')
+    await page.locator('.smn-policy').getByRole('button', { name: '保存策略', exact: true }).click()
+    const claimModePolicy = await waitFor('切换 claim 分派模式', async () => {
+      const current = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+      return current.snapshot?.policy?.assignment?.mode === 'claim' ? current : null
+    }, 30000, 300)
+    await page.getByRole('tab', { name: '工作台', exact: true }).click()
+    await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
+    await page.getByRole('tab', { name: /待安排/ }).click()
+    await page.waitForFunction(() => (
+      Array.from(document.querySelectorAll('.smn-wb-item-side .smn-wb-hint'))
+        .some(node => node.textContent?.includes('领取模式：等待席位领取'))
+    ), null, { timeout: 30000 })
+    const claimHintVisible = await page.locator('.smn-wb-item-side .smn-wb-hint')
+      .filter({ hasText: '领取模式：等待席位领取' }).count() >= 1
+    await page.getByRole('tab', { name: '设置', exact: true }).click()
+    await page.locator('.smn-settings-nav-item').filter({ hasText: '策略与自动化' }).click()
+    await page.waitForSelector('.smn-policy select[aria-label="分派模式"]', { timeout: 30000 })
+    await page.locator('.smn-policy select[aria-label="分派模式"]').selectOption('manual')
+    await page.locator('.smn-policy').getByRole('button', { name: '保存策略', exact: true }).click()
+    const manualRestored = await waitFor('恢复手动分派', async () => {
+      const current = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+      return current.snapshot?.policy?.assignment?.mode === 'manual' ? current : null
+    }, 30000, 300)
+    check('领取模式可保存并在工作台提示，随后可恢复手动分派', claimModePolicy.snapshot?.policy?.assignment?.mode === 'claim'
+      && claimHintVisible
+      && manualRestored.snapshot?.policy?.assignment?.mode === 'manual', {
+      claimMode: claimModePolicy.snapshot?.policy?.assignment?.mode,
+      claimHintVisible,
+      restoredMode: manualRestored.snapshot?.policy?.assignment?.mode,
+    })
+
     await page.getByRole('tab', { name: '目标', exact: true }).click()
     await page.waitForSelector('.smn-v3-goal-list, .smn-v3-flow', { timeout: 30000 })
     await page.waitForFunction(title => (
