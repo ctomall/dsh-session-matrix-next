@@ -61,4 +61,4 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。
 - 工具路由验证两个项目各自完成真实会话工具调用与绑定映射；未构造“在一个会话中显式尝试读取另一个项目 runId”的负向调用；该跨项目访问拒绝由 `tests/agent-tools.test.mjs` 与既有会话目录规则覆盖。
 - `restart-required` 通过关闭隔离 profile 的 `hmr` 插件触发（真实 DSH 插件管理器的 `no-hmr` 分支），不是修改包结构或模拟插件管理器返回值；公开 Release 升级仍验证 `applied` 分支。M3-6 的临时候选 commit 只存在于远端临时分支并已删除，不是可安装版本。
 - M3-6 依赖 GitHub 网络与真实公开 Release 基线 v0.1.0/v0.1.1；候选版本使用本地清单与临时分支，未来版本提升需同步更新脚本预期。
-- 未创建新 Release，公开 Release 仍为 v0.1.0/v0.1.1；未改动生产 profile；未修改 DSH 会话文件或插件业务代码。
+- 任务 15 完成时公开 Release 为 v0.1.0/v0.1.1、生产 profile 仍为 v0.1.1；随后任务 16（已获 owner 明确授权）发布 **v0.2.0** 并更新生产 profile，见 [VERIFICATION-RELEASE-V0.2.0.md](VERIFICATION-RELEASE-V0.2.0.md)。任务 15 本身未修改 DSH 会话文件或插件业务代码。
