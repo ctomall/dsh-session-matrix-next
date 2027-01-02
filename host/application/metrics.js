@@ -39,6 +39,8 @@ export function buildMetrics(aggregate, {
   runtime = null,
   logs = null,
   notifications = null,
+  globalRateLimit = null,
+  persistence = null,
 } = {}) {
   const snapshot = aggregate?.snapshot ?? {}
   const nowMs = Number.isFinite(Date.parse(now)) ? Date.parse(now) : Date.now()
@@ -224,5 +226,21 @@ export function buildMetrics(aggregate, {
     },
     logs: logs ?? { buffered: 0, byLevel: {} },
     notifications: notifications ?? { enabled: false, configured: false, channel: null, queued: 0, delivered: 0, failed: 0, dropped: 0 },
+    globalRateLimit: globalRateLimit ?? {
+      enabled: false,
+      windowMs: null,
+      max: 0,
+      used: 0,
+      remaining: null,
+      resetAt: null,
+      allowed: 0,
+      rejected: 0,
+      lastRejectedAt: null,
+      lastRejectedReason: null,
+    },
+    persistence: persistence ?? {
+      project: { restored: false, loadedAt: null, lastSavedAt: null, lastError: null },
+      global: null,
+    },
   }
 }

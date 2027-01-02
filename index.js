@@ -9,9 +9,16 @@ import { SeatToolManager } from './host/application/agent-tools.js'
 import { BudgetManager } from './host/application/budget-manager.js'
 import { RetentionWorker } from './host/application/retention-worker.js'
 import { SessionRotationWorker } from './host/application/session-rotation-worker.js'
-import { createStructuredLogger, createFileLogSink } from './host/infra/structured-log.js'
+import { MetricsWorker } from './host/application/metrics-worker.js'
+import { GlobalRateLimiter, normalizeGlobalRateLimit } from './host/application/global-rate-limit.js'
+import { createStructuredLogger, createFileLogSink, readLogRotationConfig } from './host/infra/structured-log.js'
 import { join } from 'node:path'
-import { NotificationDispatcher, readNotificationConfig } from './host/application/notifications.js'
+import {
+  ImNotificationDispatcher,
+  NotificationDispatcher,
+  NotificationRouter,
+  readNotificationConfig,
+} from './host/application/notifications.js'
 
 export const name = 'session-matrix-next'
 export const inject = ['webServer', 'storageDomain', 'sessionController']
@@ -35,7 +42,15 @@ function readRuntimeLimits() {
   const maxPendingCommands = queueRaw === '0' ? 0 : envPositiveInteger('SMN_COMMAND_QUEUE_LIMIT', 64)
   const maxProjects = envPositiveInteger('SMN_MAX_PROJECTS', DEFAULT_MAX_PROJECTS)
   const retentionIntervalMs = envPositiveInteger('SMN_RETENTION_INTERVAL_MS', 60_000)
-  return { commandRateLimit, maxPendingCommands, maxProjects, retentionIntervalMs }
+  const metricsIntervalMs = envPositiveInteger('SMN_METRICS_INTERVAL_MS', 15_000)
+  const globalRateRaw = process.env.SMN_GLOBAL_RATE_MAX
+  const globalRateLimit = globalRateRaw === '0'
+    ? null
+    : normalizeGlobalRateLimit({
+        windowMs: envPositiveInteger('SMN_GLOBAL_RATE_WINDOW_MS', 60_000),
+        max: envPositiveInteger('SMN_GLOBAL_RATE_MAX', 1200),
+      })
+  return { commandRateLimit, maxPendingCommands, maxProjects, retentionIntervalMs, metricsIntervalMs, globalRateLimit }
 }
 
 function resolveStructuredLogFile(ctx) {
@@ -63,27 +78,50 @@ async function listAgentPresets(ctx) {
 
 export async function apply(ctx) {
   const logger = ctx.logger ?? console
-  const fileSink = createFileLogSink(resolveStructuredLogFile(ctx))
+  const logRotation = readLogRotationConfig(process.env)
+  const fileSink = createFileLogSink(resolveStructuredLogFile(ctx), logRotation)
   const sink = {
     debug: line => { fileSink?.write(line); try { logger?.debug?.(line) } catch {} },
     info: line => { fileSink?.write(line); try { logger?.info?.(line) } catch {} },
     warn: line => { fileSink?.write(line); try { logger?.warn?.(line) } catch {} },
     error: line => { fileSink?.write(line); try { logger?.error?.(line) } catch {} },
+    stats: () => fileSink?.stats() ?? null,
   }
   const structuredLogger = createStructuredLogger({ sink })
   const notificationConfig = readNotificationConfig(process.env)
-  const notifications = new NotificationDispatcher({
-    url: notificationConfig.url,
+  // Resolve the optional DSH IM service lazily: another bundle may register it
+  // after this plugin is applied.
+  const resolveIm = typeof ctx.get === 'function'
+    ? () => {
+        try {
+          return ctx.get('im') ?? null
+        } catch {
+          return null
+        }
+      }
+    : null
+  const notificationOptions = {
     timeoutMs: notificationConfig.timeoutMs,
     maxQueue: notificationConfig.maxQueue,
+    maxAttempts: notificationConfig.maxAttempts,
+    retryBaseMs: notificationConfig.retryBaseMs,
+    retryMaxMs: notificationConfig.retryMaxMs,
     structuredLogger,
     clock: () => new Date().toISOString(),
+  }
+  const notifications = new NotificationRouter({
+    dispatchers: [
+      new NotificationDispatcher({ url: notificationConfig.url, ...notificationOptions }),
+      new ImNotificationDispatcher({ resolveIm, chat: notificationConfig.imChat, ...notificationOptions }),
+    ],
   })
   const limits = readRuntimeLimits()
+  const globalRateLimiter = limits.globalRateLimit === null ? null : new GlobalRateLimiter(limits.globalRateLimit)
   const store = new StateStore(ctx)
   let hub = null
   let http = null
   let tools = null
+  let metricsWorker = null
   const runtimeWorkers = new Map()
   let workersEnabled = false
   function startRuntimeWorkers(runtime) {
@@ -135,6 +173,7 @@ export async function apply(ctx) {
       notifications,
       commandRateLimit: limits.commandRateLimit,
       maxPendingCommands: limits.maxPendingCommands,
+      globalRateLimiter,
       pluginVersion: CURRENT_VERSION,
       maxProjects: limits.maxProjects,
       listAgentPresets: () => listAgentPresets(ctx),
@@ -143,6 +182,13 @@ export async function apply(ctx) {
       },
     })
     await hub.open()
+    metricsWorker = new MetricsWorker({
+      hub,
+      intervalMs: limits.metricsIntervalMs,
+      logger,
+      structuredLogger,
+    })
+    metricsWorker.start()
     const upgrader = new UpdateManager({
       getPluginManager: () => ctx.get('pluginManager'),
       currentVersion: CURRENT_VERSION,
@@ -163,18 +209,20 @@ export async function apply(ctx) {
     for (const runtime of hub.runtimes.values()) startRuntimeWorkers(runtime)
     ctx.effect(() => async () => {
       await tools?.stop().catch(() => {})
+      await metricsWorker?.stop().catch(() => {})
       await stopRuntimeWorkers().catch(() => {})
-      notifications.close()
       http?.dispose()
       await hub?.close().catch(() => {})
+      notifications.close()
       await store.close().catch(() => {})
     }, 'session-matrix-next: host resources')
   } catch (error) {
-    notifications.close()
     await tools?.stop().catch(() => {})
+    await metricsWorker?.stop().catch(() => {})
     await stopRuntimeWorkers().catch(() => {})
     http?.dispose()
     await hub?.close().catch(() => {})
+    notifications.close()
     await store.close().catch(() => {})
     throw error
   }

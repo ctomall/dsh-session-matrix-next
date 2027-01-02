@@ -20,6 +20,11 @@ import {
   parseAggregateItemScope,
 } from './workbench-view.js'
 import { planAutoSeatCreation, sessionPolicyOf } from '../domain/model.js'
+import {
+  GLOBAL_OBSERVABILITY_KEY,
+  buildGlobalObservabilityRecord,
+  parseGlobalObservabilityRecord,
+} from './metrics-persistence.js'
 
 export const PROJECT_REGISTRY_FORMAT = 'smn-project-registry/1'
 export const SESSION_DIRECTORY_FORMAT = 'smn-session-directory/1'
@@ -224,6 +229,7 @@ export class ProjectHub {
     notifications = null,
     commandRateLimit = { windowMs: 60_000, max: 600 },
     maxPendingCommands = 64,
+    globalRateLimiter = null,
     pluginVersion = null,
     maxProjects = DEFAULT_MAX_PROJECTS,
     onRuntimeOpened = null,
@@ -260,6 +266,7 @@ export class ProjectHub {
     this.notifications = notifications
     this.commandRateLimit = commandRateLimit
     this.maxPendingCommands = maxPendingCommands
+    this.globalRateLimiter = globalRateLimiter
     this.pluginVersion = pluginVersion
     this.maxProjects = maxProjects
     this.onRuntimeOpened = onRuntimeOpened
@@ -277,6 +284,8 @@ export class ProjectHub {
     this.provisioning = new Set()
     this.autoRotating = new Set()
     this.seatChangeListeners = new Set()
+    this.metricsQueue = Promise.resolve()
+    this.globalMetricsPersistence = { restored: false, loadedAt: null, lastSavedAt: null, lastError: null }
   }
 
   async open() {
@@ -299,6 +308,7 @@ export class ProjectHub {
       }),
     }
     try {
+      await this.loadGlobalMetricsPersistence()
       const registry = await this.readOrCreateRegistry()
       this.registry = registry.registry
       for (const entry of this.registry.projects) {
@@ -318,6 +328,7 @@ export class ProjectHub {
 
   async close() {
     this.started = false
+    try { await this.persistMetrics({ trigger: 'close' }) } catch {}
     for (const runtime of this.runtimes.values()) {
       try { runtime.unsubscribeSeatChange?.() } catch {}
       try { await runtime.core.close() } catch {}
@@ -329,6 +340,83 @@ export class ProjectHub {
     this.storage = null
     this.sharedDomain = null
     if (handle !== null) await handle.close()
+  }
+
+  async loadGlobalMetricsPersistence() {
+    const loadedAt = this.clock()
+    this.globalMetricsPersistence = { restored: false, loadedAt, lastSavedAt: null, lastError: null }
+    try {
+      const raw = await this.storage.read(GLOBAL_OBSERVABILITY_KEY)
+      const record = parseGlobalObservabilityRecord(raw)
+      if (record === null) return
+      this.structuredLogger?.restoreStats?.(record.logs)
+      this.notifications?.restoreStats?.(record.notifications)
+      this.globalRateLimiter?.restoreStats?.(record.globalRateLimit)
+      this.globalMetricsPersistence = {
+        restored: true,
+        loadedAt,
+        lastSavedAt: record.savedAt,
+        lastError: null,
+      }
+    } catch {
+      this.globalMetricsPersistence = { restored: false, loadedAt, lastSavedAt: null, lastError: 'read_failed' }
+    }
+  }
+
+  metricsPersistenceSummary() {
+    return {
+      project: null,
+      global: { ...this.globalMetricsPersistence },
+    }
+  }
+
+  /**
+   * Flush cumulative runtime counters (per project) and shared logger,
+   * notification and global-rate-limit counters to auxiliary observability
+   * keys. Writes are serialized so a periodic flush cannot overwrite newer
+   * data with an older snapshot. Failures are captured for diagnostics and
+   * never interrupt project commands.
+   */
+  async persistMetrics({ trigger = 'manual' } = {}) {
+    const task = this.metricsQueue.then(async () => {
+      if (this.storage === null) {
+        return { saved: false, reason: 'not_open', trigger, savedAt: null, projects: [] }
+      }
+      const savedAt = this.clock()
+      const projects = []
+      for (const runtime of [...this.runtimes.values()]) {
+        let result
+        try {
+          result = await runtime.core.persistMetrics({ savedAt })
+        } catch {
+          result = { saved: false, reason: 'persist_failed', savedAt: null }
+        }
+        projects.push({ projectId: runtime.projectId, ...result })
+      }
+      const record = buildGlobalObservabilityRecord({
+        savedAt,
+        logs: this.structuredLogger?.stats?.() ?? null,
+        notifications: this.notifications?.stats?.() ?? null,
+        globalRateLimit: this.globalRateLimiter?.stats?.() ?? null,
+      })
+      try {
+        await this.storage.write(GLOBAL_OBSERVABILITY_KEY, structuredClone(record))
+        this.globalMetricsPersistence = {
+          ...this.globalMetricsPersistence,
+          lastSavedAt: savedAt,
+          lastError: null,
+        }
+        return { saved: true, trigger, savedAt, projects }
+      } catch {
+        this.globalMetricsPersistence = {
+          ...this.globalMetricsPersistence,
+          lastError: 'write_failed',
+        }
+        return { saved: false, reason: 'write_failed', trigger, savedAt: null, projects }
+      }
+    })
+    this.metricsQueue = task.catch(() => {})
+    return task
   }
 
   async readOrCreateRegistry() {
@@ -407,6 +495,7 @@ export class ProjectHub {
       notifications: this.notifications,
       commandRateLimit: this.commandRateLimit,
       maxPendingCommands: this.maxPendingCommands,
+      globalRateLimiter: this.globalRateLimiter,
       pluginVersion: this.pluginVersion,
     })
     await core.open()
@@ -1228,6 +1317,15 @@ export class ProjectHub {
     const diagnostics = await runtime.core.diagnostics(rest)
     return {
       ...diagnostics,
+      metrics: diagnostics.metrics === undefined || diagnostics.metrics === null
+        ? diagnostics.metrics
+        : {
+            ...diagnostics.metrics,
+            persistence: {
+              project: diagnostics.metrics.persistence?.project ?? null,
+              global: { ...this.globalMetricsPersistence },
+            },
+          },
       hub: {
         projectId: runtime.projectId,
         projectCount: this.registry.projects.length,

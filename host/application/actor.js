@@ -558,6 +558,7 @@ export class ProjectActor {
     clock = () => new Date().toISOString(),
     maxPendingCommands = 0,
     commandRateLimit = null,
+    globalRateLimiter = null,
     notifier = null,
     structuredLogger = null,
   }) {
@@ -570,6 +571,7 @@ export class ProjectActor {
     this.queue = Promise.resolve()
     this.maxPendingCommands = normalizePositiveInteger(maxPendingCommands, 0)
     this.commandRateLimit = normalizeRateLimit(commandRateLimit)
+    this.globalRateLimiter = globalRateLimiter
     this.commandTimestamps = []
     this.notifier = notifier
     this.structuredLogger = structuredLogger
@@ -604,7 +606,7 @@ export class ProjectActor {
     return this.store.current()
   }
 
-  admissionError(kind) {
+  admissionError(kind, command = null) {
     if (this.maxPendingCommands > 0 && this.runtime.queueDepth >= this.maxPendingCommands) {
       return new CommandError('rate_limited', '项目命令队列暂时已满，请稍后重试。', {
         reason: 'queue_full',
@@ -615,6 +617,25 @@ export class ProjectActor {
       })
     }
     if (kind !== 'command' && kind !== 'maintenance') return null
+    // Internal outbox/timer/budget bookkeeping bypasses the owner/agent global
+    // limiter; their own idle/persistent timers and per-project queue still
+    // bound them.
+    const actorKind = command?.actor?.kind ?? null
+    const limitedActor = kind === 'maintenance' || actorKind === 'owner' || actorKind === 'agent'
+    if (limitedActor && this.globalRateLimiter !== null && typeof this.globalRateLimiter.consume === 'function') {
+      const global = this.globalRateLimiter.consume()
+      if (global !== null && global !== undefined && global.allowed === false) {
+        const retryAfterMs = Math.max(1, Number(global.retryAfterMs) || 1)
+        return new CommandError('rate_limited', '全局命令提交过于频繁，请稍后重试。', {
+          reason: 'global_rate',
+          scope: 'global',
+          kind,
+          windowMs: global.windowMs ?? null,
+          max: global.max ?? null,
+          retryAfterMs,
+        })
+      }
+    }
     if (this.commandRateLimit === null) return null
     const now = Date.now()
     const cutoff = now - this.commandRateLimit.windowMs
@@ -725,7 +746,7 @@ export class ProjectActor {
   }
 
   submit(command) {
-    const rejection = this.admissionError('command')
+    const rejection = this.admissionError('command', command)
     if (rejection !== null) {
       try { this.logRejected('command', command, rejection) } catch {}
       return Promise.reject(rejection)
@@ -750,7 +771,7 @@ export class ProjectActor {
    * expectedRevision is checked after the queue turn begins.
    */
   maintain(command) {
-    const rejection = this.admissionError('maintenance')
+    const rejection = this.admissionError('maintenance', command)
     if (rejection !== null) {
       try { this.logRejected('maintenance', command, rejection) } catch {}
       return Promise.reject(rejection)
@@ -796,6 +817,50 @@ export class ProjectActor {
         maxMs: count === 0 ? null : durations[count - 1],
       },
     }
+  }
+
+  exportRuntimeMetrics() {
+    return {
+      processed: this.runtime.processed,
+      failed: this.runtime.failed,
+      maxQueueDepth: this.runtime.maxQueueDepth,
+      durations: this.runtime.durations.slice(-200),
+      lastCommandAt: this.runtime.lastCommandAt,
+      lastError: this.runtime.lastError,
+    }
+  }
+
+  /**
+   * Seed cumulative runtime counters restored from persisted observability
+   * metadata. Current queue depth is always a live value and starts at zero.
+   */
+  restoreRuntimeMetrics(saved) {
+    if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return false
+    let restored = false
+    for (const field of ['processed', 'failed', 'maxQueueDepth']) {
+      if (Number.isSafeInteger(saved[field]) && saved[field] >= 0) {
+        this.runtime[field] += saved[field]
+        restored = true
+      }
+    }
+    if (Array.isArray(saved.durations)) {
+      const durations = saved.durations
+        .filter(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)
+        .slice(-200)
+      if (durations.length > 0) {
+        this.runtime.durations = [...this.runtime.durations, ...durations].slice(-200)
+        restored = true
+      }
+    }
+    if (typeof saved.lastCommandAt === 'string') {
+      this.runtime.lastCommandAt = saved.lastCommandAt
+      restored = true
+    }
+    if (typeof saved.lastError === 'string' || saved.lastError === null) {
+      this.runtime.lastError = saved.lastError
+      restored = true
+    }
+    return restored
   }
 
   async handleMaintenance(command) {

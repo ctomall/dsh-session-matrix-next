@@ -56,11 +56,11 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64；Playwright Chrom
 
 ## 边界
 
-- 指标按请求从快照与运行时计数派生，不持久化；Actor 队列/耗时、日志缓冲与通知统计在插件重启后归零；工作项年龄以 `updatedAt` 计算。
-- 限流按单个项目 Actor 实例的实时窗口计数（包含内部 timer/outbox/budget 命令），不跨重启持久化，不是多进程/多 Host 全局限流；“降级”指过载时拒绝写入（429）而保留读取，未实现存储故障熔断或只读副本。
+- 指标按请求从快照与运行时计数派生，不持久化；Actor 队列/耗时、日志缓冲与通知统计在插件重启后归零；工作项年龄以 `updatedAt` 计算。（任务 13 已补齐：项目 Actor 计数与全局日志/通知/全局限流累计计数写入 `observability/*` 辅助键并在重启时恢复；最近日志缓冲、当前队列深度与限流窗口仍不持久化。）
+- 限流按单个项目 Actor 实例的实时窗口计数（包含内部 timer/outbox/budget 命令），不跨重启持久化，不是多进程/多 Host 全局限流；“降级”指过载时拒绝写入（429）而保留读取，未实现存储故障熔断或只读副本。（任务 13 已新增 Host 内跨项目共享的全局限流窗口与 1200/60 秒默认值；窗口仍不持久化、不跨多 Host，内部 timer/outbox/budget 命令与旧版状态写入不在全局额度内。）
 - 队列上限/速率默认值 64/600 每 60 秒适用于单用户正常操作；脚本或高温窗口可通过环境变量调高或将其设为 0 关闭。
-- 结构化日志文件为 append-only JSON 行，**M3-3 未实现自动轮转/压缩**；运维需按磁盘策略轮转。写入为同步追加，日志量很大时会占用事件循环；敏感键过滤是字段名黑名单，调用方仍不得传入新的敏感字段名。
-- 通知仅实现通用 webhook（可用于 IM 机器人/桌面通知网关），未直接对接具体 IM 平台签名格式或 DSH 桌面通知 API；仅 `exception.opened` 触发，失败不重试、队列满即丢弃，收件箱仍是事实入口。
+- 结构化日志文件为 append-only JSON 行，**M3-3 未实现自动轮转/压缩**；运维需按磁盘策略轮转。写入为同步追加，日志量很大时会占用事件循环；敏感键过滤是字段名黑名单，调用方仍不得传入新的敏感字段名。（任务 13 已实现按大小轮转，默认单文件 5 MiB、共 5 个文件，仍不压缩。2027-01-02 注：M3-3 当时的历史 e2e 脚本未随仓库保留，当前仅有本记录与截图；任务 13 的新增验证见 VERIFICATION-OBSERVABILITY.md。）
+- 通知仅实现通用 webhook（可用于 IM 机器人/桌面通知网关），未直接对接具体 IM 平台签名格式或 DSH 桌面通知 API；仅 `exception.opened` 触发，失败不重试、队列满即丢弃，收件箱仍是事实入口。（任务 13 已加入 webhook 指数退避重试、可选 DSH IM 通道（`SMN_NOTIFY_IM_CHAT`）与浏览器桌面通知开关；仍只在 `exception.opened` 触发，收件箱仍是事实入口。）
 - 运行指标卡片是在既有设置-诊断页面内追加的只读区块，不是新页面/新导航；原型图-v6 诊断原型未包含该卡片，其余结构（3 个设置分类、5 张摘要卡、最近错误/维护操作、时间线）保持不变。
 - 未创建新 Release；最新公开 Release 仍为 v0.1.1。
 
@@ -81,3 +81,8 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64；Playwright Chrom
 - [tests/http.test.mjs](../tests/http.test.mjs)
 - [tests-e2e/m3-3/README.md](../tests-e2e/m3-3/README.md)
 - [docs/UI-MOTION.md](UI-MOTION.md)
+
+
+## 后续变更（任务 13）
+
+任务 13（2027-01-02）补齐了本记录中的可观测性/通知限制：指标累计计数通过 `observability/global` 与 `observability/project/<projectId>` 辅助键持久化并在重启时恢复（每 15 秒及关闭时刷盘）；新增 Host 内跨项目共享的 `GlobalRateLimiter`（默认 1200/60 秒，超限 429 `global_rate`）；结构化日志按大小轮转（默认 5 MiB × 5 文件）；webhook 失败按指数退避重试并统计 `retried`/`exhausted`；新增可选 DSH IM 通道（惰性解析 `ctx.get('im')` + `SMN_NOTIFY_IM_CHAT`）与诊断页浏览器桌面通知开关（10 秒轮询全部项目聚合收件箱，最小摘要）。实现、测试与限制见 [VERIFICATION-OBSERVABILITY.md](VERIFICATION-OBSERVABILITY.md)。

@@ -306,6 +306,27 @@ async function waitForCore(api) {
   }, 60000, 500)
 }
 
+// Startup reconciliation can append one timer.reconciled audit event while the
+// Owner API is already reachable. Retry the same operation id with the fresh
+// revision, matching the panel's stale-revision retry behavior.
+async function writeWithRevisionRetry(ownerApi, makeBody) {
+  let lastError = null
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const boot = await ownerApi.request('/core/bootstrap')
+    try {
+      return await ownerApi.request('/core/commands', {
+        method: 'POST',
+        body: makeBody(boot.revision),
+      })
+    } catch (error) {
+      if (error.code !== 'stale_revision') throw error
+      lastError = error
+      await sleep(150)
+    }
+  }
+  throw lastError ?? new Error('writeWithRevisionRetry exhausted')
+}
+
 function summarizeBootstrap(boot) {
   const snapshot = boot.snapshot
   const items = {}
@@ -794,19 +815,18 @@ async function main() {
   const oldAgainSummary = summarizeBootstrap(oldAgainBoot)
   checkEqual('回滚到上一版本插件后状态保持', stateOnly(oldAgainSummary), stateOnly(oldSummary))
   revision = oldAgainBoot.revision
-  const oldWrite = await api.request('/core/commands', {
-    method: 'POST',
-    body: {
-      type: 'objective.create',
-      operationId: 'm34-old-plugin-write',
-      expectedRevision: revision,
-      payload: { title: '旧版本回滚后写入', brief: '', risk: 'low' },
-    },
-  })
+  const oldWrite = await writeWithRevisionRetry(api, expectedRevision => ({
+    type: 'objective.create',
+    operationId: 'm34-old-plugin-write',
+    expectedRevision,
+    payload: { title: '旧版本回滚后写入', brief: '', risk: 'low' },
+  }))
+  const oldWriteRevision = oldWrite.revision
+  revision = oldWrite.revision
   await sleep(300)
   document = coreFile()
   stored = projectRecord(document)
-  check('回滚后的旧版本插件可写入 v2 数据', oldWrite.revision === revision + 1
+  check('回滚后的旧版本插件可写入 v2 数据', oldWriteRevision > oldAgainBoot.revision
     && stored?.schemaVersion === 2
     && Object.values(stored?.snapshot?.objectives ?? {}).some(objective => objective.title === '旧版本回滚后写入')
     && stored?.events?.at(-1)?.schemaVersion === undefined, {
@@ -853,15 +873,13 @@ async function main() {
     schemaVersion: stored?.schemaVersion,
   })
   revision = reBoot.revision
-  const newWrite = await api.request('/core/commands', {
-    method: 'POST',
-    body: {
-      type: 'objective.create',
-      operationId: 'm34-new-plugin-write',
-      expectedRevision: revision,
-      payload: { title: '升级后继续写入', brief: '', risk: 'low' },
-    },
-  })
+  const newWrite = await writeWithRevisionRetry(api, expectedRevision => ({
+    type: 'objective.create',
+    operationId: 'm34-new-plugin-write',
+    expectedRevision,
+    payload: { title: '升级后继续写入', brief: '', risk: 'low' },
+  }))
+  revision = newWrite.revision
   await sleep(300)
   document = coreFile()
   stored = projectRecord(document)

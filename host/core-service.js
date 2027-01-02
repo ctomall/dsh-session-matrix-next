@@ -31,6 +31,11 @@ import {
   buildWorkbenchView,
 } from './application/workbench-view.js'
 import { buildMetrics } from './application/metrics.js'
+import {
+  buildProjectObservabilityRecord,
+  parseProjectObservabilityRecord,
+  projectObservabilityKey,
+} from './application/metrics-persistence.js'
 
 export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
 export const CORE_TABLE_NAME = 'projects'
@@ -144,6 +149,7 @@ export class CoreService {
     notifications = null,
     commandRateLimit = { windowMs: 60_000, max: 600 },
     maxPendingCommands = 64,
+    globalRateLimiter = null,
     pluginVersion = null,
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
@@ -170,12 +176,14 @@ export class CoreService {
     this.notifications = notifications
     this.commandRateLimit = commandRateLimit
     this.maxPendingCommands = maxPendingCommands
+    this.globalRateLimiter = globalRateLimiter
     this.pluginVersion = pluginVersion
     this.storageHandle = null
     this.store = null
     this.actor = null
     this.seatChangeListeners = new Set()
     this.agentLocks = new Map()
+    this.metricsPersistence = { restored: false, loadedAt: null, lastSavedAt: null, lastError: null }
   }
 
   async open() {
@@ -198,12 +206,30 @@ export class CoreService {
         clock: this.clock,
         maxPendingCommands: this.maxPendingCommands,
         commandRateLimit: this.commandRateLimit,
+        globalRateLimiter: this.globalRateLimiter,
         notifier: this.notifications,
         structuredLogger: this.structuredLogger,
       })
       this.store = store
       this.actor = actor
       await actor.open()
+      try {
+        const rawMetrics = await handle.storage.read(projectObservabilityKey(this.projectId))
+        const restoredMetrics = parseProjectObservabilityRecord(rawMetrics, this.projectId)
+        if (restoredMetrics !== null) {
+          actor.restoreRuntimeMetrics(restoredMetrics.actor)
+          this.metricsPersistence = {
+            restored: true,
+            loadedAt: this.clock(),
+            lastSavedAt: restoredMetrics.savedAt,
+            lastError: null,
+          }
+        } else {
+          this.metricsPersistence = { restored: false, loadedAt: this.clock(), lastSavedAt: null, lastError: null }
+        }
+      } catch {
+        this.metricsPersistence = { restored: false, loadedAt: this.clock(), lastSavedAt: null, lastError: 'read_failed' }
+      }
       if (store.readOnly === null && actor.snapshot().project === null) {
         await actor.submit({
           type: 'project.create',
@@ -355,7 +381,48 @@ export class CoreService {
         runtime: this.actor.runtimeMetrics(),
         logs: this.structuredLogger?.stats?.() ?? null,
         notifications: this.notifications?.stats?.() ?? null,
+        globalRateLimit: this.globalRateLimiter?.stats?.(Date.now()) ?? null,
+        persistence: {
+          project: { ...this.metricsPersistence },
+          global: null,
+        },
       }),
+    }
+  }
+
+  metricsPersistenceSummary() {
+    return { ...this.metricsPersistence }
+  }
+
+  /**
+   * Persist cumulative runtime counters under an auxiliary observability key.
+   * Read-only aggregates are skipped; failures never affect the committed flow.
+   */
+  async persistMetrics({ savedAt } = {}) {
+    await this.requireOpen()
+    if (this.isReadOnly()) {
+      return { saved: false, reason: 'read_only', savedAt: null }
+    }
+    const at = typeof savedAt === 'string' && !Number.isNaN(Date.parse(savedAt)) ? savedAt : this.clock()
+    const record = buildProjectObservabilityRecord({
+      projectId: this.projectId,
+      savedAt: at,
+      actor: this.actor.exportRuntimeMetrics(),
+    })
+    try {
+      await this.storageHandle.storage.write(projectObservabilityKey(this.projectId), structuredClone(record))
+      this.metricsPersistence = {
+        ...this.metricsPersistence,
+        lastSavedAt: at,
+        lastError: null,
+      }
+      return { saved: true, savedAt: at }
+    } catch {
+      this.metricsPersistence = {
+        ...this.metricsPersistence,
+        lastError: 'write_failed',
+      }
+      return { saved: false, reason: 'write_failed', savedAt: null }
     }
   }
 

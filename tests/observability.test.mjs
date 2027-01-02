@@ -239,7 +239,7 @@ test('structured logger writes bounded JSON lines, strips sensitive fields and k
   assert.equal(lines.every(item => typeof item.line === 'string' && JSON.parse(item.line).ts === NOW), true)
   assert.equal(JSON.stringify(record).includes('must not leak'), false)
   assert.equal(logger.recent(10).length, 2)
-  assert.deepEqual(logger.stats(), { buffered: 2, total: 3, byLevel: { debug: 0, info: 1, warn: 1, error: 1 } })
+  assert.deepEqual(logger.stats(), { buffered: 2, total: 3, byLevel: { debug: 0, info: 1, warn: 1, error: 1 }, sink: null })
   const failure = Object.assign(new Error('secret body ' + 'z'.repeat(400)), { code: 'delivery_failed' })
   const detail = describeError(failure)
   assert.equal(detail.code, 'delivery_failed')
@@ -323,10 +323,22 @@ test('optional notifications are disabled by default, send minimal webhook summa
   assert.equal(slaEscalationNotification.summary.includes('execute_sla_escalated'), true)
   assert.deepEqual(readNotificationConfig({ SMN_NOTIFY_WEBHOOK_URL: ' http://127.0.0.1:9/hook ', SMN_NOTIFY_TIMEOUT_MS: '500' }), {
     url: 'http://127.0.0.1:9/hook',
+    imChat: '',
     timeoutMs: 500,
     maxQueue: 50,
+    maxAttempts: 3,
+    retryBaseMs: 1000,
+    retryMaxMs: 30_000,
   })
-  assert.deepEqual(readNotificationConfig({}), { url: '', timeoutMs: 2000, maxQueue: 50 })
+  assert.deepEqual(readNotificationConfig({}), {
+    url: '',
+    imChat: '',
+    timeoutMs: 2000,
+    maxQueue: 50,
+    maxAttempts: 3,
+    retryBaseMs: 1000,
+    retryMaxMs: 30_000,
+  })
 
   const disabled = new NotificationDispatcher()
   assert.equal(disabled.enabled, false)
@@ -346,6 +358,7 @@ test('optional notifications are disabled by default, send minimal webhook summa
     },
     timeoutMs: 200,
     maxQueue: 1,
+    maxAttempts: 1,
     structuredLogger,
     clock: () => NOW,
   })
@@ -381,6 +394,7 @@ test('optional notifications are disabled by default, send minimal webhook summa
     }),
     timeoutMs: 20,
     maxQueue: 1,
+    maxAttempts: 1,
   })
   assert.equal(timeoutDispatcher.notify(notification), true)
   await timeoutDispatcher.flush()

@@ -1539,6 +1539,63 @@ async function main() {
       restoredMode: manualRestored.snapshot?.policy?.assignment?.mode,
     })
 
+    await page.locator('.smn-settings-nav-item').filter({ hasText: '诊断' }).click()
+    await page.waitForSelector('.smn-diag-metrics', { timeout: 30000 })
+    const diagMetricLabels = await page.locator('.smn-metrics-label').allTextContents()
+    const desktopNotifyControlVisible = await page.locator('.smn-diag-notify').count() === 1
+      && await page.getByRole('button', { name: '启用桌面通知', exact: true }).count() === 1
+    check('设置-诊断页显示全局限流/日志持久化指标与桌面通知开关', diagMetricLabels.includes('全局限流')
+      && diagMetricLabels.includes('日志与持久化')
+      && desktopNotifyControlVisible, { diagMetricLabels, desktopNotifyControlVisible })
+    await page.evaluate(() => {
+      window.__smnDesktopNotifications = []
+      class FakeNotification {
+        constructor(title, options) {
+          window.__smnDesktopNotifications.push({
+            title: String(title ?? ''),
+            body: String(options?.body ?? ''),
+            tag: String(options?.tag ?? ''),
+          })
+        }
+        close() {}
+      }
+      FakeNotification.permission = 'granted'
+      FakeNotification.requestPermission = async () => 'granted'
+      window.Notification = FakeNotification
+    })
+    await page.getByRole('button', { name: '启用桌面通知', exact: true }).click()
+    await page.waitForFunction(() => {
+      try { return window.localStorage.getItem('smn-next-desktop-notify') === '1' } catch { return false }
+    }, null, { timeout: 10000 })
+    await page.getByRole('button', { name: '关闭桌面通知', exact: true }).waitFor({ state: 'visible', timeout: 10000 })
+    await page.waitForTimeout(1200)
+    const notifyItem = await api.command('workItem.create', 'proto-notify-item', {
+      objectiveId: secondProject.objectiveId,
+      title: '桌面通知验证项',
+      brief: '敏感说明请勿外发',
+      acceptanceCriteria: ['敏感验收标准'],
+      requiredRole: 'backend',
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'low',
+      requiresApproval: false,
+    }, secondProject.projectId)
+    const desktopNotification = await waitFor('桌面通知推送新开放异常', async () => {
+      const list = await page.evaluate(() => window.__smnDesktopNotifications ?? [])
+      return list.find(item => String(item.body).includes('桌面通知验证项')) ?? null
+    }, 25000, 250)
+    check('桌面通知为新开放异常显示最小摘要且不泄露说明/验收', desktopNotification.title === '会话矩阵 · 人工门禁'
+      && desktopNotification.body.includes('备份复核')
+      && desktopNotification.body.includes('桌面通知验证项')
+      && !desktopNotification.body.includes('敏感')
+      && typeof desktopNotification.tag === 'string' && desktopNotification.tag.startsWith('smn-exception-'),
+    desktopNotification)
+    await page.getByRole('button', { name: '关闭桌面通知', exact: true }).click()
+    await page.waitForFunction(() => {
+      try { return window.localStorage.getItem('smn-next-desktop-notify') === '0' } catch { return false }
+    }, null, { timeout: 10000 })
+    check('桌面通知可关闭并在本地记住偏好', await page.getByRole('button', { name: '启用桌面通知', exact: true }).count() === 1, {})
+
     await page.getByRole('tab', { name: '目标', exact: true }).click()
     await page.waitForSelector('.smn-v3-goal-list, .smn-v3-flow', { timeout: 30000 })
     await page.waitForFunction(title => (

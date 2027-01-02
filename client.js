@@ -50,6 +50,8 @@ window.__ModuleLoader__.load({
     const FLOW_MAX_ZOOM = 1.6
     const FLOW_MIN_PAN = -1600
     const FLOW_MAX_PAN = 1600
+    const DESKTOP_NOTIFY_STORAGE_KEY = 'smn-next-desktop-notify'
+    const DESKTOP_NOTIFY_POLL_MS = 10000
     const MOBILE_ACTIVE_STATES = new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human'])
     const MOBILE_PENDING_STATES = new Set(['open', 'ready'])
     const MOBILE_FINISHED_STATES = new Set(['done', 'cancelled', 'superseded'])
@@ -1276,6 +1278,7 @@ window.__ModuleLoader__.load({
       .smn-diag-action-title { font-size: 13px; line-height: 1.45; font-weight: 500; }
       .smn-diag-action-desc { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-diag-action .smn-btn { flex: none; }
+      .smn-diag-notify { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-diag-confirm { margin-top: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); }
       .smn-diag-confirm-copy { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }
       .smn-diag-confirm-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
@@ -4476,7 +4479,14 @@ window.__ModuleLoader__.load({
       return '维护操作完成。'
     }
 
-    function DiagnosticsPanel({ core, onMaintenance, busy = false }) {
+    function DiagnosticsPanel({
+      core,
+      onMaintenance,
+      busy = false,
+      desktopNotify = false,
+      desktopNotifyPermission = 'unsupported',
+      onToggleDesktopNotify = null,
+    }) {
       const [data, setData] = useState(null)
       const [loading, setLoading] = useState(true)
       const [error, setError] = useState('')
@@ -4712,6 +4722,37 @@ window.__ModuleLoader__.load({
           : null
 
         const metrics = data.metrics ?? null
+        const globalRate = metrics?.globalRateLimit ?? null
+        const persistence = metrics?.persistence ?? null
+        const logSink = metrics?.logs?.sink ?? null
+        const notificationChannels = Array.isArray(metrics?.notifications?.channels) ? metrics.notifications.channels : []
+        const notificationHelp = notificationChannels.length > 0
+          ? notificationChannels.map(channel => {
+              const label = channel.channel === 'im' ? 'IM' : 'webhook'
+              const availability = channel.enabled ? '' : (channel.configured ? '（未连接）' : '（未配置）')
+              return label + availability + ' 发送 ' + (channel.delivered ?? 0) + ' / 失败 ' + (channel.failed ?? 0) + ' / 重试 ' + (channel.retried ?? 0)
+            }).join(' · ')
+          : '可选 webhook / IM 默认关闭'
+        const savedMetricsAt = persistence?.global?.lastSavedAt ?? persistence?.project?.lastSavedAt ?? null
+        const desktopNotifyPermissionText = desktopNotifyPermission === 'unsupported'
+          ? '当前浏览器不支持系统通知。'
+          : desktopNotifyPermission === 'denied'
+            ? '浏览器已拒绝通知权限；可在浏览器设置中允许后重新启用。'
+            : desktopNotify
+              ? '已启用：页面打开时每 10 秒检查全部项目的新开放异常并显示系统桌面通知；不发送会话正文。'
+              : '未启用：启用后浏览器会请求通知权限，页面打开期间为新的开放异常显示桌面通知；不发送会话正文。'
+        const desktopNotifyRow = typeof onToggleDesktopNotify === 'function'
+          ? h('div', { className: 'smn-diag-action smn-diag-notify' },
+              h('div', { className: 'smn-diag-action-copy' },
+                h('div', { className: 'smn-diag-action-title' }, '桌面通知'),
+                h('p', { className: 'smn-diag-action-desc' }, desktopNotifyPermissionText)),
+              h('button', {
+                className: 'smn-btn',
+                type: 'button',
+                'aria-label': desktopNotify ? '关闭桌面通知' : '启用桌面通知',
+                onClick: () => { if (typeof onToggleDesktopNotify === 'function') void onToggleDesktopNotify() },
+              }, desktopNotify ? '关闭桌面通知' : '启用桌面通知'))
+          : null
         const metricItem = (label, value, help) => h('div', { className: 'smn-metrics-item' },
           h('p', { className: 'smn-metrics-label' }, label),
           h('p', { className: 'smn-metrics-value' }, value),
@@ -4761,12 +4802,24 @@ window.__ModuleLoader__.load({
                   '唤醒 ' + (metrics.budget?.usage?.projectWakeups ?? 0) + ' / ' + ((metrics.budget?.limits?.projectDailyWakeups ?? 0) > 0 ? formatBudgetNumber(metrics.budget.limits.projectDailyWakeups) : '不限') + ' · 告警 ' + ((metrics.budget?.warnings ?? 0) + (metrics.budget?.violations ?? 0)),
                 ),
                 metricItem(
+                  '全局限流',
+                  globalRate?.enabled ? '已用 ' + (globalRate.used ?? 0) + ' / ' + (globalRate.max ?? 0) : '未启用',
+                  globalRate?.enabled
+                    ? '窗口 ' + Math.round((globalRate.windowMs ?? 0) / 1000) + ' 秒 · 已放行 ' + (globalRate.allowed ?? 0) + ' · 已拒绝 ' + (globalRate.rejected ?? 0)
+                    : '可用 SMN_GLOBAL_RATE_MAX 配置；当前仅项目级限流生效',
+                ),
+                metricItem(
+                  '日志与持久化',
+                  '日志 ' + (metrics.logs?.total ?? 0) + ' 条',
+                  '缓冲 ' + (metrics.logs?.buffered ?? 0) + ' · 轮转 ' + (logSink?.rotations ?? 0) + ' 次'
+                    + ' · 指标保存 ' + (savedMetricsAt ? formatDateTime(savedMetricsAt) : '未保存'),
+                ),
+                metricItem(
                   '通知',
                   metrics.notifications?.enabled ? '已启用' : '未启用',
-                  metrics.notifications?.configured
-                    ? 'webhook · 已发送 ' + (metrics.notifications.delivered ?? 0) + ' · 失败 ' + (metrics.notifications.failed ?? 0) + ' · 丢弃 ' + (metrics.notifications.dropped ?? 0)
-                    : '可选 webhook 默认关闭',
-                )))
+                  notificationHelp,
+                )),
+              desktopNotifyRow)
           : null
 
         const timelineCard = h('section', { className: 'smn-diag-card smn-diag-timeline', 'aria-label': '事件时间线' },
@@ -6094,6 +6147,9 @@ window.__ModuleLoader__.load({
       onUpdateConstraint,
       onDeleteConstraint,
       onMaintenance,
+      desktopNotify,
+      desktopNotifyPermission,
+      onToggleDesktopNotify,
     }) {
       const [view, setView] = useState('strategy')
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
@@ -6149,7 +6205,14 @@ window.__ModuleLoader__.load({
         onUpdateConstraint,
         onDeleteConstraint,
       })
-      const diagnosticsPanel = h(DiagnosticsPanel, { core, onMaintenance, busy: controlsBusy })
+      const diagnosticsPanel = h(DiagnosticsPanel, {
+        core,
+        onMaintenance,
+        busy: controlsBusy,
+        desktopNotify,
+        desktopNotifyPermission,
+        onToggleDesktopNotify,
+      })
       const current = SETTINGS_VIEWS.find(entry => entry.id === view) ?? SETTINGS_VIEWS[0]
       const metaFor = id => {
         if (id === 'strategy') return schedule === 'paused' ? '已暂停' : '推进中'
@@ -6259,6 +6322,9 @@ window.__ModuleLoader__.load({
       const [goalsError, setGoalsError] = useState('')
       const [activity, setActivity] = useState(null)
       const [activityError, setActivityError] = useState('')
+      const [desktopNotify, setDesktopNotify] = useState(false)
+      const [desktopNotifyPermission, setDesktopNotifyPermission] = useState('unsupported')
+      const desktopNotifySeenRef = useRef(null)
       const [goalCreateOpen, setGoalCreateOpen] = useState(false)
       const [goalsObjectiveId, setGoalsObjectiveId] = useState('')
       const [detailItemId, setDetailItemId] = useState(null)
@@ -6271,6 +6337,32 @@ window.__ModuleLoader__.load({
       const [deepLinkReady, setDeepLinkReady] = useState(false)
       const deepLinkApplierRef = useRef(null)
       const deepLinkSyncingRef = useRef(false)
+
+      async function toggleDesktopNotify() {
+        if (typeof window === 'undefined') return
+        if (desktopNotify) {
+          setDesktopNotify(false)
+          try { window.localStorage?.setItem(DESKTOP_NOTIFY_STORAGE_KEY, '0') } catch {}
+          return
+        }
+        const NotificationCtor = window.Notification
+        if (typeof NotificationCtor !== 'function') {
+          setDesktopNotifyPermission('unsupported')
+          return
+        }
+        let permission = NotificationCtor.permission
+        if (permission === 'default' && typeof NotificationCtor.requestPermission === 'function') {
+          try { permission = await NotificationCtor.requestPermission() } catch { permission = NotificationCtor.permission }
+        }
+        setDesktopNotifyPermission(permission)
+        if (permission === 'granted') {
+          setDesktopNotify(true)
+          try { window.localStorage?.setItem(DESKTOP_NOTIFY_STORAGE_KEY, '1') } catch {}
+        } else {
+          setDesktopNotify(false)
+          try { window.localStorage?.setItem(DESKTOP_NOTIFY_STORAGE_KEY, '0') } catch {}
+        }
+      }
 
       async function load() {
         setLoading(true)
@@ -6999,6 +7091,68 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
+        if (typeof window === 'undefined') return
+        const permission = typeof window.Notification === 'function'
+          ? window.Notification.permission
+          : 'unsupported'
+        setDesktopNotifyPermission(permission)
+        let stored = false
+        try { stored = window.localStorage?.getItem(DESKTOP_NOTIFY_STORAGE_KEY) === '1' } catch {}
+        setDesktopNotify(stored && permission === 'granted')
+      }, [])
+
+      useEffect(() => {
+        if (typeof window === 'undefined' || !desktopNotify) return undefined
+        const NotificationCtor = window.Notification
+        if (typeof NotificationCtor !== 'function' || NotificationCtor.permission !== 'granted') return undefined
+        let cancelled = false
+        async function pollOpenExceptions() {
+          try {
+            const data = await request('/core/workbench-all?inboxLimit=20', {}, { skipProject: true })
+            if (cancelled) return
+            const open = (Array.isArray(data?.inbox) ? data.inbox : [])
+              .filter(entry => entry?.state === 'open' && typeof entry?.id === 'string')
+            if (desktopNotifySeenRef.current === null) {
+              desktopNotifySeenRef.current = new Set(open.map(entry => entry.id))
+              return
+            }
+            for (const entry of open) {
+              if (desktopNotifySeenRef.current.has(entry.id)) continue
+              desktopNotifySeenRef.current.add(entry.id)
+              const kind = EXCEPTION_KIND[entry.kind]?.label ?? entry.kind ?? '异常'
+              const projectName = typeof entry.projectName === 'string' ? entry.projectName : ''
+              const workItemTitle = typeof entry.workItem?.title === 'string'
+                ? entry.workItem.title
+                : (typeof entry.workItemTitle === 'string' ? entry.workItemTitle : '')
+              const body = [projectName, workItemTitle].filter(Boolean).join(' · ') || '有新的异常需要处理'
+              try {
+                const notification = new NotificationCtor('会话矩阵 · ' + kind, {
+                  body,
+                  tag: 'smn-exception-' + entry.id,
+                })
+                notification.onclick = () => {
+                  try { window.focus() } catch {}
+                  try { notification.close?.() } catch {}
+                }
+              } catch {}
+            }
+            if (desktopNotifySeenRef.current.size > 500) {
+              desktopNotifySeenRef.current = new Set(open.map(entry => entry.id))
+            }
+          } catch {
+            // Desktop notifications are best-effort; the next poll retries.
+          }
+        }
+        desktopNotifySeenRef.current = null
+        void pollOpenExceptions()
+        const timer = window.setInterval(() => { void pollOpenExceptions() }, DESKTOP_NOTIFY_POLL_MS)
+        return () => {
+          cancelled = true
+          window.clearInterval(timer)
+        }
+      }, [desktopNotify])
+
+      useEffect(() => {
         if (!update?.inFlight) return undefined
         const timer = window.setInterval(() => { void checkUpdate(false) }, 2000)
         return () => window.clearInterval(timer)
@@ -7432,6 +7586,9 @@ window.__ModuleLoader__.load({
                     onUpdateConstraint: updateConstraint,
                     onDeleteConstraint: deleteConstraint,
                     onMaintenance: runMaintenance,
+                    desktopNotify,
+                    desktopNotifyPermission,
+                    onToggleDesktopNotify: toggleDesktopNotify,
                   })))
     }
 

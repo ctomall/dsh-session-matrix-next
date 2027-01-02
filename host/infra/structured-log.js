@@ -1,10 +1,13 @@
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 const LEVELS = new Set(['debug', 'info', 'warn', 'error'])
 const MAX_STRING = 240
 const MAX_ARRAY = 20
 const SENSITIVE_KEY = /^(payload|report|reports|summary|brief|text|messages|message|content|prompt|promptText|apiKey|secret|token|accessToken|refreshToken|authorization|credential|credentials|body)$/i
+
+export const DEFAULT_LOG_MAX_BYTES = 5 * 1024 * 1024
+export const DEFAULT_LOG_MAX_FILES = 5
 
 function cleanString(value) {
   const text = String(value).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
@@ -45,27 +48,76 @@ export function describeError(error) {
   return { code, reason: cleanString(raw) }
 }
 
+export function readLogRotationConfig(env = process.env) {
+  const maxBytesRaw = Number(env?.SMN_LOG_MAX_BYTES ?? DEFAULT_LOG_MAX_BYTES)
+  const maxFilesRaw = Number(env?.SMN_LOG_MAX_FILES ?? DEFAULT_LOG_MAX_FILES)
+  return {
+    maxBytes: Number.isSafeInteger(maxBytesRaw) && maxBytesRaw >= 0 ? maxBytesRaw : DEFAULT_LOG_MAX_BYTES,
+    maxFiles: Number.isSafeInteger(maxFilesRaw) && maxFilesRaw >= 1 ? maxFilesRaw : DEFAULT_LOG_MAX_FILES,
+  }
+}
+
 /**
- * Append-only JSON-line file sink for operational logs. The host's logger
- * buffer is not guaranteed to be persisted, so structured records are also
- * written to a bounded local file when a path is configured.
+ * Append-only JSON-line file sink with size-based local rotation. `maxFiles`
+ * counts the active file plus archives (`.1` … `.maxFiles-1`); a single line
+ * larger than `maxBytes` is still written, and rotation happens before the
+ * next line. Logging failures never break the plugin.
  */
-export function createFileLogSink(file) {
+export function createFileLogSink(file, options = {}) {
   if (typeof file !== 'string' || file.trim().length === 0) return null
   const target = file.trim()
+  const maxBytes = Number.isSafeInteger(options.maxBytes) && options.maxBytes >= 0
+    ? options.maxBytes
+    : DEFAULT_LOG_MAX_BYTES
+  const maxFiles = Number.isSafeInteger(options.maxFiles) && options.maxFiles >= 1
+    ? options.maxFiles
+    : DEFAULT_LOG_MAX_FILES
   try {
     mkdirSync(dirname(target), { recursive: true })
   } catch {
     return null
   }
+  let size = 0
+  let rotations = 0
+  let lastRotatedAt = null
+  try {
+    if (existsSync(target)) size = statSync(target).size
+  } catch {
+    size = 0
+  }
+  function archivePath(index) {
+    return target + '.' + index
+  }
+  function rotate() {
+    if (maxFiles <= 1) {
+      rmSync(target, { force: true })
+    } else {
+      rmSync(archivePath(maxFiles - 1), { force: true })
+      for (let index = maxFiles - 2; index >= 1; index -= 1) {
+        const from = archivePath(index)
+        if (existsSync(from)) renameSync(from, archivePath(index + 1))
+      }
+      if (existsSync(target)) renameSync(target, archivePath(1))
+    }
+    size = 0
+    rotations += 1
+    lastRotatedAt = new Date().toISOString()
+  }
   return {
     file: target,
     write(line) {
+      const payload = String(line) + '\n'
+      const bytes = Buffer.byteLength(payload, 'utf8')
       try {
-        appendFileSync(target, String(line) + '\n', 'utf8')
+        if (maxBytes > 0 && size > 0 && size + bytes > maxBytes) rotate()
+        appendFileSync(target, payload, 'utf8')
+        size += bytes
       } catch {
         // Logging must never break the plugin.
       }
+    },
+    stats() {
+      return { file: target, maxBytes, maxFiles, bytes: size, rotations, lastRotatedAt }
     },
   }
 }
@@ -117,6 +169,17 @@ export function createStructuredLogger({
     return record
   }
 
+  function restoreStats(saved) {
+    if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return
+    if (Number.isSafeInteger(saved.total) && saved.total >= 0) total += saved.total
+    if (saved.byLevel !== null && typeof saved.byLevel === 'object' && !Array.isArray(saved.byLevel)) {
+      for (const level of LEVELS) {
+        const count = saved.byLevel[level]
+        if (Number.isSafeInteger(count) && count > 0) byLevel[level] += count
+      }
+    }
+  }
+
   return {
     emit,
     debug: (component, event, fields) => emit('debug', component, event, fields),
@@ -124,7 +187,13 @@ export function createStructuredLogger({
     warn: (component, event, fields) => emit('warn', component, event, fields),
     error: (component, event, fields) => emit('error', component, event, fields),
     recent: (count = 50) => buffer.slice(-Math.max(0, count)).map(record => structuredClone(record)),
-    stats: () => ({ buffered: buffer.length, total, byLevel: { ...byLevel } }),
+    restoreStats,
+    stats: () => ({
+      buffered: buffer.length,
+      total,
+      byLevel: { ...byLevel },
+      sink: sink !== null && typeof sink === 'object' && typeof sink.stats === 'function' ? sink.stats() : null,
+    }),
     bufferSize: limit,
   }
 }
