@@ -308,6 +308,38 @@ async function submitCommand(type, payload, opId) {
   throw lastError ?? new Error('command failed: ' + type)
 }
 
+async function bootstrapProject(projectId) {
+  return await runtime.api.request(
+    '/session-matrix-next/api/core/bootstrap?projectId=' + encodeURIComponent(projectId),
+  )
+}
+
+async function submitProjectCommand(projectId, type, payload, opId) {
+  let lastError = null
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const view = await bootstrapProject(projectId)
+    try {
+      return await runtime.api.request(
+        '/session-matrix-next/api/core/commands?projectId=' + encodeURIComponent(projectId),
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            type,
+            operationId: opId,
+            expectedRevision: view.revision,
+            payload,
+          }),
+        },
+      )
+    } catch (error) {
+      if (error.code !== 'stale_revision') throw error
+      lastError = error
+      await sleep(100)
+    }
+  }
+  throw lastError ?? new Error('project command failed: ' + type)
+}
+
 function modelBaseUrl() {
   return 'http://127.0.0.1:' + runtime.modelPort
 }
@@ -384,7 +416,11 @@ function prepareProfile() {
 
   writeFileSync(
     join(profileDir, 'cordis.patch.yml'),
-    `- id: llm-pi-ai
+    `- id: agent-default-model
+  config:
+    provider: ${MODEL_PROVIDER}
+    model: ${MODEL_ID}
+- id: llm-pi-ai
   config:
     providers:
       ${MODEL_PROVIDER}:
@@ -1917,6 +1953,234 @@ async function scenarioSlaEscalation() {
   }, checks)
 }
 
+
+async function scenarioSessionPolicy() {
+  const scenarioId = 'session-policy'
+  line('scenario: ' + scenarioId)
+  await setModelMode('baseline')
+  const createdProject = await runtime.api.request('/session-matrix-next/api/projects', {
+    method: 'POST',
+    body: JSON.stringify({ name: '会话策略真实 DSH', rootPath: workDir }),
+  })
+  const projectId = createdProject.project.id
+  await submitProjectCommand(projectId, 'policy.update', {
+    assignment: { mode: 'manual' },
+    sessions: {
+      autoCreateSeats: true,
+      rotationMode: 'perPhase',
+      allowReplacement: true,
+      contextHighWaterPercent: 75,
+      agentPreset: 'cordis',
+    },
+  }, operationId(scenarioId, 'policy_manual'))
+  const initial = await bootstrapProject(projectId)
+  const roles = (initial.snapshot.project.roleCatalog ?? []).map(role => ({
+    id: role.id,
+    capabilities: [...role.capabilities],
+  }))
+  if (!roles.some(role => role.id === 'autoseat')) {
+    roles.push({ id: 'autoseat', capabilities: ['execute'] })
+        await submitProjectCommand(projectId, 'project.update', { roles }, operationId(scenarioId, 'roles'))
+  }
+  const reviewer = await submitProjectCommand(projectId, 'seat.create', {
+    label: 'Policy Reviewer',
+    roles: ['review'],
+    capacity: { maxRuns: 1 },
+    title: 'Policy Reviewer',
+    agentPreset: 'standard',
+  }, operationId(scenarioId, 'reviewer_seat'))
+  const reviewerSeatId = reviewer.data.seatId
+  const reviewerSessionId = reviewer.data.sessionId
+  const objective = await submitProjectCommand(projectId, 'objective.create', {
+    title: '会话策略目标',
+    brief: 'M1-8 session policy real DSH verification',
+    risk: 'low',
+  }, operationId(scenarioId, 'objective'))
+  const first = await submitProjectCommand(projectId, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Session policy build item',
+    brief: 'Runs through an automatically created real session.',
+    acceptanceCriteria: ['build phase item is reported and reviewed'],
+    requiredRole: 'autoseat',
+    requiredCapabilities: [],
+    phase: 'build',
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  }, operationId(scenarioId, 'first_item'))
+  const firstItemId = first.data.workItemId
+  await submitProjectCommand(projectId, 'policy.update', {
+    assignment: { mode: 'auto' },
+  }, operationId(scenarioId, 'policy_auto'))
+
+  const firstState = await waitFor('auto seat and first work item complete', async () => {
+    const boot = await bootstrapProject(projectId)
+    const seats = Object.values(boot.snapshot.seats ?? {}).filter(seat => seat.state === 'bound')
+    const autoSeat = seats.find(seat => (seat.roles ?? []).includes('autoseat'))
+    if (autoSeat === undefined) return null
+    const item = boot.snapshot.workItems?.[firstItemId]
+    if (item?.state !== 'done') return null
+    if (autoSeat.sessionPhase !== 'build') return null
+    return { boot, autoSeat, item }
+  }, 90000, 500)
+  const sessionsAfterFirst = await runtime.api.request('/session-matrix-next/api/core/sessions')
+  const autoSession = sessionsAfterFirst.items.find(item => item.sessionId === firstState.autoSeat.sessionId) ?? null
+  const reviewerSession = sessionsAfterFirst.items.find(item => item.sessionId === reviewerSessionId) ?? null
+  const firstPresets = await waitFor(`${scenarioId}: live agent presets after auto creation`, () => {
+    const audit = readJsonFile(auditPath)
+    const presets = audit?.liveAgentPresets
+    if (!presets) return null
+    return presets[firstState.autoSeat.sessionId] === 'cordis' && presets[reviewerSessionId] === 'standard'
+      ? presets
+      : null
+  }, 30000, 300)
+  const second = await submitProjectCommand(projectId, 'workItem.create', {
+    objectiveId: objective.data.objectiveId,
+    title: 'Session policy verify item',
+    brief: 'Runs after an explicit phase rotation.',
+    acceptanceCriteria: ['verify phase item is reported and reviewed'],
+    requiredRole: 'autoseat',
+    requiredCapabilities: [],
+    phase: 'verify',
+    dependencies: [],
+    risk: 'low',
+    requiresApproval: false,
+  }, operationId(scenarioId, 'second_item'))
+  const secondItemId = second.data.workItemId
+  const secondState = await waitFor('phase rotation and second work item complete', async () => {
+    const boot = await bootstrapProject(projectId)
+    const autoSeat = Object.values(boot.snapshot.seats ?? {}).find(seat => (seat.roles ?? []).includes('autoseat'))
+    const reviewerSeat = boot.snapshot.seats?.[reviewerSeatId]
+    const item = boot.snapshot.workItems?.[secondItemId]
+    if (autoSeat?.sessionPhase !== 'verify' || item?.state !== 'done') return null
+    if (autoSeat.sessionId === firstState.autoSeat.sessionId) return null
+    if (reviewerSeat?.sessionPhase !== 'verify') return null
+    if ((reviewerSeat.sessionHistory?.length ?? 0) < 1) return null
+    return { boot, autoSeat, reviewerSeat }
+  }, 90000, 500)
+  const sessionsAfterSecond = await runtime.api.request('/session-matrix-next/api/core/sessions')
+  const rotatedAutoSession = sessionsAfterSecond.items
+    .find(item => item.sessionId === secondState.autoSeat.sessionId) ?? null
+  const rotatedReviewerSession = sessionsAfterSecond.items
+    .find(item => item.sessionId === secondState.reviewerSeat.sessionId) ?? null
+  const secondPresets = await waitFor(`${scenarioId}: live agent presets after rotation`, () => {
+    const audit = readJsonFile(auditPath)
+    const presets = audit?.liveAgentPresets
+    if (!presets) return null
+    return presets[secondState.autoSeat.sessionId] === 'cordis'
+      && presets[secondState.reviewerSeat.sessionId] === 'cordis'
+      ? presets
+      : null
+  }, 30000, 300)
+  const presetsRoster = firstState.boot.agentPresets ?? []
+  const archivedBefore = new Set(readWorkspaceArchivedIds())
+  let failure = null
+  try {
+    await submitProjectCommand(projectId, 'seat.create', {
+      label: 'Bad title seat',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+      title: '\u200b',
+    }, operationId(scenarioId, 'bad_title_seat'))
+  } catch (error) {
+    failure = error
+  }
+  const archivedAfter = readWorkspaceArchivedIds()
+  const newlyArchived = archivedAfter.filter(id => !archivedBefore.has(id))
+  const diagnostics = await runtime.api.request(
+    '/session-matrix-next/api/core/diagnostics?projectId=' + encodeURIComponent(projectId),
+  )
+  const sessionsAfterFailure = await runtime.api.request('/session-matrix-next/api/core/sessions')
+  const failureBoot = await bootstrapProject(projectId)
+  const checks = []
+  addCheck(checks, 'plugin exposes the DSH agent preset roster', {
+    hasStandard: presetsRoster.some(preset => preset.id === 'standard'),
+    hasCordis: presetsRoster.some(preset => preset.id === 'cordis'),
+  }, { hasStandard: true, hasCordis: true })
+  addCheck(checks, 'seat.create applies the requested title and preset in real DSH', {
+    reviewerTitle: reviewerSession?.projections?.values?.title ?? null,
+    reviewerPreset: firstPresets[reviewerSessionId] ?? null,
+  }, {
+    reviewerTitle: 'Policy Reviewer',
+    reviewerPreset: 'standard',
+  })
+  addCheck(checks, 'autoCreateSeats creates a real session with policy title and preset and assigns the role shortage', {
+    state: firstState.autoSeat.state,
+    sessionIdMatches: firstState.autoSeat.sessionId !== reviewerSessionId,
+    sessionTitle: autoSession?.projections?.values?.title ?? null,
+    sessionPreset: firstPresets[firstState.autoSeat.sessionId] ?? null,
+    itemState: firstState.item.state,
+    sessionPhase: firstState.autoSeat.sessionPhase,
+    workOrderPhase: firstState.item.phase,
+  }, {
+    state: 'bound',
+    sessionIdMatches: true,
+    sessionTitle: '自动 · autoseat',
+    sessionPreset: 'cordis',
+    itemState: 'done',
+    sessionPhase: 'build',
+    workOrderPhase: 'build',
+  })
+  addCheck(checks, 'perPhase rotates execution and review seats on the next explicit phase', {
+    autoRotated: secondState.autoSeat.sessionId !== firstState.autoSeat.sessionId,
+    autoReason: secondState.autoSeat.sessionHistory?.[0]?.reason ?? null,
+    autoTitle: rotatedAutoSession?.projections?.values?.title ?? null,
+    autoPreset: secondPresets[secondState.autoSeat.sessionId] ?? null,
+    reviewerRotated: secondState.reviewerSeat.sessionId !== reviewerSessionId,
+    reviewerReason: secondState.reviewerSeat.sessionHistory?.[0]?.reason ?? null,
+    reviewerTitle: rotatedReviewerSession?.projections?.values?.title ?? null,
+    reviewerPreset: secondPresets[secondState.reviewerSeat.sessionId] ?? null,
+    secondItemState: secondState.boot.snapshot.workItems?.[secondItemId]?.state ?? null,
+    autoSessionPhase: secondState.autoSeat.sessionPhase,
+    reviewerSessionPhase: secondState.reviewerSeat.sessionPhase,
+  }, {
+    autoRotated: true,
+    autoReason: 'per_phase',
+    autoTitle: '自动 · autoseat · 新会话',
+    autoPreset: 'cordis',
+    reviewerRotated: true,
+    reviewerReason: 'per_phase',
+    reviewerTitle: 'Policy Reviewer · 新会话',
+    reviewerPreset: 'cordis',
+    secondItemState: 'done',
+    autoSessionPhase: 'verify',
+    reviewerSessionPhase: 'verify',
+  })
+  addCheck(checks, 'failed title creation is archived and leaves no pending creation journal or seat', {
+    errorCode: failure?.code ?? null,
+    newlyArchived: newlyArchived.length,
+    journalTotal: diagnostics.hub?.sessionCreations?.total ?? null,
+    journalFailed: diagnostics.hub?.sessionCreations?.cleanupFailed ?? null,
+    seatCreated: Object.values(failureBoot.snapshot.seats ?? {}).some(seat => seat.label === 'Bad title seat'),
+    unarchivedNewSessions: sessionsAfterFailure.items
+      .filter(item => !archivedBefore.has(item.sessionId) && item.archived !== true)
+      .filter(item => item.sessionId !== firstState.autoSeat.sessionId)
+      .filter(item => item.sessionId !== secondState.autoSeat.sessionId)
+      .filter(item => item.sessionId !== reviewerSessionId)
+      .filter(item => item.sessionId !== secondState.reviewerSeat.sessionId)
+      .filter(item => item.matrixBinding?.projectId === projectId).length,
+  }, {
+    errorCode: 'session_create_failed',
+    newlyArchived: 1,
+    journalTotal: 0,
+    journalFailed: 0,
+    seatCreated: false,
+    unarchivedNewSessions: 0,
+  })
+  finishScenario(scenarioId, '自动新增真实会话、显式阶段轮换、标题/预设与失败归档清理', {
+    projectId,
+    reviewerSeatId,
+    reviewerSessionId,
+    autoSeatId: firstState.autoSeat.id,
+    firstAutoSessionId: firstState.autoSeat.sessionId,
+    rotatedAutoSessionId: secondState.autoSeat.sessionId,
+    rotatedReviewerSessionId: secondState.reviewerSeat.sessionId,
+    firstItemId,
+    secondItemId,
+    newlyArchived,
+  }, checks)
+}
+
 const SCENARIOS = [
   ['baseline', scenarioBaseline],
   ['crash-after-delivery', scenarioCrashAfterDelivery],
@@ -1927,6 +2191,7 @@ const SCENARIOS = [
   ['seat-lifecycle', scenarioSeatLifecycle],
   ['orphan-cleanup', scenarioOrphanCleanup],
   ['sla-escalation', scenarioSlaEscalation],
+  ['session-policy', scenarioSessionPolicy],
 ]
 
 async function main() {

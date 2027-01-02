@@ -221,12 +221,22 @@ class OwnerApi {
   }
 
   async command(type, operationId, payload, projectId) {
-    const boot = await this.request('/core/bootstrap', { projectId })
-    return await this.request('/core/commands', {
-      method: 'POST',
-      body: { type, operationId, expectedRevision: boot.revision, payload },
-      projectId,
-    })
+    let lastError = null
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const boot = await this.request('/core/bootstrap', { projectId })
+      try {
+        return await this.request('/core/commands', {
+          method: 'POST',
+          body: { type, operationId, expectedRevision: boot.revision, payload },
+          projectId,
+        })
+      } catch (error) {
+        if (error?.code !== 'stale_revision') throw error
+        lastError = error
+        await sleep(100)
+      }
+    }
+    throw lastError ?? new Error('command failed: ' + type)
   }
 }
 
@@ -815,9 +825,12 @@ async function main() {
     await page.locator('.smn-v3-team-page').getByRole('button', { name: '新建会话', exact: true }).click()
     await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
     check('新建会话抽屉显示创建并绑定表单', await page.locator('.smn-team-drawer')
-      .getByRole('button', { name: '创建并绑定', exact: true }).count() === 1)
+      .getByRole('button', { name: '创建并绑定', exact: true }).count() === 1
+      && await page.locator('.smn-team-drawer').getByLabel('新会话标题').count() === 1
+      && await page.locator('.smn-team-drawer').getByLabel('新会话 DSH 预设').count() === 1)
     await page.locator('.smn-team-drawer').getByLabel('新会话席位名称').fill('新建会话席')
     await page.locator('.smn-team-drawer').getByLabel('新会话席位角色').fill('qa')
+    await page.locator('.smn-team-drawer').getByLabel('新会话标题').fill('原型新建会话')
     await screenshot(page, 'proto-team-create-session.png')
     await page.locator('.smn-team-drawer').getByRole('button', { name: '创建并绑定', exact: true }).click()
     const createdSeat = await waitFor('新建会话并绑定席位', async () => {
@@ -838,12 +851,17 @@ async function main() {
     check('团队页可新建普通 DSH 会话并立即绑定为席位', createdSeat.seat.state === 'bound'
       && createdSeat.session.matrixBinding?.status === 'bound'
       && createdSeat.session.matrixBinding?.seatId === createdSeat.seat.id
-      && createdSeat.session.archived === false, {
+      && createdSeat.session.archived === false
+      && createdSeat.session.projections?.values?.title === '原型新建会话', {
       seatId: createdSeat.seat.id,
       sessionId: createdSeat.seat.sessionId,
+      title: createdSeat.session.projections?.values?.title ?? null,
     })
     await page.locator('.smn-v3-team-row').filter({ hasText: '新建会话席' }).first().click()
     await page.waitForSelector('.smn-team-drawer', { timeout: 30000 })
+    check('席位详情显示新建会话标题', await waitFor('新建会话标题显示在席位详情', async () => (
+      await page.locator('.smn-team-drawer').innerText()
+    ).includes('原型新建会话'), 30000, 200) === true)
     const unbindButton = page.locator('.smn-team-drawer').getByRole('button', { name: '解绑席位', exact: true })
     check('新建席位详情提供解绑入口', await unbindButton.count() === 1 && !(await unbindButton.isDisabled()))
     await unbindButton.click()
@@ -1063,6 +1081,11 @@ async function main() {
       && assignmentOptions.includes('手动分派')
       && assignmentOptions.includes('领取模式（claim）')
       && claimTimeoutSec === '120', { assignmentOptions, claimTimeoutSec })
+    const presetOptions = await page.locator('.smn-policy select[aria-label="新会话 DSH 预设"] option').allTextContents()
+    const rotationOptions = await page.locator('.smn-policy select[aria-label="会话轮换策略"] option').allTextContents()
+    check('设置-策略页显示新会话预设与显式阶段轮换选项', presetOptions.length >= 2
+      && presetOptions.some(text => text.includes('DSH 默认预设'))
+      && rotationOptions.includes('按阶段（按显式阶段轮换）'), { presetOptions, rotationOptions })
     await assignmentSelect.selectOption('claim')
     await page.locator('.smn-policy').getByRole('button', { name: '保存策略', exact: true }).click()
     const claimModePolicy = await waitFor('切换 claim 分派模式', async () => {

@@ -10,7 +10,7 @@ import {
 import { openDshTableStorage } from '../adapters/storage.js'
 import { stableStringify } from '../infra/retention.js'
 import { parseAggregateInboxLimit } from './workbench-view.js'
-import { planAutoSeatCreation } from '../domain/model.js'
+import { planAutoSeatCreation, sessionPolicyOf } from '../domain/model.js'
 
 export const PROJECT_REGISTRY_FORMAT = 'smn-project-registry/1'
 export const SESSION_DIRECTORY_FORMAT = 'smn-session-directory/1'
@@ -144,6 +144,22 @@ function normalizeSeatCreateInput(snapshot, payload) {
   assert(isPlainObject(capacity), 'invalid_payload', '席位容量必须是对象。')
   const maxRuns = capacity.maxRuns ?? 1
   assert(Number.isSafeInteger(maxRuns) && maxRuns > 0, 'invalid_payload', '席位容量 maxRuns 必须是正整数。')
+  let title = null
+  if (payload.title !== undefined && payload.title !== null) {
+    assert(typeof payload.title === 'string', 'invalid_payload', '会话标题必须是字符串或 null。')
+    const trimmed = payload.title.trim()
+    if (trimmed.length > 0) {
+      assert(trimmed.length <= 80, 'invalid_payload', '会话标题不能超过 80 个字符。')
+      title = trimmed
+    }
+  }
+  let agentPreset = null
+  if (payload.agentPreset !== undefined && payload.agentPreset !== null && payload.agentPreset !== '') {
+    assert(typeof payload.agentPreset === 'string', 'invalid_payload', 'DSH 预设必须是非空字符串或 null。')
+    const trimmed = payload.agentPreset.trim()
+    assert(trimmed.length > 0 && trimmed.length <= 80, 'invalid_payload', 'DSH 预设不能超过 80 个字符。')
+    agentPreset = trimmed
+  }
   let seatId = null
   if (payload.seatId !== undefined) {
     assert(
@@ -153,7 +169,25 @@ function normalizeSeatCreateInput(snapshot, payload) {
     )
     seatId = payload.seatId.trim()
   }
-  return { label, roles, capacity: { maxRuns }, seatId }
+  return { label, roles, capacity: { maxRuns }, seatId, title, agentPreset }
+}
+
+function normalizeRotationMetadata(payload, seat, snapshot) {
+  let title = seat.label + ' · 新会话'
+  if (payload?.title !== undefined && payload.title !== null) {
+    assert(typeof payload.title === 'string', 'invalid_payload', '会话标题必须是字符串或 null。')
+    const trimmed = payload.title.trim()
+    assert(trimmed.length <= 80, 'invalid_payload', '会话标题不能超过 80 个字符。')
+    if (trimmed.length > 0) title = trimmed
+  }
+  let agentPreset = sessionPolicyOf(snapshot.policy).agentPreset
+  if (payload?.agentPreset !== undefined && payload.agentPreset !== null && payload.agentPreset !== '') {
+    assert(typeof payload.agentPreset === 'string', 'invalid_payload', 'DSH 预设必须是非空字符串或 null。')
+    const trimmed = payload.agentPreset.trim()
+    assert(trimmed.length > 0 && trimmed.length <= 80, 'invalid_payload', 'DSH 预设不能超过 80 个字符。')
+    agentPreset = trimmed
+  }
+  return { title, agentPreset }
 }
 
 function newSeatId() {
@@ -184,6 +218,7 @@ export class ProjectHub {
     pluginVersion = null,
     maxProjects = DEFAULT_MAX_PROJECTS,
     onRuntimeOpened = null,
+    listAgentPresets = null,
   } = {}) {
     if (storageDomain === null || typeof storageDomain !== 'object' || typeof storageDomain.open !== 'function') {
       throw new TypeError('ProjectHub 需要 DSH storageDomain 服务。')
@@ -203,6 +238,9 @@ export class ProjectHub {
     if (onRuntimeOpened !== null && typeof onRuntimeOpened !== 'function') {
       throw new TypeError('onRuntimeOpened 必须是函数或 null。')
     }
+    if (listAgentPresets !== null && typeof listAgentPresets !== 'function') {
+      throw new TypeError('listAgentPresets 必须是函数或 null。')
+    }
     this.storageDomain = storageDomain
     this.sessions = sessions
     this.defaultProjectId = projectId
@@ -216,6 +254,7 @@ export class ProjectHub {
     this.pluginVersion = pluginVersion
     this.maxProjects = maxProjects
     this.onRuntimeOpened = onRuntimeOpened
+    this.listAgentPresets = listAgentPresets
 
     this.storageHandle = null
     this.storage = null
@@ -552,6 +591,39 @@ export class ProjectHub {
   }
 
   /**
+   * Apply the requested DSH session title after creation and before binding.
+   * A title rejection leaves an unbound session behind, so it is cleaned up
+   * through the same creation journal as any other failed creation.
+   */
+  async applyCreatedSessionTitle({ operationId, projectId, seatId, sessionId, title, origin }) {
+    if (typeof this.sessions.renameSession !== 'function') {
+      const cleaned = await this.cleanupCreationEntry(operationId)
+      throw new CommandError(
+        'session_create_failed',
+        '创建新会话失败：当前 DSH 版本不允许设置会话标题。',
+        { seatId, sessionId, cleaned },
+      )
+    }
+    try {
+      return await this.sessions.renameSession(sessionId, title)
+    } catch (error) {
+      const cleaned = await this.cleanupCreationEntry(operationId)
+      this.structuredLogger?.warn?.('hub', origin + '.session_title_failed', {
+        projectId,
+        seatId,
+        sessionId,
+        cleaned,
+        code: error?.code ?? null,
+      })
+      throw new CommandError(
+        'session_create_failed',
+        '创建新会话后设置标题失败：' + (error?.message ?? error),
+        { seatId, sessionId, cleaned },
+      )
+    }
+  }
+
+  /**
    * Remove a session this host created for a seat but could not bind. DSH has
    * no hard delete, so the orphan is archived (stopping any accidental work)
    * and its creation journal entry is kept until archiving succeeds.
@@ -851,12 +923,36 @@ export class ProjectHub {
     }
   }
 
+  async agentPresetList() {
+    if (this.listAgentPresets === null) return []
+    try {
+      const presets = await this.listAgentPresets()
+      if (!Array.isArray(presets)) return []
+      return presets
+        .filter(preset => isPlainObject(preset) && typeof preset.id === 'string' && preset.id.length > 0)
+        .map(preset => ({
+          id: preset.id,
+          name: typeof preset.name === 'string' && preset.name.length > 0 ? preset.name : preset.id,
+          description: typeof preset.description === 'string' ? preset.description : '',
+          isDefault: preset.isDefault === true,
+          broken: typeof preset.broken === 'string' && preset.broken.length > 0 ? preset.broken : null,
+        }))
+    } catch (error) {
+      this.structuredLogger?.warn?.('hub', 'agent_presets.read_failed', {
+        code: error?.code ?? null,
+      })
+      return []
+    }
+  }
+
   async bootstrap(options = {}) {
     assert(this.storage !== null, 'core_unavailable', '项目 Hub 尚未打开。')
     assert(options !== null && typeof options === 'object' && !Array.isArray(options), 'invalid_command', '工作台读取参数必须是对象。')
     const { projectId, ...rest } = options
     const runtime = this.getRuntime(projectId)
-    return runtime.core.bootstrap(rest)
+    const data = await runtime.core.bootstrap(rest)
+    const presets = await this.agentPresetList()
+    return { ...data, agentPresets: presets }
   }
 
   /**
@@ -1117,6 +1213,7 @@ export class ProjectHub {
     try {
       for (let round = 0; round < 5; round += 1) {
         const runtime = this.getRuntime(projectId)
+        if (typeof runtime.core.isReadOnly === 'function' && runtime.core.isReadOnly()) break
         const boot = await runtime.core.bootstrap()
         const [plan] = planAutoSeatCreation(boot.snapshot)
         if (plan === undefined) break
@@ -1260,10 +1357,12 @@ export class ProjectHub {
       const reason = typeof command.payload?.reason === 'string' && command.payload.reason.trim().length > 0
         ? command.payload.reason.trim()
         : 'manual'
+      const metadata = normalizeRotationMetadata(command.payload, seat, boot.snapshot)
       const request = {}
       if (typeof runtime.entry.rootPath === 'string' && runtime.entry.rootPath.trim().length > 0) {
         request.cwd = runtime.entry.rootPath
       }
+      if (metadata.agentPreset !== null) request.agentPreset = metadata.agentPreset
       const reservedSessionId = randomUUID()
       const journalEntry = {
         operationId: command.operationId,
@@ -1273,7 +1372,15 @@ export class ProjectHub {
         seatId,
         sessionId: reservedSessionId,
         previousSessionId,
-        requestKey: stableStringify({ seatId, expectedSessionId, reason }),
+        title: metadata.title,
+        agentPreset: metadata.agentPreset ?? null,
+        requestKey: stableStringify({
+          seatId,
+          expectedSessionId,
+          reason,
+          title: metadata.title,
+          agentPreset: metadata.agentPreset ?? null,
+        }),
         createdAt: this.clock(),
       }
       await this.writeCreationEntry(journalEntry)
@@ -1315,6 +1422,14 @@ export class ProjectHub {
           throw error
         }
       }
+      await this.applyCreatedSessionTitle({
+        operationId: command.operationId,
+        projectId: runtime.projectId,
+        seatId,
+        sessionId: newSessionId,
+        title: metadata.title,
+        origin: 'seat.rotate',
+      })
       let expectedRevision = boot.revision
       let result
       try {
@@ -1419,10 +1534,13 @@ export class ProjectHub {
       const input = normalizeSeatCreateInput(boot.snapshot, command.payload)
       const seatId = input.seatId ?? newSeatId()
       assert(boot.snapshot.seats?.[seatId] === undefined, 'duplicate', '席位已存在：' + seatId, { seatId })
+      const title = input.title ?? input.label
+      const agentPreset = input.agentPreset ?? sessionPolicyOf(boot.snapshot.policy).agentPreset
       const request = {}
       if (typeof runtime.entry.rootPath === 'string' && runtime.entry.rootPath.trim().length > 0) {
         request.cwd = runtime.entry.rootPath
       }
+      if (agentPreset !== null) request.agentPreset = agentPreset
       const reservedSessionId = randomUUID()
       const journalEntry = {
         operationId: command.operationId,
@@ -1431,11 +1549,15 @@ export class ProjectHub {
         origin: 'seat.create',
         seatId,
         sessionId: reservedSessionId,
+        title,
+        agentPreset,
         requestKey: stableStringify({
           seatId: input.seatId ?? null,
           label: input.label,
           roles: input.roles,
           capacity: input.capacity,
+          title,
+          agentPreset,
         }),
         createdAt: this.clock(),
       }
@@ -1471,6 +1593,14 @@ export class ProjectHub {
           throw error
         }
       }
+      await this.applyCreatedSessionTitle({
+        operationId: command.operationId,
+        projectId: runtime.projectId,
+        seatId,
+        sessionId: newSessionId,
+        title,
+        origin: 'seat.create',
+      })
       const payload = {
         seatId,
         sessionId: newSessionId,

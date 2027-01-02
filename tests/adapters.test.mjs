@@ -110,11 +110,15 @@ test('ProjectActor commits and recovers through the DSH table storage adapter', 
 })
 
 test('DshSessionAdapter maps DSH sessionController requests and signals', async () => {
-  const calls = { create: [], prompt: [], resumeQueue: [], state: [], wait: [], cancel: [], list: [], events: [] }
+  const calls = { create: [], rename: [], prompt: [], resumeQueue: [], state: [], wait: [], cancel: [], list: [], events: [] }
   const controller = {
     async create(request) {
       calls.create.push(request)
       return { sessionId: 'session_1', ...(request.agentPreset ? { agentPreset: request.agentPreset } : {}) }
+    },
+    async rename(request) {
+      calls.rename.push(request)
+      return { title: request.title, seq: 2 }
     },
     async prompt(request, signal) {
       calls.prompt.push({ request, signal })
@@ -172,6 +176,9 @@ test('DshSessionAdapter maps DSH sessionController requests and signals', async 
     workspaceId: 'workspace_1',
     agentPreset: 'standard',
   })
+  const renamed = await adapter.renameSession('session_1', 'Policy Reviewer')
+  assert.deepEqual(renamed, { title: 'Policy Reviewer', seq: 2 })
+  assert.deepEqual(calls.rename, [{ sessionId: 'session_1', title: 'Policy Reviewer' }])
 
   const prompt = await adapter.promptText({
     sessionId: 'session_1',
@@ -438,6 +445,10 @@ test('DshSessionAdapter reads passive projections and tolerates a controller wit
 
   const older = new DshSessionAdapter(makeController())
   assert.equal(await older.projections({ sessionId: 'session_1' }), null)
+  await assert.rejects(
+    () => older.renameSession('session_1', 'Still titled'),
+    error => error.code === 'session_title_unavailable',
+  )
 })
 
 test('DshSessionAdapter archives sessions through the optional workspace service', async () => {

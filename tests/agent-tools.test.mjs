@@ -189,6 +189,7 @@ test('SeatToolManager installs work, review and plan tools only on bound agents 
   assert.equal(planTool.name, 'matrix_plan')
   assert.deepEqual(planTool.parameters.required, ['planRunId', 'objectiveId', 'items'])
   assert.deepEqual(planTool.parameters.properties.items.items.required, ['key', 'title', 'acceptanceCriteria'])
+  assert.equal(planTool.parameters.properties.items.items.properties.phase.type, 'string')
   assert.equal(planTool.parameters.properties.items.items.additionalProperties, false)
   assert.equal(planTool.parameters.additionalProperties, false)
   assert.deepEqual(planTool.output.render({}, { ok: true }), [{ type: 'text', text: '{"ok":true}' }])

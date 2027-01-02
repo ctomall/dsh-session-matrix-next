@@ -57,6 +57,7 @@ function stubWorkItem(item) {
     title: item.title,
     state: item.state,
     objectiveId: item.objectiveId,
+    phase: item.phase ?? null,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   }
@@ -83,6 +84,7 @@ function stubInboxWorkItem(item) {
     state: item.state,
     objectiveId: item.objectiveId,
     requiredRole: item.requiredRole ?? null,
+    phase: item.phase ?? null,
     waitingOn: item.waitingOn ?? null,
     dependencies: [...(item.dependencies ?? [])],
     createdAt: item.createdAt,

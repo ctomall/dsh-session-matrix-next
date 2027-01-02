@@ -96,6 +96,22 @@ export class DshSessionAdapter {
     return this.sessionController.create(compactRequest(CREATE_FIELDS, request))
   }
 
+  /**
+   * Apply an explicit display title to a freshly created session. The title
+   * service is optional on older DSH faces, so callers can clean up the
+   * unbound session when this method rejects.
+   */
+  async renameSession(sessionId, title) {
+    requireNonEmptyString(sessionId, 'sessionId')
+    requireNonEmptyString(title, 'title')
+    if (typeof this.sessionController.rename !== 'function') {
+      const error = new Error('当前 DSH 版本未提供会话标题设置能力。')
+      error.code = 'session_title_unavailable'
+      throw error
+    }
+    return this.sessionController.rename({ sessionId, title })
+  }
+
   async promptText({
     sessionId,
     text,

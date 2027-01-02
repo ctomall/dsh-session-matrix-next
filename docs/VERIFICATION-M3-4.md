@@ -73,3 +73,7 @@ M3-4 已完成：插件具备明确的数据版本、启动前迁移、迁移前
 ## 后续复跑（2027-01-02，claim 分派模式工作区改动期间）
 
 在 claim 分派模式工作区改动期间再次运行 `node tests-e2e/m3-4/run.mjs`（隔离 profile `next-m34`、旧插件 commit `c2b52a9`、当前工作树，证据生成于 `2027-01-02T01:58:24Z`）：**29/29 检查通过**，无 pageerror/console error，三张诊断页截图与证据已刷新。新增的 `policy.assignment.claimTimeoutMs` 在旧 v2 策略中不存在；当前版本通过可选不变量与 `assignmentPolicyOf` 回退默认值。M3-4 的“升级后项目状态保持不变”比较把新增可选字段的默认值规范化后比较，迁移/回滚断言保持不变。
+
+## 后续复跑（2027-01-02，会话策略补齐工作区改动期间）
+
+在会话策略补齐工作区改动期间再次运行 `node tests-e2e/m3-4/run.mjs`（隔离 profile `next-m34`、旧插件 commit `c2b52a9`、当前工作树，证据生成于 `2027-01-02T02:16:13Z`）：**29/29 检查通过**，无 pageerror/console error，三张诊断页截图与证据已刷新。`policy.sessions.agentPreset` 是可选字段，旧 v2 策略中不存在，当前版本经 `sessionPolicyOf` 回退为 null；`phase` 也是工作项可选字段，旧工作项保持无阶段并沿用运行边界回退。M3-4 的迁移/回滚与状态保持断言保持不变。

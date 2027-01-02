@@ -243,7 +243,7 @@ export function createMatrixPlanTool(core) {
       + 'The seat identity comes from this session; projectId and seatId are not accepted. '
       + 'Use matrix_work action=list/read with the plan runId to inspect the objective, role catalog, plan limits and revision state. '
       + 'planRunId, objectiveId and items[] are required. Each item needs a unique key, title and at least one acceptance criterion; '
-      + 'brief, requiredRole, requiredCapabilities, taskType, dependencies and risk are optional. Dependencies reference keys in this plan or existing work item ids. '
+      + 'brief, requiredRole, requiredCapabilities, phase, taskType, dependencies and risk are optional. Dependencies reference keys in this plan or existing work item ids. '
       + 'The host validates the DAG, roles, capabilities, item count and acceptance criteria. '
       + 'An invalid plan returns issues; fix and resubmit, but the number of revisions is limited. '
       + 'Accepted plans create work items and let the normal dispatch/review flow continue. A duplicate submission returns the original plan receipt.',
@@ -293,6 +293,10 @@ export function createMatrixPlanTool(core) {
               taskType: {
                 type: 'string',
                 description: 'Optional task type used by constraint scope matching, at most ' + PLAN_LIMITS.maxTaskTypeLength + ' characters.',
+              },
+              phase: {
+                type: 'string',
+                description: 'Optional explicit phase used by perPhase session rotation, at most ' + PLAN_LIMITS.maxPhaseLength + ' characters.',
               },
               dependencies: {
                 type: 'array',

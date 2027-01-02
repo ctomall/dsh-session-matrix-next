@@ -242,6 +242,31 @@ async function auditSession(ctx, sessionId) {
 function startAudit(ctx, sessions) {
   let running = false
   let auditTimer = null
+  const liveAgentPresets = () => {
+    const presetService = typeof ctx.get === 'function' ? ctx.get('agentPresets') : null
+    const service = ctx.agents
+    if (
+      presetService === null
+      || presetService === undefined
+      || typeof presetService.presetForSession !== 'function'
+      || service === undefined
+      || service === null
+      || typeof service.list !== 'function'
+    ) {
+      return null
+    }
+    const result = {}
+    for (const agent of service.list() ?? []) {
+      if (typeof agent?.id !== 'string') continue
+      try {
+        const preset = presetService.presetForSession(agent.session)
+        if (typeof preset === 'string' && preset.length > 0) result[agent.id] = preset
+      } catch {
+        // A disposed or mid-creation agent may not expose a session yet.
+      }
+    }
+    return result
+  }
   const liveMatrixTools = () => {
     const service = ctx.agents
     if (service === undefined || service === null || typeof service.list !== 'function') return null
@@ -280,6 +305,7 @@ function startAudit(ctx, sessions) {
           at: new Date().toISOString(),
           sessions: sessionsAudit,
           liveMatrixTools: liveMatrixTools(),
+          liveAgentPresets: liveAgentPresets(),
         }, null, 2),
       )
     } catch (error) {

@@ -128,6 +128,7 @@ export function buildWorkOrder({
     deadline,
     expectedToolProtocol: expectedToolFor(run),
     requiredRole: workItem.requiredRole ?? null,
+    phase: workItem.phase ?? null,
     taskType: workItem.taskType ?? null,
     requiredCapabilities: Array.isArray(workItem.requiredCapabilities)
       ? [...workItem.requiredCapabilities]
@@ -250,7 +251,7 @@ function renderPlanWorkOrderText(workOrder) {
   lines.push('revisionsRemaining: ' + Math.max(0, (workOrder.maxRevisions ?? PLAN_LIMITS.maxRevisions) - planRejections))
   lines.push('')
   lines.push('请使用 matrix_plan 提交计划：planRunId、objectiveId 与 items[]。')
-  lines.push('每个 item 需要 key、title、acceptanceCriteria[]；可选 brief、requiredRole、requiredCapabilities[]、taskType、dependencies[]、risk。')
+  lines.push('每个 item 需要 key、title、acceptanceCriteria[]；可选 brief、requiredRole、requiredCapabilities[]、phase、taskType、dependencies[]、risk。')
   lines.push('dependencies 使用本计划内的 key 或已有工作项 ID；Host 会校验 DAG、角色/能力、数量上限和验收标准。')
   lines.push('计划不合法时 Host 会返回 issues；可修正后重新提交，但修订次数有限。')
   lines.push('计划通过后工作项会自动创建并按策略分派；重复提交会返回原回执。')
@@ -385,6 +386,9 @@ export function renderWorkOrderText(workOrder) {
   for (const criterion of criteria) lines.push('- ' + criterion)
   if (workOrder.requiredRole !== null && workOrder.requiredRole !== undefined) {
     lines.push('requiredRole: ' + workOrder.requiredRole)
+  }
+  if (typeof workOrder.phase === 'string' && workOrder.phase.length > 0) {
+    lines.push('phase: ' + workOrder.phase)
   }
   if (typeof workOrder.taskType === 'string' && workOrder.taskType.length > 0) {
     lines.push('taskType: ' + workOrder.taskType)

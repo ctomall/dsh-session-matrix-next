@@ -211,7 +211,7 @@ test('ProjectHub auto-creates a missing-role seat only when session policy allow
   const projectId = created.project.id
   await command(hub, projectId, 'policy.update', {
     assignment: { mode: 'auto' },
-    sessions: { autoCreateSeats: true },
+    sessions: { autoCreateSeats: true, agentPreset: 'standard' },
   })
   const objective = await command(hub, projectId, 'objective.create', {
     title: '自动席位目标',
@@ -238,6 +238,23 @@ test('ProjectHub auto-creates a missing-role seat only when session policy allow
   assert.equal(boot.snapshot.workItems[itemId].state, 'assigned')
   assert.equal(boot.snapshot.workItems[itemId].assigneeSeatId, seats[0].id)
   assert.equal(sessions.calls.some(call => call.method === 'createSession'), true)
+  assert.equal(
+    sessions.calls.some(call => call.method === 'createSession' && call.request.agentPreset === 'standard'),
+    true,
+  )
+  assert.equal(
+    sessions.calls.some(call => call.method === 'renameSession'
+      && call.sessionId === seats[0].sessionId
+      && call.title === '自动 · backend'),
+    true,
+  )
+  assert.equal(sessions.sessions.get(seats[0].sessionId).agentPreset, 'standard')
+  assert.equal(sessions.sessions.get(seats[0].sessionId).title, '自动 · backend')
+  const listedAuto = await hub.listSessions()
+  assert.equal(
+    listedAuto.items.find(session => session.sessionId === seats[0].sessionId)?.projections?.values?.title,
+    '自动 · backend',
+  )
   const binding = hub.sessionDirectory().bindings[seats[0].sessionId]
   assert.equal(binding.status, 'bound')
   assert.equal(binding.projectId, projectId)
@@ -411,7 +428,7 @@ test('ProjectHub automatically rotates an idle perWorkItem seat before a differe
   assert.equal(directory[rotatedSeat.sessionId].seatId, seatId)
 })
 
-test('ProjectHub auto-rotates perPhase and context high-water idle seats and clears old context', async () => {
+test('ProjectHub auto-rotates perPhase on explicit phase changes and context high-water idle seats', async () => {
   const domain = new PersistentDomain()
   const { hub } = makeHub(domain)
   await hub.open()
@@ -438,27 +455,51 @@ test('ProjectHub auto-rotates perPhase and context high-water idle seats and cle
     capacity: { maxRuns: 1 },
   })
   const seatId = seat.result.data.seatId
-  const item = await command(hub, projectId, 'workItem.create', {
+  const design = await command(hub, projectId, 'workItem.create', {
     objectiveId: objective.result.data.objectiveId,
-    title: '阶段工作项',
+    title: '阶段设计工作项',
     brief: '',
     acceptanceCriteria: ['acceptance'],
     requiredRole: 'backend',
     requiredCapabilities: [],
     dependencies: [],
+    phase: 'design',
     risk: 'low',
     requiresApproval: false,
   })
-  const itemId = item.result.data.workItemId
-  await command(hub, projectId, 'workItem.assign', { id: itemId, seatId })
+  const designId = design.result.data.workItemId
+  await command(hub, projectId, 'workItem.assign', { id: designId, seatId })
   let boot = await hub.bootstrap({ projectId })
   assert.equal(boot.snapshot.seats[seatId].sessionId, 'session_phase_old')
-  await command(hub, projectId, 'workItem.cancel', { id: itemId, reason: 'phase boundary' })
+  assert.equal(boot.snapshot.seats[seatId].sessionPhase, 'design')
+  await command(hub, projectId, 'workItem.cancel', { id: designId, reason: 'phase boundary' })
+  boot = await hub.bootstrap({ projectId })
+  assert.equal(boot.snapshot.seats[seatId].sessionId, 'session_phase_old')
+
+  const implement = await command(hub, projectId, 'workItem.create', {
+    objectiveId: objective.result.data.objectiveId,
+    title: '阶段实现工作项',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    phase: 'implement',
+    risk: 'low',
+    requiresApproval: false,
+  })
+  const implementId = implement.result.data.workItemId
   boot = await hub.bootstrap({ projectId })
   const phaseSeat = boot.snapshot.seats[seatId]
   assert.notEqual(phaseSeat.sessionId, 'session_phase_old')
   assert.equal(phaseSeat.sessionHistory[0].reason, 'per_phase')
   assert.equal(phaseSeat.sessionWorkItemId, null)
+  assert.equal(phaseSeat.sessionPhase, null)
+  await command(hub, projectId, 'workItem.assign', { id: implementId, seatId })
+  boot = await hub.bootstrap({ projectId })
+  assert.equal(boot.snapshot.seats[seatId].sessionPhase, 'implement')
+  await command(hub, projectId, 'workItem.cancel', { id: implementId, reason: 'phase boundary' })
+
   await command(hub, projectId, 'policy.update', {
     sessions: { rotationMode: 'perWorkItem' },
   })
@@ -481,6 +522,7 @@ test('ProjectHub auto-rotates perPhase and context high-water idle seats and cle
   assert.equal(highWaterSeat.sessionHistory.length, 2)
   assert.equal(highWaterSeat.sessionHistory[1].reason, 'context_high_water')
   assert.equal(highWaterSeat.sessionWorkItemId, null)
+  assert.equal(highWaterSeat.sessionPhase, null)
   assert.equal(boot.budget.usage.seats[seatId].pressureTokens, 0)
 })
 
@@ -1148,6 +1190,154 @@ test('ProjectHub rejects unbinding active seats and releases role-catalog use af
     await command(hub, projectId, 'project.update', { roles: [{ id: 'backend', capabilities: ['execute'] }] })
     const rolesBoot = await hub.bootstrap({ projectId })
     assert.deepEqual(rolesBoot.snapshot.project.roleCatalog.map(role => role.id), ['backend'])
+  } finally {
+    await hub.close()
+  }
+})
+
+test('ProjectHub creates and rotates titled sessions with a preset and archives failed title sessions', async () => {
+  const domain = new PersistentDomain()
+  const { hub, sessions } = makeHub(domain)
+  await hub.open()
+  try {
+    const project = await hub.createProject({ name: '会话标题项目', rootPath: '/tmp/session-title' })
+    const projectId = project.project.id
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const created = await command(hub, projectId, 'seat.create', {
+      label: 'Reviewer seat',
+      roles: ['member'],
+      capacity: { maxRuns: 1 },
+      title: 'Policy Reviewer',
+      agentPreset: 'standard',
+    })
+    const seatId = created.result.data.seatId
+    const sessionId = created.result.data.sessionId
+    const createCall = sessions.calls.filter(call => call.method === 'createSession').at(-1)
+    assert.equal(createCall.request.agentPreset, 'standard')
+    const renamed = sessions.calls.filter(call => call.method === 'renameSession').at(-1)
+    assert.equal(renamed.sessionId, sessionId)
+    assert.equal(renamed.title, 'Policy Reviewer')
+    let listed = await hub.listSessions()
+    assert.equal(
+      listed.items.find(item => item.sessionId === sessionId)?.projections?.values?.title,
+      'Policy Reviewer',
+    )
+
+    const rotateBoot = await hub.bootstrap({ projectId })
+    const rotated = await hub.submitCommand({
+      type: 'seat.rotate',
+      operationId: 'rotate_title_ok_1',
+      expectedRevision: rotateBoot.revision,
+      payload: { seatId, title: 'Policy Reviewer 2', agentPreset: 'cordis' },
+    }, projectId)
+    const rotatedSessionId = rotated.data.sessionId
+    assert.notEqual(rotatedSessionId, sessionId)
+    const rotateCreateCall = sessions.calls.filter(call => call.method === 'createSession').at(-1)
+    assert.equal(rotateCreateCall.request.agentPreset, 'cordis')
+    const rotateRename = sessions.calls.filter(call => call.method === 'renameSession').at(-1)
+    assert.equal(rotateRename.sessionId, rotatedSessionId)
+    assert.equal(rotateRename.title, 'Policy Reviewer 2')
+    listed = await hub.listSessions()
+    assert.equal(
+      listed.items.find(item => item.sessionId === rotatedSessionId)?.projections?.values?.title,
+      'Policy Reviewer 2',
+    )
+    assert.equal(sessions.archivedIds.has(sessionId), false)
+
+    const originalRename = sessions.renameSession.bind(sessions)
+    sessions.renameSession = async () => {
+      const error = new Error('title rejected by DSH')
+      error.code = 'session/title-invalid'
+      throw error
+    }
+    try {
+      const boot = await hub.bootstrap({ projectId })
+      const before = new Set(sessions.sessions.keys())
+      await assert.rejects(
+        () => hub.submitCommand({
+          type: 'seat.create',
+          operationId: 'seat_title_fail_1',
+          expectedRevision: boot.revision,
+          payload: { label: 'Bad title seat', roles: ['member'], title: '\u200b' },
+        }, projectId),
+        error => error.code === 'session_create_failed',
+      )
+      const added = [...sessions.sessions.keys()].filter(id => !before.has(id))
+      assert.equal(added.length, 1)
+      assert.equal(sessions.archivedIds.has(added[0]), true)
+      assert.equal(hub.creationJournalSummary().total, 0)
+      const afterFail = await hub.bootstrap({ projectId })
+      assert.equal(Object.values(afterFail.snapshot.seats).some(seat => seat.label === 'Bad title seat'), false)
+
+      const rotateFailBoot = await hub.bootstrap({ projectId })
+      const beforeRotate = new Set(sessions.sessions.keys())
+      await assert.rejects(
+        () => hub.submitCommand({
+          type: 'seat.rotate',
+          operationId: 'rotate_title_fail_1',
+          expectedRevision: rotateFailBoot.revision,
+          payload: { seatId, title: '\u200b' },
+        }, projectId),
+        error => error.code === 'session_create_failed',
+      )
+      const addedRotate = [...sessions.sessions.keys()].filter(id => !beforeRotate.has(id))
+      assert.equal(addedRotate.length, 1)
+      assert.equal(sessions.archivedIds.has(addedRotate[0]), true)
+      assert.equal(hub.creationJournalSummary().total, 0)
+      const afterRotateFail = await hub.bootstrap({ projectId })
+      assert.equal(afterRotateFail.snapshot.seats[seatId].sessionId, rotatedSessionId)
+      assert.equal(afterRotateFail.snapshot.seats[seatId].sessionHistory.length, 1)
+    } finally {
+      sessions.renameSession = originalRename
+    }
+  } finally {
+    await hub.close()
+  }
+})
+
+test('ProjectHub skips automatic seat creation while read-only and resumes after the guard clears', async () => {
+  const domain = new PersistentDomain()
+  const { hub, sessions } = makeHub(domain)
+  await hub.open()
+  try {
+    const project = await hub.createProject({ name: '只读自动席位项目', rootPath: '/tmp/auto-seat-readonly' })
+    const projectId = project.project.id
+    await command(hub, projectId, 'policy.update', {
+      assignment: { mode: 'manual' },
+      sessions: { autoCreateSeats: true },
+    })
+    const objective = await command(hub, projectId, 'objective.create', {
+      title: '只读目标',
+      brief: '',
+      risk: 'low',
+    })
+    await command(hub, projectId, 'workItem.create', {
+      objectiveId: objective.result.data.objectiveId,
+      title: '等待前端席位',
+      brief: '',
+      acceptanceCriteria: ['acceptance'],
+      requiredRole: 'frontend',
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'low',
+      requiresApproval: false,
+    })
+    const runtime = hub.runtimes.get(projectId)
+    const originalIsReadOnly = runtime.core.isReadOnly.bind(runtime.core)
+    const createsBefore = sessions.calls.filter(call => call.method === 'createSession').length
+    runtime.core.isReadOnly = () => true
+    try {
+      await command(hub, projectId, 'policy.update', { assignment: { mode: 'auto' } })
+    } finally {
+      runtime.core.isReadOnly = originalIsReadOnly
+    }
+    let boot = await hub.bootstrap({ projectId })
+    assert.equal(Object.values(boot.snapshot.seats ?? {}).length, 0)
+    assert.equal(sessions.calls.filter(call => call.method === 'createSession').length, createsBefore)
+    await hub.provisionAutoSeats(projectId)
+    boot = await hub.bootstrap({ projectId })
+    assert.equal(Object.values(boot.snapshot.seats ?? {}).length, 1)
+    assert.equal(sessions.calls.filter(call => call.method === 'createSession').length, createsBefore + 1)
   } finally {
     await hub.close()
   }

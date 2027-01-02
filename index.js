@@ -50,6 +50,15 @@ function resolveStructuredLogFile(ctx) {
   return null
 }
 
+async function listAgentPresets(ctx) {
+  const service = typeof ctx.get === 'function' ? ctx.get('agentPresets') : null
+  if (service === null || service === undefined) return []
+  const roster = typeof service.remoteExportList === 'function'
+    ? await service.remoteExportList()
+    : { presets: await service.list() }
+  return Array.isArray(roster?.presets) ? roster.presets : []
+}
+
 export async function apply(ctx) {
   const logger = ctx.logger ?? console
   const fileSink = createFileLogSink(resolveStructuredLogFile(ctx))
@@ -117,6 +126,7 @@ export async function apply(ctx) {
       maxPendingCommands: limits.maxPendingCommands,
       pluginVersion: CURRENT_VERSION,
       maxProjects: limits.maxProjects,
+      listAgentPresets: () => listAgentPresets(ctx),
       onRuntimeOpened: runtime => {
         if (workersEnabled) startRuntimeWorkers(runtime)
       },

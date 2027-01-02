@@ -200,6 +200,7 @@ window.__ModuleLoader__.load({
         rotationMode: ['manual', 'perWorkItem', 'perPhase'].includes(sessions.rotationMode) ? sessions.rotationMode : 'manual',
         sessionContextHighWater: String(sessions.contextHighWaterPercent ?? 75),
         allowReplacement: sessions.allowReplacement === true,
+        agentPreset: typeof sessions.agentPreset === 'string' ? sessions.agentPreset : '',
       }
     }
 
@@ -223,6 +224,7 @@ window.__ModuleLoader__.load({
         && integerIn(form.eventMaxAgeDays, 0, 3650)
         && integerIn(form.eventMaxEvents, 0, 1000000)
         && integerIn(form.sessionContextHighWater, 1, 100)
+        && typeof form.agentPreset === 'string'
         && (form.rotationMode === 'manual' || form.allowReplacement === true)
     }
 
@@ -1625,6 +1627,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-wb-item-meta' },
             h('span', null, state.label),
             item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+            item.phase ? h('span', null, '阶段 ' + item.phase) : null,
             item.taskType ? h('span', null, '类型 ' + item.taskType) : null,
             requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
             acceptance ? h('span', { className: 'smn-wb-item-acceptance', title: acceptance }, '验收：' + acceptance) : null,
@@ -1671,6 +1674,7 @@ window.__ModuleLoader__.load({
     function ObjectiveCard({ objective, workItems, summary, seats, workItemsById, runsById, verdicts, outbox, roles, capabilityMap, activeRunsBySeat, busy, onAddWorkItem, onAssign }) {
       const [title, setTitle] = useState('')
       const [acceptance, setAcceptance] = useState('')
+      const [phase, setPhase] = useState('')
       const [requiredRole, setRequiredRole] = useState('')
       const done = summary?.done ?? workItems.filter(item => item.state === 'done').length
       const total = summary?.total ?? workItems.length
@@ -1684,11 +1688,13 @@ window.__ModuleLoader__.load({
         const ok = await onAddWorkItem(objective.id, {
           title: nextTitle,
           acceptance: nextAcceptance,
+          phase: phase.trim() || null,
           requiredRole: requiredRole || null,
         })
         if (ok) {
           setTitle('')
           setAcceptance('')
+          setPhase('')
           setRequiredRole('')
         }
       }
@@ -1734,6 +1740,15 @@ window.__ModuleLoader__.load({
             placeholder: '验收标准',
             'aria-label': '验收标准',
             onChange: event => setAcceptance(event.target.value),
+          }),
+          h('input', {
+            className: 'smn-input',
+            value: phase,
+            maxLength: 80,
+            disabled: busy,
+            placeholder: '阶段（可选，如 design）',
+            'aria-label': '阶段',
+            onChange: event => setPhase(event.target.value),
           }),
           h('select', {
             className: 'smn-select',
@@ -2102,6 +2117,7 @@ window.__ModuleLoader__.load({
       const [showWorkItemForm, setShowWorkItemForm] = useState(false)
       const [workTitle, setWorkTitle] = useState('')
       const [workAcceptance, setWorkAcceptance] = useState('')
+      const [workPhase, setWorkPhase] = useState('')
       const [workRole, setWorkRole] = useState('')
       const [workTaskType, setWorkTaskType] = useState('')
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
@@ -2171,12 +2187,14 @@ window.__ModuleLoader__.load({
         const ok = await onAddWorkItem(selectedObjective.id, {
           title: workTitle.trim(),
           acceptance: workAcceptance.trim(),
+          phase: workPhase.trim() || null,
           requiredRole: workRole || null,
           taskType: workTaskType.trim() || null,
         })
         if (ok) {
           setWorkTitle('')
           setWorkAcceptance('')
+          setWorkPhase('')
           setWorkRole('')
           setWorkTaskType('')
           setShowWorkItemForm(false)
@@ -2340,6 +2358,9 @@ window.__ModuleLoader__.load({
             h('label', { className: 'smn-project-field' },
               h('span', { className: 'smn-project-field-label' }, '任务类型（可选）'),
               h('input', { className: 'smn-input', value: workTaskType, maxLength: 80, disabled: busy, placeholder: '如 deploy、refactor', 'aria-label': '任务类型', onChange: event => setWorkTaskType(event.target.value) })),
+            h('label', { className: 'smn-project-field' },
+              h('span', { className: 'smn-project-field-label' }, '阶段（可选）'),
+              h('input', { className: 'smn-input', value: workPhase, maxLength: 80, disabled: busy, placeholder: '如 design、build', 'aria-label': '阶段', onChange: event => setWorkPhase(event.target.value) })),
             h('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-end' } },
               h('select', { className: 'smn-select', value: workRole, disabled: busy, 'aria-label': '角色要求', onChange: event => setWorkRole(event.target.value) },
                 h('option', { value: '' }, '不限角色'), projectRoles.map(role => h('option', { key: role, value: role }, role))),
@@ -2422,6 +2443,8 @@ window.__ModuleLoader__.load({
       const [createOpen, setCreateOpen] = useState(false)
       const [createLabel, setCreateLabel] = useState('')
       const [createRolesText, setCreateRolesText] = useState('member')
+      const [createTitle, setCreateTitle] = useState('')
+      const [createPreset, setCreatePreset] = useState('')
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       if (!core) {
         return h('div', { className: 'smn-v3-team-page' },
@@ -2433,6 +2456,7 @@ window.__ModuleLoader__.load({
       const allSeats = sortByCreatedAt(Object.values(snapshot.seats ?? {}))
       const seats = allSeats.filter(seat => seat.state !== 'removed')
       const currentProjectId = snapshot.project?.id ?? null
+      const agentPresets = Array.isArray(core.agentPresets) ? core.agentPresets : []
       const objectivesById = new Map(Object.values(snapshot.objectives ?? {}).map(objective => [objective.id, objective]))
       const sessionItems = sessions?.items ?? []
       const availableSessionItems = sessionItems.filter(session => !session.archived)
@@ -2551,6 +2575,8 @@ window.__ModuleLoader__.load({
       function openCreate() {
         setCreateLabel('')
         setCreateRolesText('member')
+        setCreateTitle('')
+        setCreatePreset('')
         setCreateOpen(true)
       }
 
@@ -2559,11 +2585,18 @@ window.__ModuleLoader__.load({
         const label = createLabel.trim()
         const roles = parseList(createRolesText)
         if (!label || roles.length === 0 || busy) return
-        const ok = await onCreateSeat({ label, roles })
+        const ok = await onCreateSeat({
+          label,
+          roles,
+          title: createTitle.trim() || undefined,
+          agentPreset: createPreset || undefined,
+        })
         if (ok) {
           setCreateOpen(false)
           setCreateLabel('')
           setCreateRolesText('member')
+          setCreateTitle('')
+          setCreatePreset('')
         }
       }
 
@@ -2687,7 +2720,7 @@ window.__ModuleLoader__.load({
                 h('div', { style: { minWidth: 0 } },
                   h('div', { className: 'smn-v3-card-hint' }, '团队 / 新建会话'),
                   h('h2', { id: 'smn-team-create-title', className: 'smn-v3-drawer-title' }, '新建普通 DSH 会话'),
-                  h('p', { className: 'smn-v3-drawer-sub' }, '在项目工作区创建一个新的普通顶层会话（使用 DSH 默认预设），成功后立即绑定为席位；不是 Fork 或子 Agent。绑定失败时新会话会被自动归档清理。')),
+                  h('p', { className: 'smn-v3-drawer-sub' }, '在项目工作区创建一个新的普通顶层会话（可选标题与 DSH 预设），成功后立即绑定为席位；不是 Fork 或子 Agent。绑定或标题设置失败时新会话会被自动归档清理。')),
                 h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, autoFocus: true, onClick: closeOverlay }, '关闭')),
               h('div', { className: 'smn-v3-drawer-body' },
                 h('form', { className: 'smn-v3-form-card', onSubmit: createSeat },
@@ -2698,8 +2731,26 @@ window.__ModuleLoader__.load({
                     h('label', { className: 'smn-project-field' },
                       h('span', { className: 'smn-project-field-label' }, '角色（逗号分隔）'),
                       h('input', { className: 'smn-input', value: createRolesText, maxLength: 200, disabled: busy, placeholder: 'backend, review', 'aria-label': '新会话席位角色', onChange: event => setCreateRolesText(event.target.value) })),
+                    h('label', { className: 'smn-project-field' },
+                      h('span', { className: 'smn-project-field-label' }, '会话标题（可选）'),
+                      h('input', { className: 'smn-input', value: createTitle, maxLength: 80, disabled: busy, placeholder: '留空时使用席位名称', 'aria-label': '新会话标题', onChange: event => setCreateTitle(event.target.value) })),
+                    h('label', { className: 'smn-project-field' },
+                      h('span', { className: 'smn-project-field-label' }, 'DSH 预设'),
+                      h('select', {
+                        className: 'smn-select',
+                        value: createPreset,
+                        disabled: busy,
+                        'aria-label': '新会话 DSH 预设',
+                        onChange: event => setCreatePreset(event.target.value),
+                      },
+                      h('option', { value: '' }, 'DSH 默认预设'),
+                      agentPresets.map(preset => h('option', {
+                        key: preset.id,
+                        value: preset.id,
+                        disabled: typeof preset.broken === 'string' && preset.broken.length > 0,
+                      }, preset.name + (preset.isDefault ? '（默认）' : '') + (preset.broken ? '（不可用）' : ''))))),
                     h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !createLabel.trim() || parseList(createRolesText).length === 0 }, '创建并绑定'))),
-                h('p', { className: 'smn-v3-empty' }, '新会话使用项目工作区与 DSH 默认预设；创建后可在席位详情中继续调整角色和容量。'))))
+                h('p', { className: 'smn-v3-empty' }, '新会话使用项目工作区、指定标题与预设；标题默认取席位名称，预设留空使用 DSH 默认；创建后可在席位详情中继续调整角色和容量。'))))
           : null,
         selectedSeat
           ? h('div', { className: 'smn-v3-drawer-backdrop smn-team-drawer-backdrop', onClick: closeOverlay },
@@ -3086,7 +3137,7 @@ window.__ModuleLoader__.load({
           option.label)))
     }
 
-    function PolicyPanel({ policy, schedule, busy, onUpdatePolicy, onSetSchedule }) {
+    function PolicyPanel({ policy, schedule, busy, onUpdatePolicy, onSetSchedule, presets = [] }) {
       const paused = schedule === 'paused'
       const [form, setForm] = useState(() => policyFormFrom(policy))
       const policyKey = JSON.stringify({
@@ -3154,6 +3205,7 @@ window.__ModuleLoader__.load({
             rotationMode: form.rotationMode,
             contextHighWaterPercent: Number(form.sessionContextHighWater),
             allowReplacement: form.allowReplacement === true,
+            agentPreset: form.agentPreset || null,
           },
         })
       }
@@ -3301,9 +3353,27 @@ window.__ModuleLoader__.load({
                   },
                   h('option', { value: 'manual' }, '手动（换新会话继续）'),
                   h('option', { value: 'perWorkItem' }, '按工作项（推荐）'),
-                  h('option', { value: 'perPhase' }, '按阶段（运行边界）'))),
+                  h('option', { value: 'perPhase' }, '按阶段（按显式阶段轮换）'))),
+                h('label', { className: 'smn-policy-field' },
+                  h('span', { className: 'smn-policy-label' }, '新会话预设'),
+                  h('select', {
+                    className: 'smn-select',
+                    value: form.agentPreset,
+                    disabled: busy,
+                    'aria-label': '新会话 DSH 预设',
+                    onChange: event => setField('agentPreset', event.target.value),
+                  },
+                  h('option', { value: '' }, 'DSH 默认预设'),
+                  presets.map(preset => h('option', {
+                    key: preset.id,
+                    value: preset.id,
+                    disabled: typeof preset.broken === 'string' && preset.broken.length > 0,
+                  }, preset.name + (preset.isDefault ? '（默认）' : '') + (preset.broken ? '（不可用）' : ''))),
+                  form.agentPreset && !presets.some(preset => preset.id === form.agentPreset)
+                    ? h('option', { value: form.agentPreset }, form.agentPreset)
+                    : null)),
                 numberField('sessionContextHighWater', '上下文高水位', 1, 100, '%')),
-              h('p', { className: 'smn-policy-hint' }, '自动新增席位只在角色缺人时创建普通顶层会话；自动轮换只在无活动 Run 的席位边界发生，在途 Run 不迁移、不重投；上下文高水位达到阈值时也会在席位空闲后触发换新。手动“换新会话继续”不受“允许替代会话”开关限制。'))),
+              h('p', { className: 'smn-policy-hint' }, '自动新增席位只在角色缺人时创建普通顶层会话；自动轮换只在无活动 Run 的席位边界发生，在途 Run 不迁移、不重投；按阶段轮换读取工作项的显式阶段字段，未填写阶段的旧工作项沿用运行边界；上下文高水位达到阈值时也会在席位空闲后触发换新。新会话预设用于自动新增和自动轮换，留空使用 DSH 默认预设；手动新建和“换新会话继续”不受“允许替代会话”开关限制。'))),
           h('div', { className: 'smn-policy-actions' },
             h('p', { className: 'smn-policy-save-hint' },
               paused
@@ -4492,6 +4562,7 @@ window.__ModuleLoader__.load({
           row('目标', objective?.title ?? null),
           row('当前等待', waitingOnText(item)),
           row('负责角色', item.requiredRole ?? '不限角色'),
+          row('阶段', item.phase ?? null),
           row('任务类型', item.taskType ?? null),
           row('能力要求', capabilities.length ? capabilities.join(', ') : null),
           row('执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)),
@@ -4589,6 +4660,7 @@ window.__ModuleLoader__.load({
         ['目标', objective?.title ?? null],
         ['当前等待', waitingOnText(item)],
         ['负责角色', item.requiredRole ?? '不限角色'],
+        ['阶段', item.phase ?? null],
         ['任务类型', item.taskType ?? null],
         ['能力要求', capabilities.length ? capabilities.join(', ') : null],
         ['执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)],
@@ -5373,6 +5445,7 @@ window.__ModuleLoader__.load({
         busy: controlsBusy,
         onUpdatePolicy,
         onSetSchedule,
+        presets: Array.isArray(core.agentPresets) ? core.agentPresets : [],
       })
       const budgetPanel = h(BudgetPanel, {
         policy: snapshot.policy ?? {},
@@ -5889,6 +5962,7 @@ window.__ModuleLoader__.load({
           brief: '',
           acceptanceCriteria: [data.acceptance],
           requiredRole: data.requiredRole ?? null,
+          phase: data.phase ?? null,
           taskType: data.taskType ?? null,
           dependencies: [],
           risk: 'medium',
@@ -5921,6 +5995,8 @@ window.__ModuleLoader__.load({
           label: data.label,
           roles: data.roles,
           capacity: { maxRuns: 1 },
+          ...(typeof data.title === 'string' && data.title.trim().length > 0 ? { title: data.title.trim() } : {}),
+          ...(typeof data.agentPreset === 'string' && data.agentPreset.length > 0 ? { agentPreset: data.agentPreset } : {}),
         }, '已创建新会话并绑定席位。')
       }
 

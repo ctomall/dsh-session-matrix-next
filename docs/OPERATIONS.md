@@ -48,7 +48,7 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 - 一个 DSH 会话同一时刻最多绑定一个项目的席位。`seat.bind` 经 `ProjectHub` 的全局绑定队列检查会话目录；若会话已属于其他项目，返回 `session_bound_elsewhere`（HTTP 409，带所属 `projectId` 与 `seatId`）。
 - 启动时从各项目已绑定席位重建 `registry/session-bindings` 目录；目录缺失或损坏不会丢席位数据。若发现同一会话出现在多个项目，目录条目标记为 `conflict`，相关会话的 `session-work` 返回 `session_conflict`，同一会话的新绑定也被拒绝；需要人工从备份/项目快照修复冲突。
 - Agent 工具（`matrix_work` / `matrix_review` / 工具守卫）按调用会话的目录归属路由到对应项目，不信任模型传入的项目或席位参数。
-- 团队页可“新建会话”：`seat.create` 在项目工作目录创建普通 DSH 会话并绑定为席位；创建前写入 `registry/session-creations`，绑定失败或启动对账发现未提交操作时归档新会话。空闲席位可“解绑席位”：`seat.unbind` 保留 `state=removed` 记录与会话历史、递增 `bindingEpoch`、移除目录绑定并注销矩阵工具；有活动 Run 或未完成工作项引用时拒绝（`active_run_exists` / `seat_in_use`）。解绑不归档旧会话，会话选择器会标出已绑定到其他项目/冲突的会话并禁用选择。
+- 团队页可“新建会话”：`seat.create` 在项目工作目录创建普通 DSH 会话并绑定为席位，可选会话标题与 DSH 预设（留空时标题取席位名称、预设取策略 `sessions.agentPreset` 或 DSH 默认）；创建后通过 DSH `sessionController.rename` 写入标题。创建前写入 `registry/session-creations`；标题失败、绑定失败或启动对账发现未提交操作时归档新会话。空闲席位可“解绑席位”：`seat.unbind` 保留 `state=removed` 记录与会话历史、递增 `bindingEpoch`、移除目录绑定并注销矩阵工具；有活动 Run 或未完成工作项引用时拒绝（`active_run_exists` / `seat_in_use`）。解绑不归档旧会话，会话选择器会标出已绑定到其他项目/冲突的会话并禁用选择。
 - 当前版本不提供直接跨项目改绑、项目删除等操作；如需更换项目，先解绑再在目标项目绑定该会话（或新建会话）。解绑后的 `seatId` 不复用，但同一个 DSH 会话可重新绑定到新席位。
 
 ### 3.3 启动对账与 revision
@@ -65,6 +65,7 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 - **角色目录与依赖变更**：角色目录在设置-策略页维护；被活动席位、约束或未完成工作项直接引用的角色不能移除，需先处理引用。工作项依赖只能在尚未开始执行（无 Run）的工作项上编辑；保存会重新计算就绪/门禁状态，若返回 `409 dependency_cycle`，按提示移除环中的一条依赖后重试。修改后可在工作项详情与诊断时间线查看“工作项依赖已更新”，并用 `workItem.dependencies` 的 owner 回执核对。
 - **SLA 二次升级**：设置-策略页“催办后升级”配置首次催办后的二次检查延迟（默认 120 秒，1 秒–24 小时）。首次检查只在会话空闲且无汇报/结论时失败；运行中或等待审批时只催办一次。二次检查若会话已空闲则按超时失败，仍活动/等待审批则进入收件箱“SLA 升级”，由 owner 选择“继续等待”或“取消工作项”。继续等待后本次运行不再安排重复提醒；如需进一步处理，请在收件箱或工作项上进行明确操作并查看诊断时间线。
 - **claim 分派模式**：设置-策略页“分派方式”可选择自动/手动/领取，并设置“领取超时”（默认 120 秒）。领取模式下就绪工作项不自动分派，绑定席位通过 `matrix_work action=list` 查看可领取项并 `action=claim` 领取；项目暂停、项目/席位容量已满、席位隔离、无执行角色/能力或需要换新时领取会被拒绝。未投递或已投递但会话空闲的未开始领取到期后释放回待安排；活动/等待审批会话不会被打断。claim 为拉取模式，当前不自动唤醒空闲席位；owner 仍可在工作台手动分派作为覆盖。
+- **会话策略与显式阶段**：设置-策略页“会话与成员”可配置自动新增席位、轮换模式（手动/按工作项/按显式阶段）、上下文高水位、是否允许替代会话以及“新会话预设”。工作项表单、计划项与 `matrix_work` 可携带可选 `phase`；按阶段轮换只在该工作项阶段与席位当前 `sessionPhase` 不同时换新，未填写阶段的旧工作项沿用运行边界。自动新增与自动轮换只在项目运行、非只读、预算未耗尽且无活动 Run 时进行；预算耗尽或只读时应先恢复项目/预算，不能期待自动新增或轮换。标题/预设创建失败会在同一次请求返回错误并归档未绑定会话；如创建日志仍有待清理项，查看诊断 `hub.sessionCreations` 并在归档可用后重试或重启。
 - **长期归档**：事件保留默认 30 天 / 20000 条；超限事件折叠为基线快照与摘要。运行指标和 Actor/日志缓冲是派生统计，重启归零，不作为审计账本；审计以事件与迁移记录为准。
 
 ## 5. 常见故障处理
@@ -84,6 +85,8 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 | 会话“工作”视图未加入项目/显示了其他项目 | 会话未绑定，或目录冲突 | 在会话视图选择目标项目加入；若 `session_conflict`，检查各项目席位并恢复目录/备份 |
 | 活动/等待审批会话长时间无汇报或评审结论 | 首次催办后仍未完成，或状态读取异常 | 查看收件箱“SLA 升级”异常；确认会话仍在运行/等待审批后选择继续等待或取消工作项；检查策略 `sla.escalationMs` 与诊断中的 `run.sla.escalation` / `review.sla.escalation` 定时器 |
 | claim 模式有就绪工作项但无人领取 | 空闲席位未主动调用 `matrix_work`；角色/能力/容量/并发不满足；项目暂停或席位隔离 | 在席位会话调用 `matrix_work action=list` 查看 `available`，确认绑定席位、角色/能力、容量与项目并发；恢复项目运行；必要时由 owner 在“待安排”手动分派覆盖 |
+| 自动新增/自动轮换未发生 | 角色/能力仍有人可用（非缺角色）；项目暂停/只读/预算耗尽；当前会话仍有活动 Run；`perPhase` 下一工作项阶段与当前 `sessionPhase` 相同；未允许替代会话 | 检查策略 `sessions.autoCreateSeats`/`rotationMode`/`allowReplacement`/`agentPreset`、项目 schedule、预算与诊断中的创建日志/自动轮换日志；`perPhase` 需给工作项填写不同的 `phase` |
+| 新建会话报 `session_create_failed`（标题/预设） | DSH 拒绝标题（例如规范化后为空）、预设不存在或只读部署不允许 rename；Host 会归档未绑定会话 | 从错误详情读取 `sessionId`/`cleaned`，检查诊断 `hub.sessionCreations`；修正标题/预设后重试；若 `cleaned:false`，归档服务恢复后重启或使用相同 `operationId` 重试 |
 | 面板有多个项目但空项目没有数据 | 新项目尚无目标/工作项 | 在新项目下创建目标或计划；确认项目选择器值正确 |
 
 ## 6. 性能与容量基线
@@ -110,3 +113,4 @@ GET /session-matrix-next/api/core/diagnostics?projectId=<id>&limit=100
 - M3-5 真实验证使用任意会话 ID 验证跨项目唯一绑定与目录/路由，Agent 工具路由由单测夹具覆盖；未用真实 DSH 会话执行工具调用，会话内“工作”视图的多项目选择未做浏览器点击验证。
 - SLA 二次升级每个运行只升级一次，owner 选择“继续等待”后不再重复提醒；策略变更只影响之后的催办/升级；首次读取会话状态失败时不催办、不判失败，也不安排二次检查。
 - claim 为拉取模式，不自动向空闲席位发送领取通知或唤醒提示；领取租约只释放未开始且会话空闲或未投递的 Run，活动/等待审批会话不释放；未创建新 Release，生产 profile 未改动。
+- 会话策略限制：`phase` 可选，未填写时 `perPhase` 沿用旧运行边界；标题插件限制 80 字符、DSH 按 80 UTF-8 字节截断；预设由 DSH 校验；自动新增仅在 auto 分派且角色缺人时发生，claim 模式不自动新增席位；角色提示由工作单/预设提供，不自动修改 DSH 全局预设；未创建新 Release，生产 profile 未改动。

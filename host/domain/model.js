@@ -127,6 +127,9 @@ export function sessionPolicyOf(policy) {
       ? raw.contextHighWaterPercent
       : 75,
     allowReplacement: raw.allowReplacement === true,
+    agentPreset: typeof raw.agentPreset === 'string' && raw.agentPreset.trim().length > 0
+      ? raw.agentPreset.trim()
+      : null,
   }
 }
 
@@ -218,6 +221,7 @@ export const PLAN_LIMITS = Object.freeze({
   maxDependencies: 20,
   maxDependencyLength: 80,
   maxRoleLength: 80,
+  maxPhaseLength: 80,
   maxTaskTypeLength: 80,
   maxRequiredCapabilities: 10,
   maxCapabilityLength: 80,
@@ -277,6 +281,7 @@ const PLAN_ITEM_FIELDS = new Set([
   'acceptanceCriteria',
   'requiredRole',
   'requiredCapabilities',
+  'phase',
   'taskType',
   'dependencies',
   'risk',
@@ -744,6 +749,18 @@ function parsePolicyPatch(value) {
           'sessions.contextHighWaterPercent',
           POLICY_LIMITS.sessionContextHighWaterPercent,
         )
+      } else if (field === 'agentPreset') {
+        const preset = value.sessions.agentPreset
+        if (preset === null || preset === '') {
+          sessions.agentPreset = null
+        } else {
+          assert(
+            typeof preset === 'string' && preset.trim().length > 0 && preset.length <= 80,
+            'invalid_payload',
+            'sessions.agentPreset 必须是非空字符串、null，且不超过 80 个字符。',
+          )
+          sessions.agentPreset = preset.trim()
+        }
       } else {
         assert(false, 'invalid_payload', 'sessions 策略包含不支持的字段：' + field)
       }
@@ -873,15 +890,31 @@ function seatContextPressureHigh(state, seat, sessions) {
 
 /**
  * Automatic session rotation gating. A session scoped to one work item must
- * not receive a different work item; perPhase sessions stop receiving work
- * once a run in the current session has reached a terminal state; context
- * high water stops new assignments until the idle seat has been rotated.
+ * not receive a different work item; perPhase sessions move only when the
+ * explicit work-item phase differs (items without a phase keep the earlier
+ * run-boundary fallback); context high water stops new assignments until the
+ * idle seat has been rotated.
  */
-function seatRotationRequiredForItem(state, seat, item, sessionItemOverride) {
+function seatPhaseOf(seat) {
+  return typeof seat?.sessionPhase === 'string' && seat.sessionPhase.length > 0
+    ? seat.sessionPhase
+    : null
+}
+
+function itemPhaseOf(item) {
+  return typeof item?.phase === 'string' && item.phase.length > 0 ? item.phase : null
+}
+
+function seatRotationRequiredForItem(state, seat, item, sessionItemOverride, sessionPhaseOverride) {
   const sessions = automaticRotationPolicy(state)
   if (sessions === null) return false
   if (seatContextPressureHigh(state, seat, sessions)) return true
-  if (sessions.rotationMode === 'perPhase' && seatHasTerminalRunInCurrentSession(state, seat)) return true
+  if (sessions.rotationMode === 'perPhase') {
+    const currentPhase = sessionPhaseOverride === undefined ? seatPhaseOf(seat) : sessionPhaseOverride
+    const itemPhase = itemPhaseOf(item)
+    if (currentPhase !== null && itemPhase !== null) return itemPhase !== currentPhase
+    return seatHasTerminalRunInCurrentSession(state, seat)
+  }
   if (sessions.rotationMode === 'perWorkItem') {
     const current = sessionItemOverride === undefined ? seatSessionWorkItemId(state, seat) : sessionItemOverride
     if (current !== null && current !== item.id) return true
@@ -892,12 +925,15 @@ function seatRotationRequiredForItem(state, seat, item, sessionItemOverride) {
 /**
  * Rotations the host may perform now. Only idle, non-quarantined seats are
  * eligible; in-flight runs are never migrated. perWorkItem rotates only when
- * another work item needs a fresh session; perPhase rotates after a terminal
- * run in the current session; context high water rotates idle seats when the
- * policy also allows replacement sessions.
+ * another work item needs a fresh session; perPhase rotates when waiting work
+ * has a different explicit phase (or a no-phase item follows completed work);
+ * context high water rotates idle seats when the policy also allows
+ * replacement sessions. Budget exhaustion, pause and read-only writes stop
+ * automatic rotation before a session is created.
  */
 export function planAutomaticSessionRotations(state) {
   if (state.project?.schedule === 'paused') return []
+  if (budgetStatus(state).exhausted) return []
   const sessions = automaticRotationPolicy(state)
   if (sessions === null) return []
   const catalog = roleCatalogOf(state)
@@ -927,8 +963,24 @@ export function planAutomaticSessionRotations(state) {
       plans.push({ seatId: seat.id, reason: 'context_high_water', sessionId: seat.sessionId })
       continue
     }
-    if (sessions.rotationMode === 'perPhase' && seatHasTerminalRunInCurrentSession(state, seat)) {
-      plans.push({ seatId: seat.id, reason: 'per_phase', sessionId: seat.sessionId })
+    if (sessions.rotationMode === 'perPhase') {
+      if (!canAssignMore) continue
+      const current = seatPhaseOf(seat)
+      const reviewCapable = seatCapabilitySet(catalog, seat).has('review')
+      const needsPhaseRotation = item => {
+        const itemPhase = itemPhaseOf(item)
+        if (current !== null && itemPhase !== null) return itemPhase !== current
+        return seatHasTerminalRunInCurrentSession(state, seat)
+      }
+      const waitingExecute = readyItems.some(item => (
+        seatSupportsWorkItem(catalog, seat, item) && needsPhaseRotation(item)
+      ))
+      const waitingReview = reviewCapable && reviewItems.some(item => (
+        !executeRunSeatIds(state, item).has(seat.id) && needsPhaseRotation(item)
+      ))
+      if (waitingExecute || waitingReview) {
+        plans.push({ seatId: seat.id, reason: 'per_phase', sessionId: seat.sessionId })
+      }
       continue
     }
     if (sessions.rotationMode === 'perWorkItem') {
@@ -983,6 +1035,7 @@ export function planAutoAssignments(state) {
     ))
   const assignments = []
   const plannedSessionItem = new Map()
+  const plannedSessionPhase = new Map()
   for (const item of readyItems) {
     if (activeTotal >= projectMax) break
     let selected = null
@@ -996,6 +1049,7 @@ export function planAutoAssignments(state) {
         seat,
         item,
         plannedSessionItem.has(seat.id) ? plannedSessionItem.get(seat.id) : undefined,
+        plannedSessionPhase.has(seat.id) ? plannedSessionPhase.get(seat.id) : undefined,
       )) continue
       const active = activeBySeat.get(seat.id) ?? 0
       if (active >= seat.capacity.maxRuns) continue
@@ -1014,6 +1068,7 @@ export function planAutoAssignments(state) {
     if (selected === null) continue
     assignments.push({ workItemId: item.id, seatId: selected.id })
     plannedSessionItem.set(selected.id, item.id)
+    plannedSessionPhase.set(selected.id, itemPhaseOf(item))
     activeBySeat.set(selected.id, selectedActive + 1)
     totalBySeat.set(selected.id, selectedTotal + 1)
     activeTotal += 1
@@ -1176,6 +1231,7 @@ export function planAutoSeatCreation(state) {
   if (!sessions.autoCreateSeats) return []
   if (state.policy?.assignment?.mode !== 'auto') return []
   if (state.project?.schedule === 'paused') return []
+  if (budgetStatus(state).exhausted) return []
   const catalog = roleCatalogOf(state)
   const seats = Object.values(state.seats ?? {}).filter(seat => seat.state === 'bound')
   const readyItems = Object.values(state.workItems ?? {})
@@ -1240,6 +1296,7 @@ export function planAutoReviews(state) {
     ))
   const reviews = []
   const plannedReviewSessionItem = new Map()
+  const plannedReviewSessionPhase = new Map()
   for (const item of reviewItems) {
     if (activeTotal >= projectMax) break
     const executorSeatIds = executeRunSeatIds(state, item)
@@ -1256,6 +1313,7 @@ export function planAutoReviews(state) {
         seat,
         item,
         plannedReviewSessionItem.has(seat.id) ? plannedReviewSessionItem.get(seat.id) : undefined,
+        plannedReviewSessionPhase.has(seat.id) ? plannedReviewSessionPhase.get(seat.id) : undefined,
       )) continue
       const active = activeBySeat.get(seat.id) ?? 0
       if (active >= seat.capacity.maxRuns) continue
@@ -1274,6 +1332,7 @@ export function planAutoReviews(state) {
     if (selected === null) continue
     reviews.push({ workItemId: item.id, reviewerSeatId: selected.id })
     plannedReviewSessionItem.set(selected.id, item.id)
+    plannedReviewSessionPhase.set(selected.id, itemPhaseOf(item))
     activeBySeat.set(selected.id, selectedActive + 1)
     totalReviewBySeat.set(selected.id, selectedTotal + 1)
     activeTotal += 1
@@ -1748,6 +1807,14 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       }
     }
 
+    if (raw.phase !== undefined && raw.phase !== null) {
+      if (typeof raw.phase !== 'string' || raw.phase.trim().length === 0) {
+        add(path + '.phase', 'invalid_type', '阶段必须是非空字符串或 null。')
+      } else if (raw.phase.length > PLAN_LIMITS.maxPhaseLength) {
+        add(path + '.phase', 'too_long', '阶段不能超过 ' + PLAN_LIMITS.maxPhaseLength + ' 个字符。')
+      }
+    }
+
     const risk = raw.risk ?? 'medium'
     if (!RISK_LEVEL_SET.has(risk)) {
       add(path + '.risk', 'invalid_value', '工作项风险级别必须是 low、medium 或 high。')
@@ -1868,6 +1935,7 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       acceptanceCriteria: [...raw.acceptanceCriteria],
       requiredRole: raw.requiredRole ?? null,
       requiredCapabilities: [...entry.requiredCapabilities],
+      phase: typeof raw.phase === 'string' ? raw.phase.trim() : null,
       taskType: raw.taskType ?? null,
       dependencies,
       risk,
@@ -2169,6 +2237,7 @@ function assignExecutionRun(draft, item, seat, runId, at, {
   }
   draft.runs[runId] = run
   seat.sessionWorkItemId = item.id
+  seat.sessionPhase = itemPhaseOf(item)
   item.runIds.push(runId)
   touchWorkItem(item, at, {
     state: 'assigned',
@@ -3314,6 +3383,7 @@ function applyPreparedEvent(draft, event) {
         state: 'bound',
         bindingEpoch: 1,
         sessionWorkItemId: null,
+        sessionPhase: null,
         failureStreak: 0,
         quarantined: false,
         quarantineUntil: null,
@@ -3426,6 +3496,7 @@ function applyPreparedEvent(draft, event) {
       seat.bindingEpoch = (Number.isSafeInteger(seat.bindingEpoch) ? seat.bindingEpoch : 1) + 1
       seat.sessionHistory = history
       seat.sessionWorkItemId = null
+      seat.sessionPhase = null
       const budgetSeat = draft.budgetUsage?.seats?.[seat.id]
       if (isPlainObject(budgetSeat)) budgetSeat.pressureTokens = 0
       seat.rotatedAt = event.at
@@ -3477,6 +3548,7 @@ function applyPreparedEvent(draft, event) {
       seat.state = 'removed'
       seat.bindingEpoch = (Number.isSafeInteger(seat.bindingEpoch) ? seat.bindingEpoch : 1) + 1
       seat.sessionWorkItemId = null
+      seat.sessionPhase = null
       seat.quarantined = false
       seat.quarantineUntil = null
       seat.unboundAt = event.at
@@ -3506,6 +3578,15 @@ function applyPreparedEvent(draft, event) {
           taskType.length <= PLAN_LIMITS.maxTaskTypeLength,
           'invalid_payload',
           '任务类型不能超过 ' + PLAN_LIMITS.maxTaskTypeLength + ' 个字符。',
+        )
+      }
+      const phase = payload.phase ?? null
+      if (phase !== null) {
+        assert(typeof phase === 'string' && phase.trim().length > 0, 'invalid_payload', '阶段必须是非空字符串或 null。')
+        assert(
+          phase.length <= PLAN_LIMITS.maxPhaseLength,
+          'invalid_payload',
+          '阶段不能超过 ' + PLAN_LIMITS.maxPhaseLength + ' 个字符。',
         )
       }
       const requiredCapabilities = payload.requiredCapabilities ?? []
@@ -3571,6 +3652,7 @@ function applyPreparedEvent(draft, event) {
         acceptanceCriteria: [...payload.acceptanceCriteria],
         requiredRole,
         requiredCapabilities: [...requiredCapabilities],
+        phase: phase === null ? null : phase.trim(),
         taskType,
         dependencies: [...dependencies],
         risk,
@@ -4053,6 +4135,7 @@ function applyPreparedEvent(draft, event) {
         updatedAt: event.at,
       }
       reviewer.sessionWorkItemId = item.id
+      reviewer.sessionPhase = itemPhaseOf(item)
       item.runIds.push(payload.reviewRunId)
       touchWorkItem(item, event.at, {
         reviewerSeatId: reviewer.id,
@@ -4331,6 +4414,7 @@ function applyPreparedEvent(draft, event) {
         const seat = draft.seats?.[run.seatId]
         if (seat !== undefined && seat.sessionWorkItemId === item.id) {
           seat.sessionWorkItemId = null
+          seat.sessionPhase = null
           seat.updatedAt = event.at
         }
         touchWorkItem(item, event.at, {
@@ -4686,6 +4770,13 @@ export function assertProjectInvariants(state) {
       '席位连续失败计数无效：' + id,
     )
     assert(typeof seat.quarantined === 'boolean', 'invariant_violation', '席位隔离标记无效：' + id)
+    if (seat.sessionPhase !== undefined && seat.sessionPhase !== null) {
+      assert(
+        typeof seat.sessionPhase === 'string' && seat.sessionPhase.length > 0,
+        'invariant_violation',
+        '席位会话阶段无效：' + id,
+      )
+    }
     if (seat.quarantined) {
       assert(
         typeof seat.quarantineUntil === 'string' && !Number.isNaN(Date.parse(seat.quarantineUntil)),
@@ -4748,6 +4839,15 @@ export function assertProjectInvariants(state) {
     }
     assert(Array.isArray(item.requiredCapabilities), 'invariant_violation', '工作项 requiredCapabilities 必须是数组：' + id)
     assert(new Set(item.requiredCapabilities).size === item.requiredCapabilities.length, 'invariant_violation', '工作项能力要求重复：' + id)
+    if (item.phase !== undefined && item.phase !== null) {
+      assert(
+        typeof item.phase === 'string'
+          && item.phase.trim().length > 0
+          && item.phase.length <= PLAN_LIMITS.maxPhaseLength,
+        'invariant_violation',
+        '工作项阶段字段无效：' + id,
+      )
+    }
     if (!TERMINAL_WORK_ITEM_STATE_SET.has(item.state)) {
       assert(
         roleCatalogSupportsWorkItem(state.project.roleCatalog, item),

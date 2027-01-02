@@ -9,12 +9,14 @@ import {
   planAutoPlanRuns,
   planAutomaticSessionRotations,
   planAutoReviews,
+  planAutoSeatCreation,
   planDependencyUnlocks,
   planExecutionGates,
   budgetStatus,
   workItemRequiresCompletionGate,
   constraintGuardReason,
   assignmentPolicyOf,
+  sessionPolicyOf,
   PLAN_LIMITS,
   DomainError,
 } from '../host/domain/index.js'
@@ -1965,7 +1967,7 @@ test('perWorkItem automatic rotation gates a different work item until the idle 
   assert.deepEqual(replayProject(h.events), h.state)
 })
 
-test('perPhase and context high-water automatic rotation clear pressure and current-session state', () => {
+test('perPhase automatic rotation follows explicit work-item phases and context high water respects budget exhaustion', () => {
   const h = new Harness()
   h.apply('policy.updated', {
     assignment: { mode: 'manual' },
@@ -1976,22 +1978,41 @@ test('perPhase and context high-water automatic rotation clear pressure and curr
       contextHighWaterPercent: 75,
     },
   })
-  addItem(h, 'item_phase', { requiredRole: 'backend' })
-  h.apply('workItem.assigned', { id: 'item_phase', runId: 'run_phase', seatId: 'seat_exec' })
-  h.apply('workItem.cancelled', { id: 'item_phase', reason: 'phase done' })
+  addItem(h, 'item_design', { requiredRole: 'backend', phase: 'design' })
+  h.apply('workItem.assigned', { id: 'item_design', runId: 'run_design', seatId: 'seat_exec' })
+  assert.equal(h.state.seats.seat_exec.sessionPhase, 'design')
+  h.apply('workItem.cancelled', { id: 'item_design', reason: 'phase done' })
+  assert.deepEqual(planAutomaticSessionRotations(h.state), [])
+  addItem(h, 'item_design_2', { requiredRole: 'backend', phase: 'design' })
+  assert.deepEqual(planAutomaticSessionRotations(h.state), [])
+  h.apply('workItem.assigned', { id: 'item_design_2', runId: 'run_design_2', seatId: 'seat_exec' })
+  assert.equal(h.state.seats.seat_exec.sessionId, 'session_exec')
+  h.apply('workItem.cancelled', { id: 'item_design_2', reason: 'phase done' })
+  addItem(h, 'item_impl', { requiredRole: 'backend', phase: 'implement' })
   assert.deepEqual(planAutomaticSessionRotations(h.state).map(plan => [plan.seatId, plan.reason]), [
     ['seat_exec', 'per_phase'],
   ])
+  throwsCode(
+    () => h.apply('workItem.assigned', { id: 'item_impl', runId: 'run_impl_before', seatId: 'seat_exec' }),
+    'session_rotation_required',
+  )
   h.apply('seat.rotated', {
     seatId: 'seat_exec',
     sessionId: 'session_exec_2',
     fromSessionId: 'session_exec',
     reason: 'per_phase',
   })
+  assert.equal(h.state.seats.seat_exec.sessionPhase, null)
   assert.equal(planAutomaticSessionRotations(h.state).length, 0)
+  h.apply('workItem.assigned', { id: 'item_impl', runId: 'run_impl', seatId: 'seat_exec' })
+  assert.equal(h.state.seats.seat_exec.sessionPhase, 'implement')
+  h.apply('workItem.cancelled', { id: 'item_impl', reason: 'phase done' })
+
+  // Context high water uses the session threshold while the budget threshold
+  // still has headroom. The budget threshold and pause take precedence.
   h.apply('policy.updated', { sessions: { rotationMode: 'perWorkItem' } })
   h.apply('budget.sampled', {
-    samples: [{ seatId: 'seat_exec', pressureTokens: 80, contextWindow: 100 }],
+    samples: [{ seatId: 'seat_exec', pressureTokens: 76, contextWindow: 100 }],
   })
   assert.deepEqual(planAutomaticSessionRotations(h.state).map(plan => [plan.seatId, plan.reason]), [
     ['seat_exec', 'context_high_water'],
@@ -2003,6 +2024,13 @@ test('perPhase and context high-water automatic rotation clear pressure and curr
     reason: 'context_high_water',
   })
   assert.equal(h.state.budgetUsage.seats.seat_exec.pressureTokens, 0)
+  h.apply('budget.sampled', {
+    samples: [{ seatId: 'seat_exec', pressureTokens: 80, contextWindow: 100 }],
+  })
+  assert.equal(planAutomaticSessionRotations(h.state).length, 0)
+  h.apply('project.paused', { reason: 'budget' })
+  assert.equal(planAutomaticSessionRotations(h.state).length, 0)
+  h.apply('project.resumed', {})
   assert.equal(planAutomaticSessionRotations(h.state).length, 0)
   assert.deepEqual(replayProject(h.events), h.state)
 })
@@ -2281,4 +2309,90 @@ test('claim mode validates actor, seat, capacity, pause and lease release', () =
     mode: 'claim',
     claimTimeoutMs: 120_000,
   })
+})
+
+test('work item phase is validated on creation and plans and survives replay', () => {
+  const h = new Harness()
+  addItem(h, 'item_phase', { requiredRole: 'backend', phase: 'design' })
+  assert.equal(h.state.workItems.item_phase.phase, 'design')
+  throwsCode(
+    () => addItem(h, 'item_blank_phase', { phase: '   ' }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => addItem(h, 'item_long_phase', { phase: 'x'.repeat(PLAN_LIMITS.maxPhaseLength + 1) }),
+    'invalid_payload',
+  )
+  const issues = invalidPlanIssues(h, {
+    planId: 'plan_bad_phase',
+    objectiveId: 'objective_1',
+    items: [planItem('bad_phase', { phase: 42 })],
+  })
+  expectPlanIssue(issues, 'invalid_type', 'items[0].phase')
+
+  const planned = new Harness()
+  planned.apply('plan.accepted', {
+    planId: 'plan_phase',
+    objectiveId: 'objective_1',
+    items: [planItem('phase_item', { phase: ' build ' })],
+  })
+  assert.equal(planned.state.workItems.wi_phase_item.phase, 'build')
+  assertProjectInvariants(planned.state)
+  assert.deepEqual(replayProject(planned.events), planned.state)
+})
+
+test('session policy agent preset is optional and validated during partial updates', () => {
+  const h = new Harness()
+  assert.equal(sessionPolicyOf(h.state.policy).agentPreset, null)
+  h.apply('policy.updated', { sessions: { agentPreset: ' standard ' } })
+  assert.equal(h.state.policy.sessions.agentPreset, 'standard')
+  assert.equal(sessionPolicyOf(h.state.policy).agentPreset, 'standard')
+  throwsCode(
+    () => h.apply('policy.updated', { sessions: { agentPreset: 7 } }),
+    'invalid_payload',
+  )
+  throwsCode(
+    () => h.apply('policy.updated', { sessions: { agentPreset: 'x'.repeat(81) } }),
+    'invalid_payload',
+  )
+  h.apply('policy.updated', { sessions: { agentPreset: null } })
+  assert.equal(h.state.policy.sessions.agentPreset, null)
+  const legacy = new Harness()
+  delete legacy.state.policy.sessions.agentPreset
+  assertProjectInvariants(legacy.state)
+  assert.equal(sessionPolicyOf(legacy.state.policy).agentPreset, null)
+})
+
+test('automatic seat creation stops at pause, budget exhaustion and replaces only missing roles', () => {
+  const h = new Harness()
+  addItem(h, 'item_frontend', { requiredRole: 'frontend' })
+  h.apply('policy.updated', {
+    assignment: { mode: 'auto' },
+    sessions: { autoCreateSeats: true },
+  })
+  assert.deepEqual(planAutoSeatCreation(h.state).map(plan => plan.roleId), ['frontend'])
+  h.apply('project.paused', { reason: 'pause boundary' })
+  assert.deepEqual(planAutoSeatCreation(h.state), [])
+  h.apply('project.resumed', {})
+  h.apply('budget.sampled', { samples: [{ seatId: 'seat_exec', tokenTotal: 0 }] })
+  h.apply('budget.sampled', { samples: [{ seatId: 'seat_exec', tokenTotal: 2_000_000 }] })
+  assert.equal(budgetStatus(h.state).exhausted, true)
+  assert.deepEqual(planAutoSeatCreation(h.state), [])
+  assert.deepEqual(planAutomaticSessionRotations(h.state), [])
+})
+
+test('perPhase rotation falls back to run boundaries for work items without phases', () => {
+  const h = new Harness()
+  h.apply('policy.updated', {
+    assignment: { mode: 'manual' },
+    sessions: { rotationMode: 'perPhase', allowReplacement: true },
+  })
+  addItem(h, 'item_no_phase', { requiredRole: 'backend' })
+  h.apply('workItem.assigned', { id: 'item_no_phase', runId: 'run_no_phase', seatId: 'seat_exec' })
+  assert.equal(h.state.seats.seat_exec.sessionPhase, null)
+  h.apply('workItem.cancelled', { id: 'item_no_phase', reason: 'legacy boundary' })
+  addItem(h, 'item_no_phase_2', { requiredRole: 'backend' })
+  assert.deepEqual(planAutomaticSessionRotations(h.state).map(plan => [plan.seatId, plan.reason]), [
+    ['seat_exec', 'per_phase'],
+  ])
 })

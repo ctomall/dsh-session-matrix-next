@@ -381,6 +381,7 @@ test('structured work orders keep the full payload separate from the bounded mes
     deadline: null,
     expectedToolProtocol: 'matrix_work',
     requiredRole: 'backend',
+    phase: null,
     taskType: null,
     requiredCapabilities: ['build'],
   })

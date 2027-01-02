@@ -63,6 +63,8 @@ export class FakeSessionAdapter {
     this.sessions.set(sessionId, {
       id: sessionId,
       cwd: request.cwd,
+      agentPreset: request.agentPreset ?? null,
+      title: null,
       state: { cursor: 0, active: true, running: false, queue: null, pendingInput: [] },
       prompts: [],
       nextSeq: 1,
@@ -71,6 +73,18 @@ export class FakeSessionAdapter {
       sessionId,
       ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
     }
+  }
+
+  async renameSession(sessionId, title) {
+    this.calls.push({ method: 'renameSession', sessionId, title })
+    if (typeof title !== 'string' || title.trim().length === 0) {
+      const error = new Error('session title must contain visible characters')
+      error.code = 'session/title-invalid'
+      throw error
+    }
+    const session = this.requireSession(sessionId)
+    session.title = title.trim()
+    return { title: session.title, seq: session.nextSeq++ }
   }
 
   async promptText({ sessionId, text, mode = 'queue', requestId } = {}) {
@@ -117,6 +131,9 @@ export class FakeSessionAdapter {
         blank: false,
         agentAvailable: true,
         ...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+        ...(session.title === null
+          ? {}
+          : { projections: { kind: 'sequenced', values: { title: session.title } } }),
       })),
     }
   }

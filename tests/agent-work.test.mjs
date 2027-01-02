@@ -58,6 +58,7 @@ async function seed({ capacity = 1 } = {}) {
       acceptanceCriteria: ['acceptance evidence'],
       requiredRole: 'backend',
       requiredCapabilities: [],
+      phase: 'build',
       dependencies: [],
       risk: 'medium',
       requiresApproval: false,
@@ -108,6 +109,7 @@ test('matrix_work list/read resolve the bound seat and keep runs private to that
     assert.equal(list.seat.id, 'seat_exec')
     assert.equal(list.runs.length, 1)
     assert.equal(list.runs[0].runId, runId)
+    assert.equal(list.runs[0].phase, 'build')
     assert.equal(list.runs[0].canReport, true)
     assert.equal(list.runs[0].reportStatus, null)
 
@@ -119,10 +121,12 @@ test('matrix_work list/read resolve the bound seat and keep runs private to that
     assert.deepEqual(read.workOrder.acceptanceCriteria, ['acceptance evidence'])
     assert.equal(read.workOrder.brief, 'Work brief')
     assert.equal(read.workOrder.requiredRole, 'backend')
+    assert.equal(read.workOrder.phase, 'build')
     assert.equal(read.run.state, 'delivered')
     assert.equal(read.run.messageId, 'message_' + runId)
     assert.equal(read.report, null)
     assert.equal(read.workItem.title, 'Deliverable item')
+    assert.equal(read.workItem.phase, 'build')
 
     await assert.rejects(
       () => engine.agentWorkList('session_unbound'),

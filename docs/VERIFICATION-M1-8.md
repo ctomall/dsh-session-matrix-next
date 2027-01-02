@@ -1,28 +1,28 @@
 # M1-8 脚本化模型端到端与崩溃恢复验证记录
 
-验证时间：2027-01-02（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-02T01:56:31Z`。<br>
+验证时间：2027-01-02（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-02T02:15:01Z`。<br>
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
-验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项；后续补齐目标又新增 `seat-lifecycle`、`orphan-cleanup` 与 `sla-escalation` 场景，验证席位创建/解绑时的矩阵工具生命周期、启动时孤儿会话归档，以及活动会话首次催办后的二次检查与 owner 升级路径。
+验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项；后续补齐目标又新增 `seat-lifecycle`、`orphan-cleanup`、`sla-escalation` 与 `session-policy` 场景，验证席位创建/解绑时的矩阵工具生命周期、启动时孤儿会话归档、活动会话首次催办后的二次检查与 owner 升级路径，以及自动新增真实会话、标题/预设、显式阶段轮换与标题失败归档清理。
 
 ## 实现与验证范围
 
-- **M1-8 原始验证轮次不新增宿主业务命令、领域状态或工作台 UI**。M1-8 把 M1-1 至 M1-7 的计划、自动分派、Outbox、`matrix_work`/`matrix_review`、依赖解锁、持久 Timer 与异常收件箱串在真实 DSH 和模型驱动的 Turn 上验证。后续补齐目标在不改动既有 M1 断言的前提下，为 M1-8 增加 `coordinator-plan`、`seat-lifecycle`、`orphan-cleanup` 与 `sla-escalation` 场景；前两个沿用模型/工具侧断言，后两个验证新增的 `seat.create`/`seat.unbind`、启动归档对账以及 SLA 二次检查与 owner 升级。M1-8 自身不截图。
+- **M1-8 原始验证轮次不新增宿主业务命令、领域状态或工作台 UI**。M1-8 把 M1-1 至 M1-7 的计划、自动分派、Outbox、`matrix_work`/`matrix_review`、依赖解锁、持久 Timer 与异常收件箱串在真实 DSH 和模型驱动的 Turn 上验证。后续补齐目标在不改动既有 M1 断言的前提下，为 M1-8 增加 `coordinator-plan`、`seat-lifecycle`、`orphan-cleanup`、`sla-escalation` 与 `session-policy` 场景；前两个沿用模型/工具侧断言，后续场景验证新增的 `seat.create`/`seat.unbind`、启动归档对账、SLA 二次检查与 owner 升级，以及会话策略的自动新增/显式阶段轮换/标题与预设/失败清理。M1-8 自身不截图。
 - **新增可复现验证环境** `tests-e2e/m1-8/`：
   - `model-server.mjs`：只监听本机回环地址的 OpenAI Chat Completions 兼容脚本化模型，按请求中的工作单和工具列表确定性返回 `matrix_work read`、`matrix_work report`、`matrix_review pass` 或 `matrix_plan`；含 `/control` 接口用于在模型响应前暂停。
-  - `probe/index.js`：临时 DSH 插件，负责创建执行/评审/协调者三个会话、为它们选择 `scripted/scripted-model`、按场景包装 `sessionController.prompt` 注入“DSH 接受前阻塞”或“DSH 接受后阻塞”，并周期性审计会话历史与所有在线 Agent 的矩阵工具注册状态（`liveMatrixTools`）。
+  - `probe/index.js`：临时 DSH 插件，负责创建执行/评审/协调者三个会话、为它们选择 `scripted/scripted-model`、按场景包装 `sessionController.prompt` 注入“DSH 接受前阻塞”或“DSH 接受后阻塞”，并周期性审计会话历史、所有在线 Agent 的矩阵工具注册状态（`liveMatrixTools`）与 Agent 预设（`liveAgentPresets`）。
   - `run.mjs`：创建临时 `DSH_HOME` 与 profile、安装当前插件、启动脚本化模型与 DSH、通过 DSH Operator Connect + Owner API 设置目标/计划/席位、注入 `SIGKILL`、正常重启或孤儿清理重启并断言结果，最后生成脱敏证据。
-- **脚本化模型配置**（写在临时 profile 的 `cordis.patch.yml`，不在插件默认配置中）：provider `scripted`，model `scripted-model`，`api: openai-completions`，`baseURL` 指向本机回环模型服务，`apiKeyEnv: SCRIPTED_API_KEY`（启动 DSH 时提供哑值），不需要真实模型 API key。
+- **脚本化模型配置**（写在临时 profile 的 `cordis.patch.yml`，不在插件默认配置中）：provider `scripted`，model `scripted-model`，`api: openai-completions`，`baseURL` 指向本机回环模型服务，`apiKeyEnv: SCRIPTED_API_KEY`（启动 DSH 时提供哑值），并把 `agent-default-model` 指向 `scripted/scripted-model`，使自动新增的真实会话也走脚本化模型；不需要真实模型 API key。
 - **自动续跑配置**：临时 profile 在 `dsh.profile.bundles` 中显式启用 DSH 自带的实验性 bundle `@deepseek-ai/dsh-session-auto-resume`，配置为 `policy: resume`、`unsettledPolicy: resume`、`settleMs: 1000`、`concurrency: 4`。
 - **真实 Agent loop**：`matrix_work`/`matrix_review` 的调用由真实 DSH 的 Agent loop 执行；探针只创建/选择会话、注入崩溃和审计，不代模型调用插件工具。Owner API 只用于建立目标、计划、席位和读取验证结果。
 - `package.json` 增加 `test:e2e:m1-8` 脚本，并把 `tests-e2e/m1-8/**` 的语法检查纳入 `pnpm run check`；`files` 仍不包含 `tests-e2e`，验证环境不进入发布包。
 
 ## 自动化与端到端结果
 
-- `pnpm test`：**215 项通过**，0 失败。
+- `pnpm test`：**221 项通过**，0 失败。
 - `pnpm run check`：通过（含 `tests-e2e/m1-8/run.mjs`、`model-server.mjs` 与探针的 `node --check`）。
-- `node tests-e2e/m1-8/run.mjs`：**9 个场景全部通过，共 175 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
-- 本轮（P1 任务 5，claim 分派模式）在改动后运行 M1-8；本轮未新增真实 DSH 场景，结果保持 9 个场景 175 项。claim 的 Agent 工具/命令与租约释放由单测覆盖，策略字段与领取模式提示由原型对齐脚本覆盖；本轮的 `pnpm test` 为 215 项通过。
-- 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。`seat-lifecycle` 与 `orphan-cleanup` 分别断言矩阵工具安装/注销、会话跨项目绑定与归档、创建日志清理和已解绑席位记录保留；`sla-escalation` 断言首次催办、持久二次检查、owner 升级、无重复投递与继续/取消决定。
+- `node tests-e2e/m1-8/run.mjs`：**10 个场景全部通过，共 180 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
+- 本轮（P1 任务 6，会话策略补齐）在改动后运行 M1-8，新增 `session-policy` 5 项，完整结果为 10 个场景 180 项；本轮的 `pnpm test` 为 221 项通过。
+- 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。`seat-lifecycle` 与 `orphan-cleanup` 分别断言矩阵工具安装/注销、会话跨项目绑定与归档、创建日志清理和已解绑席位记录保留；`sla-escalation` 断言首次催办、持久二次检查、owner 升级、无重复投递与继续/取消决定；`session-policy` 断言策略预设名单、真实会话标题与预设、自动新增席位、显式阶段轮换与失败归档清理。
 
 ### 场景结果总览
 
@@ -37,12 +37,13 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 | `seat-lifecycle` | 不崩溃 | 手动分派下 `seat.create` 创建真实会话并绑定；不发送消息 | 新会话 `bound` 且安装三个矩阵工具；`seat.unbind` 后席位 `removed`、工具注销、会话保留未归档 | — | 0 / 0 |
 | `orphan-cleanup` | 正常停止后注入未提交创建日志并重启 | 创建并解绑真实会话，随后停止 DSH，向 `registry/session-creations` 写入孤儿意图 | 工作区归档集合包含该会话；创建日志清空；席位记录仍为 `removed` | — | 0 / 0 |
 | `sla-escalation` | 不崩溃（脚本化模型首个工作单响应被挂起） | 手动分派并显式指派一个执行 Run；`executeMs=2s`、`escalationMs=8s`；真实执行会话保持运行 | 首次检查只催办一次并安排持久二次检查；二次检查打开 `sla_escalated` 异常且 Run 仍活动，无重复投递；owner 继续等待后保持运行，取消后运行与工作项均 `cancelled` | 1 | 0 / 0 |
+| `session-policy` | 不崩溃 | 新项目手动创建评审席位与两个阶段工作项；`autoCreateSeats=true`、`rotationMode=perPhase`、`agentPreset=cordis` | 自动新增真实执行席位并完成两阶段工作项；两席位按显式阶段轮换到带新标题/预设的会话；非法标题创建工作项被归档，创建日志清零 | 1 | 0 / 0 |
 
-前五个崩溃场景的 DSH 退出信号均为 `SIGKILL`；`orphan-cleanup` 使用正常停止（`SIGTERM`）后注入创建日志并重启，`seat-lifecycle` 与 `sla-escalation` 不重启。除 `sla-escalation` 中被 owner 主动取消的运行外，完成型 Run 最终都满足：执行 Run 的 `run.reported` 事件恰 1 条、评审 Run 的 `review.completed` 事件恰 1 条、两类 Run 的 `run.delivered` 事件各恰 1 条；每个投递在目标会话的 `user/message` 与 `agent/inbox/spliced` 都恰 1 次（三个会话合计也恰 1 次）；每个执行 Run 恰调用 `matrix_work read` 与 `matrix_work report` 各 1 次，每个评审 Run 恰调用 `matrix_work read` 与 `matrix_review` 各 1 次；所有场景最终 open 异常为 0。
+前五个崩溃场景的 DSH 退出信号均为 `SIGKILL`；`orphan-cleanup` 使用正常停止（`SIGTERM`）后注入创建日志并重启，`seat-lifecycle`、`sla-escalation` 与 `session-policy` 不重启。除 `sla-escalation` 中被 owner 主动取消的运行外，完成型 Run 最终都满足：执行 Run 的 `run.reported` 事件恰 1 条、评审 Run 的 `review.completed` 事件恰 1 条、两类 Run 的 `run.delivered` 事件各恰 1 条；每个投递在目标会话的 `user/message` 与 `agent/inbox/spliced` 都恰 1 次（三个会话合计也恰 1 次）；每个执行 Run 恰调用 `matrix_work read` 与 `matrix_work report` 各 1 次，每个评审 Run 恰调用 `matrix_work read` 与 `matrix_review` 各 1 次；所有场景最终 open 异常为 0。
 
 ### 协调者自动拆解（coordinator-plan）
 
-该场景在已有执行/评审席位之外绑定 `seat_coord`（角色 `coordinator`，会话 `session-smn-m18-coord`），将分派模式设为手动，然后创建空目标。`objective.create` 在同一提交中自动生成 `planRun`；Outbox 把 `[Session Matrix 计划工作单]` 投递给协调者会话。脚本化模型先调用 `matrix_work read` 读取计划工作单，再调用 `matrix_plan` 提交一个带验收标准的计划项。Host 校验通过后创建 `plan` 和 `workItem`，计划 Run 自动结算；由于分派为手动，工作项保持 `ready`，不产生执行/评审模型调用。11 项场景断言覆盖计划 Run 类型与状态、计划条数、`plan.accepted` 事件、工作项角色与状态、无额外执行/评审 Run、无 open 异常、投递效果、投递消息次数、`matrix_work:read`/`matrix_plan` 工具调用，以及模型确实收到计划工作单。原有 6 个场景（26 + 28 + 29 + 33 + 29 + 11 = 156 项）通过；新增 `seat-lifecycle` 8 项与 `orphan-cleanup` 5 项后为 169 项；再新增 `sla-escalation` 6 项后完整结果为 175 项，无 pageerror。
+该场景在已有执行/评审席位之外绑定 `seat_coord`（角色 `coordinator`，会话 `session-smn-m18-coord`），将分派模式设为手动，然后创建空目标。`objective.create` 在同一提交中自动生成 `planRun`；Outbox 把 `[Session Matrix 计划工作单]` 投递给协调者会话。脚本化模型先调用 `matrix_work read` 读取计划工作单，再调用 `matrix_plan` 提交一个带验收标准的计划项。Host 校验通过后创建 `plan` 和 `workItem`，计划 Run 自动结算；由于分派为手动，工作项保持 `ready`，不产生执行/评审模型调用。11 项场景断言覆盖计划 Run 类型与状态、计划条数、`plan.accepted` 事件、工作项角色与状态、无额外执行/评审 Run、无 open 异常、投递效果、投递消息次数、`matrix_work:read`/`matrix_plan` 工具调用，以及模型确实收到计划工作单。原有 6 个场景（26 + 28 + 29 + 33 + 29 + 11 = 156 项）通过；新增 `seat-lifecycle` 8 项与 `orphan-cleanup` 5 项后为 169 项；再新增 `sla-escalation` 6 项后为 175 项；最后新增 `session-policy` 5 项后完整结果为 180 项，无 pageerror。
 
 ### 席位生命周期（seat-lifecycle）
 
@@ -57,7 +58,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - `session-work` 返回未绑定加入表单；
 - 解绑后三个矩阵工具全部注销。
 
-该场景不发送 prompt，因此创建的新会话不会触发模型调用；它验证了“新建会话并绑定”与“解绑保留会话、注销工具”两条真实 DSH 路径。新建与解绑的界面交互由原型对齐脚本的 41/41 检查覆盖。
+该场景不发送 prompt，因此创建的新会话不会触发模型调用；它验证了“新建会话并绑定”与“解绑保留会话、注销工具”两条真实 DSH 路径。新建与解绑的界面交互由原型对齐脚本覆盖（当前 45/45）。
 
 ### 孤儿会话清理（orphan-cleanup）
 
@@ -76,6 +77,18 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 
 该场景不注入崩溃，验证的是真实 DSH 会话运行期间“首次催办 → 持久二次检查 → owner 收件箱升级 → 继续等待/取消”的完整路径；它不截图，界面标签由既有收件箱渲染与客户端映射覆盖，策略字段由原型对齐脚本检查。
 
+
+### 会话策略（session-policy）
+
+该场景在独立的真实项目中运行，先以手动分派创建评审席位（`title=Policy Reviewer`、`agentPreset=standard`），再为不存在的 `autoseat` 角色设置 `autoCreateSeats=true`、`rotationMode=perPhase`、`agentPreset=cordis`。工作项 `build` 在切换为自动分派后触发自动新增真实执行席位，席位默认标题为 `自动 · autoseat`、预设为 `cordis`，脚本化模型完成执行与评审。随后创建 `verify` 阶段工作项，空闲的执行席位与评审席位都按显式阶段轮换为新的真实会话（默认标题 `席位名称 · 新会话`、预设继承策略），完成后两个席位的 `sessionPhase` 都为 `verify`。最后用只含零宽字符的标题调用 `seat.create`，DSH 拒绝标题，Host 归档刚创建的未绑定会话并清空创建日志。5 项断言验证：
+
+- 插件 `/core/bootstrap` 暴露 DSH 的 Agent 预设名单（`standard` 与 `cordis`）；
+- `seat.create` 设置了标题 `Policy Reviewer` 与预设 `standard`；
+- `autoCreateSeats` 创建的真实会话绑定为执行席位，标题为 `自动 · autoseat`、预设为 `cordis`，工作项 `build` 完成且记录显式阶段；
+- `perPhase` 让执行与评审席位都在 `verify` 阶段换新，旧会话进入 `sessionHistory`，新标题与预设正确，第二个工作项完成；
+- 标题失败返回 `session_create_failed`，新增会话恰好 1 个且已归档，`hub.sessionCreations` 为 `{ total: 0, cleanupFailed: 0 }`，未创建 `Bad title seat` 席位。
+
+该场景不注入崩溃；失败清理验证的是正常创建错误路径，崩溃遗留创建的归档由 `orphan-cleanup` 覆盖。真实 title/preset 由 `sessionController.rename` 与 `sessionController.create` 写入，Agent 预设通过探针 `liveAgentPresets` 读取。
 
 ### 无崩溃基线
 
@@ -138,9 +151,9 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 ## 自动化与本地检查
 
 ```text
-pnpm test                    # 215 项通过，0 失败
+pnpm test                    # 221 项通过，0 失败
 pnpm run check               # 通过（含 e2e 脚本语法检查）
-node tests-e2e/m1-8/run.mjs  # 9 个场景全部通过，175 项断言
+node tests-e2e/m1-8/run.mjs  # 10 个场景全部通过，180 项断言
 git diff --check             # 通过
 ```
 
