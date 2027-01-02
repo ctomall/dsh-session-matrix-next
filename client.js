@@ -957,6 +957,313 @@ window.__ModuleLoader__.load({
       return body.data
     }
 
+    const QUICK_CREATE_STORE_CLEANUP_MS = 5000
+    const QUICK_CREATE_TITLE_MAX = 160
+    const QUICK_CREATE_BRIEF_MAX = 4000
+    const QUICK_CREATE_ACCEPTANCE_MAX = 500
+    const smnQuickCreateStores = new Map()
+
+    function quickCreateDraftSeed(value) {
+      const text = String(value ?? '').trim()
+      if (text.length === 0) return { title: '', brief: '' }
+      const lines = text.split(/\r?\n/)
+      const firstIndex = lines.findIndex(line => line.trim().length > 0)
+      const firstLine = (lines[firstIndex] ?? '').trim()
+      const rest = lines.slice(firstIndex + 1).join('\n').trim()
+      if (firstLine.length > QUICK_CREATE_TITLE_MAX) {
+        const overflow = firstLine.slice(QUICK_CREATE_TITLE_MAX).trim()
+        return {
+          title: firstLine.slice(0, QUICK_CREATE_TITLE_MAX).trim(),
+          brief: [overflow, rest].filter(part => part.length > 0).join('\n').slice(0, QUICK_CREATE_BRIEF_MAX),
+        }
+      }
+      return { title: firstLine, brief: rest.slice(0, QUICK_CREATE_BRIEF_MAX) }
+    }
+
+    function quickCreateStoreFor(sessionId) {
+      let store = smnQuickCreateStores.get(sessionId)
+      if (store === undefined) {
+        store = createQuickCreateStore(sessionId)
+        smnQuickCreateStores.set(sessionId, store)
+      }
+      return store
+    }
+
+    function createQuickCreateStore(sessionId) {
+      let state = {
+        open: false,
+        seedKey: 0,
+        seed: { title: '', brief: '' },
+        bindingLoaded: false,
+        bindingLoading: false,
+        bound: false,
+        bindingError: '',
+        projectId: '',
+        projectName: '',
+        revision: null,
+        schedule: 'running',
+        projectLoaded: false,
+        projectLoading: false,
+        projectError: '',
+        objectives: [],
+        roles: [],
+        gates: { executionRisks: [], completionRisks: [] },
+        creating: false,
+        createError: '',
+        createNotice: '',
+      }
+      const listeners = new Set()
+      let cleanupTimer = null
+
+      function get() {
+        return state
+      }
+
+      function publish(patch) {
+        state = { ...state, ...patch }
+        for (const listener of [...listeners]) {
+          try {
+            listener()
+          } catch {
+            // A broken view must not stop the other composer entry.
+          }
+        }
+      }
+
+      function subscribe(listener) {
+        if (cleanupTimer !== null) {
+          clearTimeout(cleanupTimer)
+          cleanupTimer = null
+        }
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+          if (listeners.size === 0 && cleanupTimer === null) {
+            cleanupTimer = setTimeout(() => {
+              cleanupTimer = null
+              if (listeners.size === 0 && smnQuickCreateStores.get(sessionId) === store) {
+                smnQuickCreateStores.delete(sessionId)
+              }
+            }, QUICK_CREATE_STORE_CLEANUP_MS)
+          }
+        }
+      }
+
+      async function ensureBinding() {
+        if (state.bindingLoaded || state.bindingLoading) return
+        publish({ bindingLoading: true, bindingError: '' })
+        try {
+          const data = await request(
+            '/core/session-work?sessionId=' + encodeURIComponent(sessionId),
+            {},
+            { skipProject: true },
+          )
+          const bound = data?.bound === true
+          const next = {
+            bindingLoading: false,
+            bindingLoaded: true,
+            bound,
+            bindingError: '',
+            revision: data?.revision ?? null,
+          }
+          if (bound) {
+            next.projectId = data?.project?.id ?? ''
+            next.projectName = data?.project?.name ?? ''
+            next.schedule = data?.schedule?.state === 'paused' ? 'paused' : 'running'
+          } else {
+            next.projectId = ''
+            next.projectName = ''
+            next.schedule = 'running'
+            next.projectLoaded = false
+            next.projectLoading = false
+            next.projectError = ''
+          }
+          publish(next)
+          if (state.open && state.bound) await loadProjectData()
+        } catch (failed) {
+          publish({
+            bindingLoading: false,
+            bindingLoaded: true,
+            bound: false,
+            bindingError: friendlyFailure(failed, '无法读取当前会话的项目绑定。'),
+          })
+        }
+      }
+
+      async function loadProjectData() {
+        if (!state.bound || state.projectId.length === 0 || state.projectLoading) return false
+        publish({ projectLoading: true, projectError: '' })
+        try {
+          const data = await request(
+            '/core/bootstrap?view=workbench&itemLimit=1&projectId=' + encodeURIComponent(state.projectId),
+            {},
+            { skipProject: true },
+          )
+          const snapshot = data?.snapshot ?? {}
+          const project = snapshot.project ?? data?.project ?? {}
+          const objectives = Object.values(snapshot.objectives ?? {})
+            .filter(objective => objective !== null && typeof objective.id === 'string')
+            .sort((left, right) => (
+              String(right.createdAt ?? '').localeCompare(String(left.createdAt ?? ''))
+              || String(left.id ?? '').localeCompare(String(right.id ?? ''))
+            ))
+            .map(objective => ({
+              id: objective.id,
+              title: String(objective.title ?? ''),
+              risk: objective.risk ?? 'medium',
+            }))
+          const roleCatalog = Array.isArray(project.roleCatalog) ? project.roleCatalog : []
+          const roles = roleCatalog
+            .filter(role => Array.isArray(role.capabilities) && role.capabilities.includes('execute'))
+            .map(role => role.id)
+            .filter(roleId => typeof roleId === 'string' && roleId.length > 0)
+          const gates = snapshot.policy?.gates ?? {}
+          publish({
+            projectLoading: false,
+            projectLoaded: true,
+            projectError: '',
+            revision: data?.revision ?? state.revision,
+            projectName: project.name ?? state.projectName,
+            schedule: project.schedule === 'paused' ? 'paused' : 'running',
+            objectives,
+            roles,
+            gates: {
+              executionRisks: Array.isArray(gates.executionRisks) ? gates.executionRisks : [],
+              completionRisks: Array.isArray(gates.completionRisks) ? gates.completionRisks : [],
+            },
+          })
+          return true
+        } catch (failed) {
+          publish({
+            projectLoading: false,
+            projectError: friendlyFailure(failed, '无法读取项目目标与角色。'),
+          })
+          return false
+        }
+      }
+
+      function toggle(draftText) {
+        if (state.open) {
+          close()
+          return
+        }
+        publish({
+          open: true,
+          seedKey: state.seedKey + 1,
+          seed: quickCreateDraftSeed(draftText),
+          createError: '',
+          createNotice: '',
+          projectError: '',
+        })
+        if (!state.bindingLoaded) {
+          void ensureBinding()
+        } else if (state.bound) {
+          void loadProjectData()
+        }
+      }
+
+      function close() {
+        publish({ open: false, createError: '', createNotice: '' })
+      }
+
+      async function create(fields) {
+        if (state.creating) return { ok: false }
+        if (!state.bound || state.projectId.length === 0) {
+          publish({ createError: '当前会话尚未绑定到项目。', createNotice: '' })
+          return { ok: false }
+        }
+        publish({ creating: true, createError: '', createNotice: '' })
+        const operationId = newOperationId('workItem.create')
+        let revision = state.revision
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            const result = await request(
+              '/core/commands?projectId=' + encodeURIComponent(state.projectId),
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  type: 'workItem.create',
+                  operationId,
+                  expectedRevision: revision,
+                  payload: {
+                    objectiveId: fields.objectiveId,
+                    title: fields.title,
+                    brief: fields.brief ?? '',
+                    acceptanceCriteria: [fields.acceptance],
+                    requiredRole: fields.requiredRole || null,
+                    requiredCapabilities: [],
+                    phase: null,
+                    taskType: null,
+                    paths: [],
+                    actions: [],
+                    dependencies: [],
+                    risk: 'medium',
+                    requiresApproval: false,
+                  },
+                }),
+              },
+              { skipProject: true },
+            )
+            const itemId = typeof result?.data?.workItemId === 'string' ? result.data.workItemId : ''
+            const autoPaused = result?.data?.autoPaused === true
+            const pausedNotice = autoPaused
+              ? '任务已创建；项目因预算达到上限已自动暂停。'
+              : state.schedule === 'paused'
+                ? '任务已创建；项目自动推进当前已暂停，任务会等待恢复。'
+                : '任务已创建，可在目标页查看。'
+            publish({
+              creating: false,
+              revision: result?.revision ?? revision,
+              projectLoaded: true,
+              projectLoading: false,
+              projectError: '',
+              createError: '',
+              createNotice: pausedNotice,
+              schedule: autoPaused ? 'paused' : state.schedule,
+            })
+            return { ok: true, workItemId: itemId, autoPaused }
+          } catch (failed) {
+            if (failed?.code === 'stale_revision' && attempt < 2) {
+              try {
+                const fresh = await request(
+                  '/core/bootstrap?view=workbench&itemLimit=1&projectId=' + encodeURIComponent(state.projectId),
+                  {},
+                  { skipProject: true },
+                )
+                if (!Number.isSafeInteger(fresh?.revision)) throw new Error('最新项目版本无效。')
+                revision = fresh.revision
+                publish({ revision })
+                continue
+              } catch (refreshError) {
+                publish({
+                  creating: false,
+                  createError: friendlyFailure(refreshError, '读取项目最新状态失败，请稍后重试。'),
+                })
+                return { ok: false }
+              }
+            }
+            publish({ creating: false, createError: friendlyFailure(failed, '创建任务失败，请稍后重试。') })
+            return { ok: false }
+          }
+        }
+        publish({ creating: false, createError: '创建任务失败：项目版本持续变化，请稍后重试。' })
+        return { ok: false }
+      }
+
+      const store = { get, subscribe, ensureBinding, loadProjectData, toggle, close, create }
+      return store
+    }
+
+    function useSmnQuickCreate(sessionId) {
+      const store = quickCreateStoreFor(sessionId)
+      const [state, setState] = useState(() => store.get())
+      useEffect(() => {
+        setState(store.get())
+        return store.subscribe(() => setState(store.get()))
+      }, [store])
+      return [state, store]
+    }
+
     function Icon({ size = 18 } = {}) {
       return h('svg', {
         viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
@@ -8232,6 +8539,326 @@ window.__ModuleLoader__.load({
         data?.bound ? renderBound() : data ? renderJoin() : null))
     }
 
+    const QUICK_CREATE_TRIGGER_CSS = `
+      .smn-qc-trigger { display: inline-flex; align-items: center; gap: 5px; height: 28px; max-width: 100%; padding: 0 9px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; transition: background .12s ease, color .12s ease, border-color .12s ease; }
+      .smn-qc-trigger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 12%, transparent); color: var(--dsw-alias-label-primary); }
+      .smn-qc-trigger[aria-expanded="true"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent); color: var(--dsw-alias-brand-primary); }
+      .smn-qc-trigger:disabled { opacity: .45; cursor: default; }
+      .smn-qc-trigger:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-qc-trigger svg { display: block; flex: none; }
+      @media (max-width: 560px) {
+        .smn-qc-trigger { padding: 0 7px; }
+        .smn-qc-trigger-label { display: none; }
+      }
+    `
+
+    const QUICK_CREATE_PANEL_CSS = `
+      .smn-qc-dock { box-sizing: border-box; margin: 0 auto; width: calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px)); max-width: calc(var(--dsh-composer-card-max-width, 712px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px)); display: flex; justify-content: center; padding: 0 0 6px; }
+      .smn-qc-panel { position: relative; box-sizing: border-box; width: 100%; max-width: var(--dsh-composer-card-max-width, 680px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid color-mix(in srgb, var(--dsw-alias-label-secondary) 18%, transparent); border-radius: var(--dsw-radius-lg, 14px); background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); box-shadow: var(--dsw-elevation-prominent, 0 10px 30px -12px rgba(0, 0, 0, .4)); animation: smn-qc-in .16s ease-out; }
+      .smn-qc-panel, .smn-qc-panel * { box-sizing: border-box; }
+      @keyframes smn-qc-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+      @media (prefers-reduced-motion: reduce) { .smn-qc-panel { animation: none; } }
+      .smn-qc-head { display: flex; align-items: flex-start; gap: 9px; padding: 12px 12px 8px; }
+      .smn-qc-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-top: 1px; border-radius: var(--dsw-radius-sm, 8px); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); color: var(--dsw-alias-brand-primary); }
+      .smn-qc-head-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+      .smn-qc-title { font-size: 13px; font-weight: 600; line-height: 18px; }
+      .smn-qc-subtitle { margin: 0; font-size: 11.5px; line-height: 16px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+      .smn-qc-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; transition: background .12s ease, color .12s ease; }
+      .smn-qc-icon:hover { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 12%, transparent); color: var(--dsw-alias-label-primary); }
+      .smn-qc-icon:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-qc-icon svg { display: block; }
+      .smn-qc-form { margin: 0; }
+      .smn-qc-body { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 10px; }
+      .smn-qc-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(120px, .8fr); gap: 8px 10px; }
+      .smn-qc-span { grid-column: 1 / -1; }
+      .smn-qc-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .smn-qc-label { font-size: 11.5px; line-height: 1.35; color: var(--dsw-alias-label-secondary); }
+      .smn-qc-input, .smn-qc-select, .smn-qc-textarea { width: 100%; min-height: 32px; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; line-height: 1.4; }
+      .smn-qc-textarea { min-height: 44px; max-height: 120px; resize: vertical; }
+      .smn-qc-input:focus, .smn-qc-select:focus, .smn-qc-textarea:focus { outline: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); outline-offset: 1px; border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l2)); }
+      .smn-qc-input::placeholder, .smn-qc-textarea::placeholder { color: var(--dsw-alias-label-secondary); opacity: .72; }
+      .smn-qc-input:disabled, .smn-qc-select:disabled, .smn-qc-textarea:disabled { opacity: .55; cursor: default; }
+      .smn-qc-hints { display: flex; flex-direction: column; gap: 6px; }
+      .smn-qc-note { margin: 0; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 30%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 9%, transparent); color: var(--dsw-alias-state-warn-primary); font-size: 11.5px; line-height: 1.5; }
+      .smn-qc-note-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent); color: var(--dsw-alias-state-error-primary); }
+      .smn-qc-success { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 32%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 9%, transparent); color: var(--dsw-alias-state-success-primary); font-size: 11.5px; line-height: 1.5; }
+      .smn-qc-link { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 11.5px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+      .smn-qc-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 4px; }
+      .smn-qc-state-copy { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--dsw-alias-label-secondary); }
+      .smn-qc-actions { display: flex; align-items: center; flex: none; gap: 6px; }
+      .smn-qc-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--dsw-alias-label-secondary) 28%, transparent); border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 1.2; cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+      .smn-qc-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 12%, transparent); }
+      .smn-qc-btn:disabled { opacity: .45; cursor: default; }
+      .smn-qc-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .smn-qc-btn.primary { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); }
+      .smn-qc-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid color-mix(in srgb, var(--dsw-alias-label-secondary) 12%, transparent); }
+      .smn-qc-foot-hint { flex: 1; min-width: 0; margin: 0; font-size: 11.5px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+      @media (max-width: 560px) {
+        .smn-qc-grid { grid-template-columns: 1fr; }
+        .smn-qc-span { grid-column: auto; }
+        .smn-qc-foot { flex-wrap: wrap; }
+        .smn-qc-foot-hint { flex-basis: 100%; }
+        .smn-qc-actions { margin-left: auto; }
+      }
+    `
+
+    function SmnTaskPlusIcon({ size = 14 } = {}) {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': true,
+      },
+      h('rect', { x: 4, y: 4, width: 16, height: 16, rx: 4 }),
+      h('path', { d: 'M12 8.5v7M8.5 12h7' }))
+    }
+
+    function SmnCloseIcon({ size = 14 } = {}) {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round',
+        'aria-hidden': true,
+      }, h('path', { d: 'M6 6l12 12M18 6L6 18' }))
+    }
+
+    function SmnQuickCreateTrigger(props) {
+      const { sessionId, useInput } = props
+      const [state, store] = useSmnQuickCreate(sessionId)
+      const draft = useInput(snapshot => snapshot.draft)
+      useEffect(() => {
+        void store.ensureBinding()
+      }, [store])
+      if (!state.bindingLoaded || !state.bound) return null
+      return h(React.Fragment, null,
+        h('style', null, QUICK_CREATE_TRIGGER_CSS),
+        h('button', {
+          className: 'smn-qc-trigger',
+          type: 'button',
+          'aria-expanded': state.open,
+          'aria-label': '创建任务',
+          title: '用当前输入创建会话矩阵任务',
+          'data-smn-quick-create-trigger': true,
+          onClick: () => store.toggle(typeof draft === 'string' ? draft : ''),
+        },
+        h(SmnTaskPlusIcon, { size: 14 }),
+        h('span', { className: 'smn-qc-trigger-label' }, '创建任务')))
+    }
+
+    function SmnQuickCreatePanel(props) {
+      const { sessionId, onOpenWorkbench } = props
+      const [state, store] = useSmnQuickCreate(sessionId)
+      const [objectiveId, setObjectiveId] = useState('')
+      const [roleId, setRoleId] = useState('')
+      const [title, setTitle] = useState('')
+      const [brief, setBrief] = useState('')
+      const [acceptance, setAcceptance] = useState('')
+      const [formError, setFormError] = useState('')
+      const [lastCreated, setLastCreated] = useState('')
+      const titleRef = useRef(null)
+      const acceptanceRef = useRef(null)
+
+      useEffect(() => {
+        if (!state.open) return
+        setTitle(state.seed.title ?? '')
+        setBrief(state.seed.brief ?? '')
+        setAcceptance('')
+        setFormError('')
+        setLastCreated('')
+      }, [state.open, state.seedKey])
+
+      useEffect(() => {
+        if (!state.open) return
+        if (!state.objectives.some(objective => objective.id === objectiveId)) {
+          setObjectiveId(state.objectives[0]?.id ?? '')
+        }
+        if (roleId.length > 0 && !state.roles.includes(roleId)) setRoleId('')
+      }, [state.open, state.objectives, state.roles, objectiveId, roleId])
+
+      useEffect(() => {
+        if (!state.open || !state.bindingLoaded || !state.bound || !state.projectLoaded) return undefined
+        const timer = setTimeout(() => {
+          const currentTitle = titleRef.current?.value ?? ''
+          if (currentTitle.trim().length === 0) titleRef.current?.focus()
+          else acceptanceRef.current?.focus()
+        }, 50)
+        return () => clearTimeout(timer)
+      }, [state.open, state.seedKey, state.bindingLoaded, state.bound, state.projectLoaded])
+
+      if (!state.open) return null
+
+      const busy = state.creating === true
+      const objective = state.objectives.find(item => item.id === objectiveId) ?? null
+      const itemRisks = ['medium']
+      if (objective?.risk) itemRisks.push(objective.risk)
+      const needsExecutionGate = itemRisks.some(risk => state.gates.executionRisks.includes(risk))
+      const needsCompletionGate = itemRisks.some(risk => state.gates.completionRisks.includes(risk))
+      const gateParts = []
+      if (needsExecutionGate) gateParts.push('执行前')
+      if (needsCompletionGate) gateParts.push('执行完成后')
+      const hints = []
+      if (state.schedule === 'paused') hints.push('项目自动推进当前已暂停；任务创建后会等待恢复自动推进。')
+      if (gateParts.length > 0) hints.push('按当前门禁策略，新任务需要在' + gateParts.join('和') + '由你审批。')
+      const canSubmit = !busy
+        && objectiveId.length > 0
+        && title.trim().length > 0
+        && acceptance.trim().length > 0
+
+      function openWorkbench(itemId) {
+        store.close()
+        if (typeof onOpenWorkbench === 'function') {
+          onOpenWorkbench(state.projectId || null, objectiveId || null, itemId || null)
+        }
+      }
+
+      async function submit(event) {
+        event.preventDefault()
+        if (busy) return
+        const nextTitle = title.trim()
+        const nextAcceptance = acceptance.trim()
+        if (!objectiveId) {
+          setFormError('请选择任务所属目标。')
+          return
+        }
+        if (!nextTitle) {
+          setFormError('请填写任务标题。')
+          return
+        }
+        if (!nextAcceptance) {
+          setFormError('请填写验收标准。')
+          return
+        }
+        setFormError('')
+        const result = await store.create({
+          objectiveId,
+          title: nextTitle,
+          brief: brief.trim(),
+          acceptance: nextAcceptance,
+          requiredRole: roleId || null,
+        })
+        if (result.ok) {
+          setLastCreated(result.workItemId ?? '')
+          setTitle('')
+          setBrief('')
+          setAcceptance('')
+        }
+      }
+
+      let content
+      if (!state.bindingLoaded || state.bindingLoading) {
+        content = h('div', { className: 'smn-qc-body' },
+          h('p', { className: 'smn-qc-state-copy', role: 'status' }, '正在读取当前会话的项目绑定…'))
+      } else if (state.bindingError) {
+        content = h('div', { className: 'smn-qc-body' },
+          h('p', { className: 'smn-qc-note smn-qc-note-error', role: 'alert' }, state.bindingError))
+      } else if (!state.bound) {
+        content = h('div', { className: 'smn-qc-body' },
+          h('p', { className: 'smn-qc-state-copy' }, '当前会话尚未加入项目，无法创建任务。'),
+          h('div', { className: 'smn-qc-actions' },
+            h('button', {
+              type: 'button', className: 'smn-qc-btn',
+              onClick: () => { store.close(); if (typeof onOpenWorkbench === 'function') onOpenWorkbench(null, null, null) },
+            }, '打开工作台')))
+      } else if (!state.projectLoaded && state.projectLoading) {
+        content = h('div', { className: 'smn-qc-body' },
+          h('p', { className: 'smn-qc-state-copy', role: 'status' }, '正在读取项目目标与角色…'))
+      } else if (!state.projectLoaded) {
+        content = h('div', { className: 'smn-qc-body' },
+          h('p', { className: 'smn-qc-note smn-qc-note-error', role: 'alert' }, state.projectError || '无法读取项目目标与角色。'),
+          h('div', { className: 'smn-qc-actions' },
+            h('button', { type: 'button', className: 'smn-qc-btn', onClick: () => { void store.loadProjectData() } }, '重试')))
+      } else if (state.objectives.length === 0) {
+        content = h('div', { className: 'smn-qc-body' },
+          h('p', { className: 'smn-qc-state-copy' }, '当前项目还没有目标，请先创建目标，再回来创建任务。'),
+          h('div', { className: 'smn-qc-actions' },
+            h('button', { type: 'button', className: 'smn-qc-btn', onClick: () => openWorkbench(null) }, '打开目标页')))
+      } else {
+        content = h('form', { className: 'smn-qc-form', onSubmit: submit },
+          h('div', { className: 'smn-qc-body' },
+            state.projectError
+              ? h('p', { className: 'smn-qc-note smn-qc-note-error', role: 'alert' }, state.projectError)
+              : null,
+            state.createNotice
+              ? h('div', { className: 'smn-qc-success', role: 'status' },
+                  h('span', null, state.createNotice),
+                  h('button', { type: 'button', className: 'smn-qc-link', onClick: () => openWorkbench(lastCreated || null) }, '在目标页查看'))
+              : null,
+            hints.length > 0
+              ? h('div', { className: 'smn-qc-hints' },
+                  hints.map((text, index) => h('p', { key: String(index), className: 'smn-qc-note' }, text)))
+              : null,
+            h('div', { className: 'smn-qc-grid' },
+              h('label', { className: 'smn-qc-field' },
+                h('span', { className: 'smn-qc-label' }, '所属目标'),
+                h('select', {
+                  className: 'smn-qc-select', value: objectiveId, disabled: busy,
+                  'aria-label': '任务所属目标',
+                  onChange: event => setObjectiveId(event.target.value),
+                }, state.objectives.map(item => h('option', { key: item.id, value: item.id }, item.title + (item.risk === 'high' ? ' · 高风险' : ''))))),
+              h('label', { className: 'smn-qc-field' },
+                h('span', { className: 'smn-qc-label' }, '执行角色（可选）'),
+                h('select', {
+                  className: 'smn-qc-select', value: roleId, disabled: busy,
+                  'aria-label': '任务执行角色',
+                  onChange: event => setRoleId(event.target.value),
+                },
+                h('option', { value: '' }, '不限角色'),
+                state.roles.map(role => h('option', { key: role, value: role }, role)))),
+              h('label', { className: 'smn-qc-field smn-qc-span' },
+                h('span', { className: 'smn-qc-label' }, '任务标题'),
+                h('input', {
+                  ref: titleRef, className: 'smn-qc-input', value: title, maxLength: QUICK_CREATE_TITLE_MAX, disabled: busy,
+                  placeholder: '例如：接入用户详情页编辑', 'aria-label': '任务标题',
+                  onChange: event => setTitle(event.target.value),
+                })),
+              h('label', { className: 'smn-qc-field smn-qc-span' },
+                h('span', { className: 'smn-qc-label' }, '验收标准'),
+                h('input', {
+                  ref: acceptanceRef, className: 'smn-qc-input', value: acceptance, maxLength: QUICK_CREATE_ACCEPTANCE_MAX, disabled: busy,
+                  placeholder: '例如：页面可编辑并保存，回归通过', 'aria-label': '任务验收标准',
+                  onChange: event => setAcceptance(event.target.value),
+                })),
+              h('label', { className: 'smn-qc-field smn-qc-span' },
+                h('span', { className: 'smn-qc-label' }, '说明（可选）'),
+                h('textarea', {
+                  className: 'smn-qc-textarea', value: brief, rows: 2, maxLength: QUICK_CREATE_BRIEF_MAX, disabled: busy,
+                  placeholder: '补充分工范围、上下文或注意事项', 'aria-label': '任务说明',
+                  onChange: event => setBrief(event.target.value),
+                }))),
+            formError
+              ? h('p', { className: 'smn-qc-note smn-qc-note-error', role: 'alert' }, formError)
+              : state.createError
+                ? h('p', { className: 'smn-qc-note smn-qc-note-error', role: 'alert' }, state.createError)
+                : null),
+          h('div', { className: 'smn-qc-foot' },
+            h('p', { className: 'smn-qc-foot-hint' }, '不会发送或清空输入框；任务创建后按当前策略分派。'),
+            h('div', { className: 'smn-qc-actions' },
+              h('button', { type: 'button', className: 'smn-qc-btn', disabled: busy, onClick: () => store.close() }, '关闭'),
+              h('button', {
+                type: 'submit', className: 'smn-qc-btn primary', disabled: !canSubmit,
+              }, busy ? '创建中…' : '创建任务'))))
+      }
+
+      return h('div', { className: 'smn-qc-dock' },
+        h('style', null, QUICK_CREATE_PANEL_CSS),
+        h('section', {
+          className: 'smn-qc-panel',
+          'data-smn-quick-create-panel': true,
+          'aria-label': '创建任务',
+        },
+        h('div', { className: 'smn-qc-head' },
+          h('span', { className: 'smn-qc-badge', 'aria-hidden': true }, h(SmnTaskPlusIcon, { size: 14 })),
+          h('div', { className: 'smn-qc-head-copy' },
+            h('div', { className: 'smn-qc-title' }, '创建任务'),
+            h('p', { className: 'smn-qc-subtitle' },
+              state.projectName
+                ? '项目 ' + state.projectName + ' · 挂到所选目标'
+                : '将会话输入整理为项目任务')),
+          h('button', {
+            type: 'button', className: 'smn-qc-icon', 'aria-label': '关闭创建任务面板', title: '关闭',
+            onClick: () => store.close(),
+          }, h(SmnCloseIcon))),
+        content))
+    }
+
     function apply(ctx) {
       const Page = () => h(MatrixNextPage)
       const SessionWork = props => h(SessionWorkView, {
@@ -8240,6 +8867,31 @@ window.__ModuleLoader__.load({
           if (typeof ctx.layout?.selectPanel === 'function') ctx.layout.selectPanel('session-matrix-next')
         },
       })
+      const openQuickCreateTarget = (projectId, objectiveId, itemId) => {
+        if (projectId) {
+          activeProjectId = projectId
+          try {
+            window.localStorage?.setItem('smn-next-project', projectId)
+          } catch {}
+        }
+        const params = new URLSearchParams()
+        if (projectId) {
+          params.set('tab', 'goals')
+          params.set('project', projectId)
+          if (objectiveId) params.set('objective', objectiveId)
+          if (itemId) params.set('item', itemId)
+        } else {
+          params.set('tab', 'workbench')
+        }
+        try {
+          window.location.hash = DEEP_LINK_PREFIX + params.toString()
+        } catch {}
+        if (typeof ctx.layout?.selectPanel === 'function') ctx.layout.selectPanel('session-matrix-next')
+      }
+      const QuickCreatePanel = props => h(SmnQuickCreatePanel, {
+        ...props,
+        onOpenWorkbench: openQuickCreateTarget,
+      })
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'session-matrix-next' }, Page))
       ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
         name: 'sidebar.panellist', id: 'session-matrix-next', order: 25, label: () => '会话矩阵 Next',
@@ -8247,6 +8899,12 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.view', () => ctx.slots.register({
         name: 'conversation.view', id: 'session-matrix-work', order: 20, label: () => '工作',
       }, SessionWork))
+      ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+        name: 'conversation.input.left', id: 'session-matrix-create-task', order: 8,
+      }, SmnQuickCreateTrigger))
+      ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+        name: 'conversation.input.dock', id: 'session-matrix-create-task-panel', order: 6,
+      }, QuickCreatePanel))
     }
 
     return { inject: ['slots', 'layout'], apply }

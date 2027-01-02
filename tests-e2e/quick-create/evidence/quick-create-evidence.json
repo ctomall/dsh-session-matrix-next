@@ -1,0 +1,224 @@
+{
+  "task": "quick-create-input",
+  "startedAt": "2027-01-02T06:33:21.368Z",
+  "generatedAt": "2027-01-02T06:33:50.395Z",
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "0.4.0-alpha.1",
+    "platform": "linux",
+    "arch": "x64",
+    "profile": "next-quick-create",
+    "scriptedModel": {
+      "provider": "scripted",
+      "model": "scripted-model",
+      "transport": "openai-completions",
+      "endpoint": "loopback"
+    },
+    "isolation": "temporary DSH_HOME under the OS temporary directory; loopback HTTP only; no launch token or cookie is written to evidence",
+    "command": "node tests-e2e/quick-create/run.mjs"
+  },
+  "checks": [
+    {
+      "name": "未绑定项目的会话不显示创建任务按钮",
+      "passed": true,
+      "actual": {
+        "triggerCount": 0
+      },
+      "expected": {
+        "triggerCount": 0
+      }
+    },
+    {
+      "name": "真实 DSH 会话绑定到主控席位且 session-work 可见",
+      "passed": true,
+      "actual": {
+        "bound": true,
+        "projectId": "project_fa2c218c7a374c1ca666",
+        "seatLabel": "主控",
+        "seatId": true
+      },
+      "expected": {
+        "bound": true,
+        "projectId": "project_fa2c218c7a374c1ca666",
+        "seatLabel": "主控",
+        "seatId": true
+      }
+    },
+    {
+      "name": "已绑定会话的输入区显示创建任务按钮",
+      "passed": true,
+      "actual": {
+        "triggerCount": 1,
+        "label": "创建任务",
+        "title": "用当前输入创建会话矩阵任务"
+      },
+      "expected": {
+        "triggerCount": 1,
+        "label": "创建任务",
+        "title": "用当前输入创建会话矩阵任务"
+      }
+    },
+    {
+      "name": "面板预填当前输入并默认选中最新的高风险目标",
+      "passed": true,
+      "actual": {
+        "title": "验证快速创建任务",
+        "brief": "补充说明：从主控会话创建",
+        "objective": "快速创建验证目标 · 高风险",
+        "createDisabled": true,
+        "gateHint": true
+      },
+      "expected": {
+        "title": "验证快速创建任务",
+        "brief": "补充说明：从主控会话创建",
+        "objective": "快速创建验证目标 · 高风险",
+        "createDisabled": true,
+        "gateHint": true
+      }
+    },
+    {
+      "name": "执行角色只提供具备 execute 能力的角色",
+      "passed": true,
+      "actual": [
+        "",
+        "backend",
+        "frontend",
+        "qa",
+        "member"
+      ],
+      "expected": [
+        "",
+        "backend",
+        "frontend",
+        "qa",
+        "member"
+      ]
+    },
+    {
+      "name": "创建任务不会自动发送输入框内容",
+      "passed": true,
+      "actual": {
+        "draftStillPresent": true
+      },
+      "expected": {
+        "draftStillPresent": true
+      }
+    },
+    {
+      "name": "填写必填验收标准后可以创建任务",
+      "passed": true,
+      "actual": {
+        "createDisabled": false
+      },
+      "expected": {
+        "createDisabled": false
+      }
+    },
+    {
+      "name": "面板显示任务创建成功",
+      "passed": true,
+      "actual": {
+        "includesSuccess": true,
+        "hasOpenLink": true
+      },
+      "expected": {
+        "includesSuccess": true,
+        "hasOpenLink": true
+      }
+    },
+    {
+      "name": "创建的工作项持久化了目标、标题、说明、验收标准与角色",
+      "passed": true,
+      "actual": {
+        "objectiveId": "objective_c2e4a35bc15846f2ab04",
+        "title": "验证快速创建任务",
+        "brief": "补充说明：从主控会话创建",
+        "acceptanceCriteria": [
+          "人工验收通过"
+        ],
+        "requiredRole": "backend",
+        "risk": "medium",
+        "requiresApproval": false
+      },
+      "expected": {
+        "objectiveId": "objective_c2e4a35bc15846f2ab04",
+        "title": "验证快速创建任务",
+        "brief": "补充说明：从主控会话创建",
+        "acceptanceCriteria": [
+          "人工验收通过"
+        ],
+        "requiredRole": "backend",
+        "risk": "medium",
+        "requiresApproval": false
+      }
+    },
+    {
+      "name": "高风险目标按门禁进入待人工审批状态",
+      "passed": true,
+      "actual": {
+        "state": "waiting_human",
+        "waitingOnKind": "gate"
+      },
+      "expected": {
+        "state": "waiting_human",
+        "waitingOnKind": "gate"
+      }
+    },
+    {
+      "name": "任务创建后输入框内容保持不变",
+      "passed": true,
+      "actual": {
+        "hasTitle": true,
+        "hasBrief": true
+      },
+      "expected": {
+        "hasTitle": true,
+        "hasBrief": true
+      }
+    },
+    {
+      "name": "创建成功后可跳转到目标页的工作项详情",
+      "passed": true,
+      "actual": {
+        "hashHasItem": true,
+        "pageHasTitle": true,
+        "pageHasGate": true,
+        "pageHasAcceptance": true,
+        "panelClosed": true
+      },
+      "expected": {
+        "hashHasItem": true,
+        "pageHasTitle": true,
+        "pageHasGate": true,
+        "pageHasAcceptance": true,
+        "panelClosed": true
+      }
+    },
+    {
+      "name": "页面无 pageerror",
+      "passed": true,
+      "actual": [],
+      "expected": []
+    },
+    {
+      "name": "页面无 console error",
+      "passed": true,
+      "actual": [],
+      "expected": []
+    }
+  ],
+  "screenshots": [
+    "quick-create-trigger.png",
+    "quick-create-panel.png",
+    "quick-create-success.png",
+    "quick-create-detail.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "finishedAt": "2027-01-02T06:33:50.395Z",
+  "summary": {
+    "total": 14,
+    "passed": 14,
+    "failed": 0
+  }
+}
