@@ -1,6 +1,6 @@
 # 长期运行与多项目运维手册（M3-5）
 
-本手册面向在单个 DSH Host、单个 owner 下长期运行 `dsh-session-matrix-next` 的部署。v1 不包含多 Host 高可用、多租户、跨项目共享任务或跨项目统一并发调度；这些能力的边界见文末。发布、升级、回滚与不创建 Release 的演练步骤见 [RELEASE.md](RELEASE.md)；当前最新公开 Release 为 **v0.2.2**，生产 profile 已通过真实 OTA 更新到发布 commit `5f5d744…`（v0.2.2 发布与验证见 [VERIFICATION-RELEASE-V0.2.2.md](VERIFICATION-RELEASE-V0.2.2.md)，v0.2.1 页面布局修复见 [VERIFICATION-UI-SCROLL-V0.2.1.md](VERIFICATION-UI-SCROLL-V0.2.1.md)，v0.2.0 发布见 [VERIFICATION-RELEASE-V0.2.0.md](VERIFICATION-RELEASE-V0.2.0.md)）。
+本手册面向在单个 DSH Host、单个 owner 下长期运行 `dsh-session-matrix-next` 的部署。v1 不包含多 Host 高可用、多租户、跨项目共享任务或跨项目统一并发调度；这些能力的边界见文末。发布、升级、回滚与不创建 Release 的演练步骤见 [RELEASE.md](RELEASE.md)；当前最新公开 Release 为 **v0.2.5**，生产 profile 已通过真实 OTA 更新到发布 commit `f915bc1…`（v0.2.5 发布与生产 OTA 见 [VERIFICATION-RELEASE-V0.2.5.md](VERIFICATION-RELEASE-V0.2.5.md)，历史版本见 [RELEASE.md](RELEASE.md)）。
 
 ## 1. 运行前提与拓扑
 
