@@ -229,9 +229,92 @@ export const PLAN_LIMITS = Object.freeze({
   maxRoleLength: 80,
   maxPhaseLength: 80,
   maxTaskTypeLength: 80,
+  maxPaths: 20,
+  maxPathLength: 300,
+  maxActions: 20,
+  maxActionLength: 80,
   maxRequiredCapabilities: 10,
   maxCapabilityLength: 80,
 })
+
+const TASK_TYPE_KEYWORD_RULES = Object.freeze([
+  ['deploy', ['deploy', 'deployment', 'release', 'rollout', 'publish', '发布', '上线', '部署']],
+  ['migrate', ['migrate', 'migration', '迁移']],
+  ['fix', ['fix', 'bugfix', 'bug', 'hotfix', '修复', '缺陷', '纠错']],
+  ['test', ['test', 'tests', 'testing', 'verify', 'verification', '测试', '验证']],
+  ['docs', ['doc', 'docs', 'documentation', 'readme', '文档', '说明']],
+  ['refactor', ['refactor', 'refactoring', 'cleanup', '重构', '清理']],
+  ['build', ['build', 'compile', '构建', '编译']],
+  ['research', ['research', 'investigate', 'analysis', 'analyze', '调研', '分析']],
+  ['design', ['design', '设计']],
+  ['review', ['review', 'audit', '评审', '审查']],
+  ['security', ['security', '安全']],
+  ['feature', ['feature', 'implement', 'implementation', '开发', '功能', '实现']],
+])
+
+function keywordMatchesText(text, keyword) {
+  if (/^[a-z0-9]+$/.test(keyword)) {
+    return new RegExp('(^|[^a-z0-9])' + keyword + '([^a-z0-9]|$)').test(text)
+  }
+  return text.includes(keyword)
+}
+
+function inferTaskTypeFromText(text) {
+  const value = String(text ?? '').toLowerCase()
+  if (value.trim().length === 0) return null
+  for (const [taskType, keywords] of TASK_TYPE_KEYWORD_RULES) {
+    if (keywords.some(keyword => keywordMatchesText(value, keyword))) return taskType
+  }
+  return null
+}
+
+/**
+ * Deterministic task-type inference for work items that do not declare one.
+ * The title is inspected before the brief and the keyword table order is the
+ * tie-breaker, so the same text always produces the same type. Explicit
+ * taskType values are never overridden.
+ */
+export function inferTaskType(title, brief = '') {
+  return inferTaskTypeFromText(title) ?? inferTaskTypeFromText(brief)
+}
+
+export function effectiveTaskType(item) {
+  const explicit = typeof item?.taskType === 'string' ? item.taskType.trim() : ''
+  return explicit.length > 0 ? explicit : inferTaskType(item?.title, item?.brief)
+}
+
+function isSafeRelativeProjectPath(value) {
+  return !value.startsWith('/')
+    && !value.startsWith('\\')
+    && !/^[A-Za-z]:/.test(value)
+    && !value.split(/[\\/]+/).includes('..')
+}
+
+function normalizeWorkItemScopeList(value, label, { maxCount, maxLength, relativePath = false }) {
+  assertStringArray(value, label)
+  const normalized = value.map(entry => entry.trim())
+  assert(normalized.length <= maxCount, 'invalid_payload', label + '最多允许 ' + maxCount + ' 个。')
+  assertUniqueStrings(normalized, label)
+  for (const entry of normalized) {
+    assert(entry.length <= maxLength, 'invalid_payload', label + '的单条内容不能超过 ' + maxLength + ' 个字符。')
+    if (relativePath) {
+      assert(isSafeRelativeProjectPath(entry), 'invalid_payload', label + '必须是项目内相对路径：' + entry)
+    }
+  }
+  return normalized
+}
+
+export function workItemPathsOf(item) {
+  return Array.isArray(item?.paths)
+    ? item.paths.filter(entry => typeof entry === 'string' && entry.length > 0)
+    : []
+}
+
+export function workItemActionsOf(item) {
+  return Array.isArray(item?.actions)
+    ? item.actions.filter(entry => typeof entry === 'string' && entry.length > 0)
+    : []
+}
 
 export const REPORT_CHECK_STATUSES = Object.freeze(['pass', 'fail', 'skipped'])
 
@@ -289,6 +372,8 @@ const PLAN_ITEM_FIELDS = new Set([
   'requiredCapabilities',
   'phase',
   'taskType',
+  'paths',
+  'actions',
   'dependencies',
   'risk',
 ])
@@ -1859,6 +1944,44 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       }
     }
 
+    for (const [field, label, maxCount, maxLength, relativePath] of [
+      ['paths', '涉及路径', PLAN_LIMITS.maxPaths, PLAN_LIMITS.maxPathLength, true],
+      ['actions', '涉及动作', PLAN_LIMITS.maxActions, PLAN_LIMITS.maxActionLength, false],
+    ]) {
+      const rawScope = raw[field]
+      if (rawScope === undefined || rawScope === null) continue
+      if (!Array.isArray(rawScope)) {
+        add(path + '.' + field, 'invalid_type', label + '必须是字符串数组。')
+        continue
+      }
+      if (rawScope.length > maxCount) {
+        add(path + '.' + field, 'too_many_' + field, label + '最多允许 ' + maxCount + ' 条。')
+        continue
+      }
+      const seen = new Set()
+      rawScope.forEach((entry, entryIndex) => {
+        const entryPath = path + '.' + field + '[' + entryIndex + ']'
+        if (typeof entry !== 'string' || entry.trim().length === 0) {
+          add(entryPath, 'invalid_type', label + '必须是非空字符串。')
+          return
+        }
+        const normalized = entry.trim()
+        if (normalized.length > maxLength) {
+          add(entryPath, 'too_long', label + '单条内容不能超过 ' + maxLength + ' 个字符。')
+          return
+        }
+        if (relativePath && !isSafeRelativeProjectPath(normalized)) {
+          add(entryPath, 'relative_path', label + '必须是项目内相对路径：' + normalized)
+          return
+        }
+        if (seen.has(normalized)) {
+          add(entryPath, 'duplicate_' + field, label + '不能重复：' + normalized)
+          return
+        }
+        seen.add(normalized)
+      })
+    }
+
     const risk = raw.risk ?? 'medium'
     if (!RISK_LEVEL_SET.has(risk)) {
       add(path + '.risk', 'invalid_value', '工作项风险级别必须是 low、medium 或 high。')
@@ -1962,12 +2085,26 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
     ))
     const raw = entry.raw
     const risk = raw.risk ?? 'medium'
+    const taskType = typeof raw.taskType === 'string' && raw.taskType.trim().length > 0
+      ? raw.taskType.trim()
+      : inferTaskType(raw.title, raw.brief ?? '')
+    const paths = normalizeWorkItemScopeList(raw.paths ?? [], '涉及路径', {
+      maxCount: PLAN_LIMITS.maxPaths,
+      maxLength: PLAN_LIMITS.maxPathLength,
+      relativePath: true,
+    })
+    const actions = normalizeWorkItemScopeList(raw.actions ?? [], '涉及动作', {
+      maxCount: PLAN_LIMITS.maxActions,
+      maxLength: PLAN_LIMITS.maxActionLength,
+    })
     const executionGate = dependenciesDone && workItemRequiresExecutionGate(state, {
       objectiveId,
       risk,
       requiresApproval: false,
       requiredRole: raw.requiredRole ?? null,
-      taskType: raw.taskType ?? null,
+      taskType,
+      paths,
+      actions,
     })
     return {
       id: entry.workItemId,
@@ -1980,7 +2117,9 @@ function validatePlanAccepted(state, payload, { projectId, at }) {
       requiredRole: raw.requiredRole ?? null,
       requiredCapabilities: [...entry.requiredCapabilities],
       phase: typeof raw.phase === 'string' ? raw.phase.trim() : null,
-      taskType: raw.taskType ?? null,
+      taskType,
+      paths,
+      actions,
       dependencies,
       risk,
       requiresApproval: false,
@@ -2722,48 +2861,86 @@ export function constraintAppliesToTaskTypes(constraint, taskTypes) {
 }
 
 /**
- * Work-item-level constraint applicability: role comes from the work item's
- * requiredRole and taskTypes from its optional taskType. Tool-only dimensions
- * (paths/actions) are evaluated separately by the deny tool guard.
+ * Work-item-level constraint applicability. Role comes from requiredRole and
+ * taskTypes from the explicit or inferred taskType. For non-deny constraints
+ * paths/actions match the work item's declared paths/actions; deny constraints
+ * keep evaluating paths/actions against the guarded tool call itself.
  */
 export function constraintAppliesToWorkItem(constraint, item) {
   const role = item?.requiredRole === null || item?.requiredRole === undefined ? [] : [item.requiredRole]
-  return constraintAppliesToRoles(constraint, role)
-    && constraintAppliesToTaskTypes(constraint, item?.taskType ?? [])
+  const taskType = effectiveTaskType(item)
+  if (!constraintAppliesToRoles(constraint, role)) return false
+  if (!constraintAppliesToTaskTypes(constraint, taskType ?? [])) return false
+  if (constraint?.type === 'deny') return true
+  const scopedPaths = constraintScopeList(constraint, 'paths')
+  if (scopedPaths.length > 0 && !constraintScopeMatches(scopedPaths, workItemPathsOf(item))) return false
+  const scopedActions = constraintScopeList(constraint, 'actions')
+  if (scopedActions.length > 0 && !constraintScopeMatches(scopedActions, workItemActionsOf(item))) return false
+  return true
 }
 
 function constraintPathValues(args) {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) return []
   const values = []
-  for (const key of ['file_path', 'path', 'file', 'target', 'workdir']) {
-    if (typeof args[key] === 'string' && args[key].length > 0) values.push(args[key])
+  const add = value => {
+    if (typeof value === 'string' && value.length > 0) values.push(value)
   }
-  for (const key of ['paths', 'files']) {
+  const addEntries = entries => {
+    for (const entry of entries) {
+      if (typeof entry === 'string') {
+        add(entry)
+        continue
+      }
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+      for (const key of ['file_path', 'filePath', 'path', 'file', 'target', 'target_file', 'target_path', 'filename']) {
+        add(entry[key])
+      }
+    }
+  }
+  for (const key of ['file_path', 'filePath', 'path', 'file', 'target', 'target_file', 'target_path', 'filename', 'workdir']) {
+    add(args[key])
+  }
+  for (const key of ['paths', 'files', 'edits', 'changes']) {
     if (!Array.isArray(args[key])) continue
-    for (const value of args[key]) {
-      if (typeof value === 'string' && value.length > 0) values.push(value)
+    addEntries(args[key])
+  }
+  for (const key of ['patch', 'diff']) {
+    if (typeof args[key] !== 'string' || args[key].length === 0) continue
+    const pattern = /^\*\*\* (?:Add|Update|Delete) File:\s*(.+)$|^--- [ab]\/(.+)$|^\+\+\+ [ab]\/(.+)$/gm
+    let match
+    while ((match = pattern.exec(args[key])) !== null) {
+      add((match[1] ?? match[2] ?? match[3] ?? '').trim())
     }
   }
   return values
 }
 
-function constraintArgumentText(argument, args) {
-  if (args === null || args === undefined) return null
+function constraintActionValues(toolName, args) {
+  const values = [toolName]
+  if (args !== null && typeof args === 'object' && !Array.isArray(args)) {
+    for (const key of ['action', 'mode', 'operation', 'op']) {
+      if (typeof args[key] === 'string' && args[key].length > 0) values.push(args[key])
+    }
+  }
+  return values
+}
+
+function constraintArgumentTexts(argument, args) {
+  if (args === null || args === undefined) return []
   if (typeof args !== 'object' || Array.isArray(args)) {
-    return argument === 'any' ? String(args) : null
+    return argument === 'any' ? [String(args)] : []
   }
-  if (argument === 'any') return JSON.stringify(args)
-  const keys = argument === 'path'
-    ? ['file_path', 'path', 'file', 'target', 'workdir']
-    : argument === 'command'
-      ? ['command', 'cmd']
-      : argument === 'url'
-        ? ['url', 'uri']
-        : ['input', 'content', 'text']
+  if (argument === 'any') return [JSON.stringify(args)]
+  if (argument === 'path') return constraintPathValues(args)
+  const keys = argument === 'command'
+    ? ['command', 'cmd']
+    : argument === 'url'
+      ? ['url', 'uri']
+      : ['input', 'content', 'text']
   for (const key of keys) {
-    if (typeof args[key] === 'string') return args[key]
+    if (typeof args[key] === 'string') return [args[key]]
   }
-  return null
+  return []
 }
 
 /**
@@ -2775,14 +2952,14 @@ export function constraintGuardReason(constraints, roles, toolName, args, taskTy
   for (const constraint of constraints) {
     if (constraint?.enabled === false || constraint?.type !== 'deny') continue
     if (!constraintAppliesToRoles(constraint, roles)) continue
-    if (!constraintScopeMatches(constraintScopeList(constraint, 'actions'), [toolName])) continue
+    if (!constraintScopeMatches(constraintScopeList(constraint, 'actions'), constraintActionValues(toolName, args))) continue
     if (!constraintScopeMatches(constraintScopeList(constraint, 'paths'), constraintPathValues(args))) continue
     if (!constraintAppliesToTaskTypes(constraint, taskTypes)) continue
     const tool = typeof constraint.tool === 'string' && constraint.tool ? constraint.tool : '*'
     if (tool !== '*' && tool !== toolName) continue
-    const text = constraintArgumentText(constraint.argument ?? 'any', args)
-    if (text === null) continue
-    if (!matchesConstraintPattern(constraint.pattern ?? '', text)) continue
+    const texts = constraintArgumentTexts(constraint.argument ?? 'any', args)
+    if (texts.length === 0) continue
+    if (!texts.some(text => matchesConstraintPattern(constraint.pattern ?? '', text))) continue
     const detail = typeof constraint.description === 'string' && constraint.description.trim().length > 0
       ? '：' + constraint.description.trim()
       : ''
@@ -2878,10 +3055,6 @@ function normalizeConstraint(raw, state, id) {
     paths = normalizeConstraintScopeValues(raw.scope.paths, '约束路径')
     actions = normalizeConstraintScopeValues(raw.scope.actions, '约束动作')
     taskTypes = normalizeConstraintScopeValues(raw.scope.taskTypes, '约束任务类型')
-  }
-  if (type !== 'deny') {
-    assert(paths.length === 0, 'invalid_payload', '只有 deny 约束支持路径作用域。')
-    assert(actions.length === 0, 'invalid_payload', '只有 deny 约束支持动作作用域。')
   }
   const constraint = {
     id,
@@ -3615,15 +3788,18 @@ function applyPreparedEvent(draft, event) {
       assertUniqueStrings(payload.acceptanceCriteria, '验收标准')
       const requiredRole = payload.requiredRole ?? null
       if (requiredRole !== null) assertNonEmptyString(requiredRole, '负责角色')
-      const taskType = payload.taskType ?? null
-      if (taskType !== null) {
-        assertNonEmptyString(taskType, '任务类型')
+      const explicitTaskType = payload.taskType ?? null
+      if (explicitTaskType !== null) {
+        assertNonEmptyString(explicitTaskType, '任务类型')
         assert(
-          taskType.length <= PLAN_LIMITS.maxTaskTypeLength,
+          explicitTaskType.length <= PLAN_LIMITS.maxTaskTypeLength,
           'invalid_payload',
           '任务类型不能超过 ' + PLAN_LIMITS.maxTaskTypeLength + ' 个字符。',
         )
       }
+      const taskType = explicitTaskType === null
+        ? inferTaskType(payload.title, brief)
+        : explicitTaskType.trim()
       const phase = payload.phase ?? null
       if (phase !== null) {
         assert(typeof phase === 'string' && phase.trim().length > 0, 'invalid_payload', '阶段必须是非空字符串或 null。')
@@ -3637,6 +3813,15 @@ function applyPreparedEvent(draft, event) {
       assertStringArray(requiredCapabilities, '能力要求')
       assertUniqueStrings(requiredCapabilities, '能力要求')
       assert(requiredCapabilities.length <= PLAN_LIMITS.maxRequiredCapabilities, 'invalid_payload', '能力要求最多允许 ' + PLAN_LIMITS.maxRequiredCapabilities + ' 条。')
+      const paths = normalizeWorkItemScopeList(payload.paths ?? [], '涉及路径', {
+        maxCount: PLAN_LIMITS.maxPaths,
+        maxLength: PLAN_LIMITS.maxPathLength,
+        relativePath: true,
+      })
+      const actions = normalizeWorkItemScopeList(payload.actions ?? [], '涉及动作', {
+        maxCount: PLAN_LIMITS.maxActions,
+        maxLength: PLAN_LIMITS.maxActionLength,
+      })
       const catalog = roleCatalogOf(draft)
       const catalogCapabilities = roleCatalogCapabilitySet(catalog)
       for (const capability of requiredCapabilities) {
@@ -3675,6 +3860,8 @@ function applyPreparedEvent(draft, event) {
         requiresApproval,
         requiredRole,
         taskType,
+        paths,
+        actions,
       })
       let state = 'ready'
       let waitingOn = { kind: 'assignment' }
@@ -3698,6 +3885,8 @@ function applyPreparedEvent(draft, event) {
         requiredCapabilities: [...requiredCapabilities],
         phase: phase === null ? null : phase.trim(),
         taskType,
+        paths,
+        actions,
         dependencies: [...dependencies],
         risk,
         requiresApproval,
@@ -4920,6 +5109,27 @@ export function assertProjectInvariants(state) {
         'invariant_violation',
         '工作项阶段字段无效：' + id,
       )
+    }
+    if (item.paths !== undefined) {
+      try {
+        normalizeWorkItemScopeList(item.paths, '涉及路径', {
+          maxCount: PLAN_LIMITS.maxPaths,
+          maxLength: PLAN_LIMITS.maxPathLength,
+          relativePath: true,
+        })
+      } catch {
+        assert(false, 'invariant_violation', '工作项涉及路径字段无效：' + id)
+      }
+    }
+    if (item.actions !== undefined) {
+      try {
+        normalizeWorkItemScopeList(item.actions, '涉及动作', {
+          maxCount: PLAN_LIMITS.maxActions,
+          maxLength: PLAN_LIMITS.maxActionLength,
+        })
+      } catch {
+        assert(false, 'invariant_violation', '工作项涉及动作字段无效：' + id)
+      }
     }
     if (!TERMINAL_WORK_ITEM_STATE_SET.has(item.state)) {
       assert(

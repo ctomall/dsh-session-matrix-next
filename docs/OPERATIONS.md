@@ -43,7 +43,7 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - 工作台首次进入默认选择“全部项目”（只读聚合）；目标/团队/设置页签只允许单个项目，切到这些页签会退出全部项目范围，切回工作台保留当前单项目，直到再次手动选择“全部项目”。在 Workbench/设置页头的项目选择器切换单项目；写入总是指向当前选择的具体项目（请求带 `projectId`），全部项目视图不写入任何项目。
 - 全部项目聚合通过 `GET /core/workbench-all` 读取：收件箱最多 20 条，带项目标签与最近开放异常；工作项按 `itemScope`（`active`/`pending`/`done`）与 `itemCursor`（跨项目 `createdAt/id/projectId` 稳定游标）分页，`itemLimit` 默认 50、最大 200；席位明细最多 50 个、自动事件最多 100 条（每项目取最近 40 条安全诊断中的分派/汇报/评审动作），超出时返回 `seatsTruncated`/`autoEventsTruncated`；合计预算为各项目日预算与当日用量之和，不是统一账期重算；`totals.seats` 等项目计数仍为全量。工作项分页只有状态页签与“加载更多”，没有跨项目搜索、排序或项目筛选。`autoEngine` 合并各项目最近 48 个 UTC 小时的分派/汇报/评审完成计数，`autoEngineSource` 标记 `persisted`/`events`/`mixed`。
 - 工作台自动引擎与“今日自动动作”由项目投影的 `autoEngine.hours` 持久化小时桶驱动（每个项目最多最近 48 个 UTC 小时）；单项目与全部项目接口分别返回 `autoEngine{retentionHours, source, hours[]}`，全部项目由 Hub 合并。旧聚合缺少该字段时，`source` 为 `events` 并从保留事件回退同一 48 小时窗口；未压缩的旧项目在启动重放事件时会补齐持久化桶。最近动作列表仍取有界诊断事件，不是小时桶明细。
-- “新建项目”填写项目名称（必填，全局唯一，最长 120 字符）与项目目录（可选）。项目目录用于 `require` 约束的成果文件校验；建议填写真实可访问路径。
+- “新建项目”填写项目名称（必填，全局唯一，最长 120 字符）与项目目录（可选）。项目目录用于 `require` 约束的成果文件校验，也用于 `guideline` 文档引用（`docRef`）的存在性/目录逃逸与 SHA-256 校验；建议填写真实可访问路径，否则保存带 `docRef` 的 `guideline` 会返回 `constraint_doc_unverified`。
 - 项目创建后不接受重命名/删除；需要清理时按备份保留流程处理，避免误删聚合。
 - “目标与任务”旧页签是 v0.1.x 的全局旧数据，不随项目选择器切换；多项目工作数据使用“工作台 / 设置”。
 - 每个项目独立预算、并发、策略、暂停、异常、保留策略和事件日志；没有跨项目共享任务或统一并发上限。总并发资源上限是各项目并发上限之和，需按 Host 资源规划。
@@ -127,7 +127,7 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 ## 8. 明确限制
 
 - 单 Host、单 owner、单进程；无多主机 HA、多租户、跨项目共享任务、跨项目统一并发调度。
-- 项目创建后无重命名/删除 UI；项目目录仅用于约束成果校验，不自动创建目录或切换 DSH 工作区。
+- 项目创建后无重命名/删除 UI；项目目录用于约束成果文件与 `guideline` 文档引用校验，不自动创建目录或切换 DSH 工作区；`docRef` 必须是项目目录内真实文件，缺失返回 `constraint_doc_missing`，哈希不匹配返回 `constraint_doc_hash_mismatch`。
 - 任一项目聚合打不开时 Hub 会整体启动失败，未实现单项目降级运行；运维必须通过备份恢复而不删除其他项目数据。
 - 项目注册表与会话目录的新版本格式目前是启动即失败（`schema_too_new`），未实现像项目聚合那样的只读加载。
 - 通知渠道（webhook）为全局共享、默认关闭、失败不重试；结构化日志不自动轮转；指标不持久化。

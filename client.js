@@ -346,8 +346,8 @@ window.__ModuleLoader__.load({
     function constraintScopeFromForm(form) {
       const scope = { roles: parseList(form.rolesText) }
       const taskTypes = parseList(form.taskTypesText)
-      const paths = form.type === 'deny' ? parseList(form.pathsText) : []
-      const actions = form.type === 'deny' ? parseList(form.actionsText) : []
+      const paths = parseList(form.pathsText)
+      const actions = parseList(form.actionsText)
       if (taskTypes.length) scope.taskTypes = taskTypes
       if (paths.length) scope.paths = paths
       if (actions.length) scope.actions = actions
@@ -2447,6 +2447,8 @@ window.__ModuleLoader__.load({
       const [workPhase, setWorkPhase] = useState('')
       const [workRole, setWorkRole] = useState('')
       const [workTaskType, setWorkTaskType] = useState('')
+      const [workPaths, setWorkPaths] = useState('')
+      const [workActions, setWorkActions] = useState('')
       const errorBlock = error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null
       const noticeBlock = notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null
       const createVisible = createOpen || showCreate
@@ -2520,6 +2522,8 @@ window.__ModuleLoader__.load({
           phase: workPhase.trim() || null,
           requiredRole: workRole || null,
           taskType: workTaskType.trim() || null,
+          paths: parseList(workPaths),
+          actions: parseList(workActions),
         })
         if (ok) {
           setWorkTitle('')
@@ -2527,6 +2531,8 @@ window.__ModuleLoader__.load({
           setWorkPhase('')
           setWorkRole('')
           setWorkTaskType('')
+          setWorkPaths('')
+          setWorkActions('')
           setShowWorkItemForm(false)
         }
       }
@@ -2691,7 +2697,13 @@ window.__ModuleLoader__.load({
               h('input', { className: 'smn-input', value: workAcceptance, maxLength: 500, disabled: busy, placeholder: '可检查的验收标准', 'aria-label': '验收标准', onChange: event => setWorkAcceptance(event.target.value) })),
             h('label', { className: 'smn-project-field' },
               h('span', { className: 'smn-project-field-label' }, '任务类型（可选）'),
-              h('input', { className: 'smn-input', value: workTaskType, maxLength: 80, disabled: busy, placeholder: '如 deploy、refactor', 'aria-label': '任务类型', onChange: event => setWorkTaskType(event.target.value) })),
+              h('input', { className: 'smn-input', value: workTaskType, maxLength: 80, disabled: busy, placeholder: '留空按标题自动识别；如 deploy、refactor', 'aria-label': '任务类型', onChange: event => setWorkTaskType(event.target.value) })),
+            h('label', { className: 'smn-project-field' },
+              h('span', { className: 'smn-project-field-label' }, '涉及路径（可选）'),
+              h('input', { className: 'smn-input', value: workPaths, maxLength: 600, disabled: busy, placeholder: '逗号分隔的项目内相对路径，如 src/api/*', 'aria-label': '涉及路径', onChange: event => setWorkPaths(event.target.value) })),
+            h('label', { className: 'smn-project-field' },
+              h('span', { className: 'smn-project-field-label' }, '涉及动作（可选）'),
+              h('input', { className: 'smn-input', value: workActions, maxLength: 600, disabled: busy, placeholder: '逗号分隔，如 write, deploy', 'aria-label': '涉及动作', onChange: event => setWorkActions(event.target.value) })),
             h('label', { className: 'smn-project-field' },
               h('span', { className: 'smn-project-field-label' }, '阶段（可选）'),
               h('input', { className: 'smn-input', value: workPhase, maxLength: 80, disabled: busy, placeholder: '如 design、build', 'aria-label': '阶段', onChange: event => setWorkPhase(event.target.value) })),
@@ -4190,14 +4202,15 @@ window.__ModuleLoader__.load({
               'aria-label': '约束说明',
               onChange: event => setField('description', event.target.value),
             }))),
-          form.type === 'deny'
-            ? h('div', { className: 'smn-policy-fields' },
+          h('div', { className: 'smn-policy-fields' },
                 field('作用域动作', h('input', {
                   className: 'smn-input',
                   value: form.actionsText,
                   maxLength: 300,
                   disabled: busy,
-                  placeholder: '留空=全部；匹配工具名，如 write, edit, apply_*',
+                  placeholder: form.type === 'deny'
+                    ? '留空=全部；匹配工具名，如 write, edit, apply_*'
+                    : '留空=全部；匹配工作项声明动作，如 write, deploy',
                   'aria-label': '约束作用域动作',
                   onChange: event => setField('actionsText', event.target.value),
                 })),
@@ -4206,11 +4219,12 @@ window.__ModuleLoader__.load({
                   value: form.pathsText,
                   maxLength: 300,
                   disabled: busy,
-                  placeholder: '留空=全部；匹配文件参数，如 secrets/*',
+                  placeholder: form.type === 'deny'
+                    ? '留空=全部；匹配文件参数，如 secrets/*'
+                    : '留空=全部；匹配工作项声明路径，如 src/*',
                   'aria-label': '约束作用域路径',
                   onChange: event => setField('pathsText', event.target.value),
-                })))
-            : null,
+                }))),
           form.type === 'deny'
             ? h('div', { className: 'smn-policy-fields' },
                 field('工具', h('input', {
@@ -4288,7 +4302,7 @@ window.__ModuleLoader__.load({
                   value: form.docHash,
                   maxLength: 128,
                   disabled: busy,
-                  placeholder: '可选；用于提示文档是否变更',
+                  placeholder: '可留空自动计算；或填 sha256:<hex> 校验现有文档',
                   'aria-label': '规范文档哈希',
                   onChange: event => setField('docHash', event.target.value),
                 })))
@@ -4299,11 +4313,11 @@ window.__ModuleLoader__.load({
             h('div', { className: 'smn-constraint-meta' }, '作用域：' + constraintScopeText(constraintScopeFromForm(form))),
             form.type === 'deny'
               ? h('div', { className: 'smn-constraint-meta' }, '动作和路径只匹配可观察的工具调用；未命中路径参数时不会拦截。')
-              : null,
+              : h('div', { className: 'smn-constraint-meta' }, '动作和路径匹配工作项声明的 actions/paths；未声明则不命中。'),
             form.type === 'guideline'
               ? h('div', { className: 'smn-constraint-preview-doc' },
                   h('div', { className: 'smn-constraint-meta' }, '文档预览：' + (form.docPath.trim() || '未指定')),
-                  h('div', { className: 'smn-constraint-meta' }, '文档哈希：' + (form.docHash.trim() || '未提供（仅按路径提示）')))
+                  h('div', { className: 'smn-constraint-meta' }, '文档哈希：' + (form.docHash.trim() || '保存时按项目目录文档自动计算')))
               : null),
           h('div', { className: 'smn-constraint-checks' },
             check('评审必审（要求 constraintFindings 覆盖）', form.reviewRequired, value => setField('reviewRequired', value)),
@@ -4907,6 +4921,8 @@ window.__ModuleLoader__.load({
           row('负责角色', item.requiredRole ?? '不限角色'),
           row('阶段', item.phase ?? null),
           row('任务类型', item.taskType ?? null),
+          row('涉及路径', Array.isArray(item.paths) && item.paths.length ? item.paths.join(' · ') : null),
+          row('涉及动作', Array.isArray(item.actions) && item.actions.length ? item.actions.join(' · ') : null),
           row('能力要求', capabilities.length ? capabilities.join(', ') : null),
           row('执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)),
           row('评审席位', reviewer?.label ?? (item.state === 'review' ? '等待选择评审席位' : null)),
@@ -5033,6 +5049,8 @@ window.__ModuleLoader__.load({
         ['负责角色', item.requiredRole ?? '不限角色'],
         ['阶段', item.phase ?? null],
         ['任务类型', item.taskType ?? null],
+        ['涉及路径', Array.isArray(item.paths) && item.paths.length ? item.paths.join(' · ') : null],
+        ['涉及动作', Array.isArray(item.actions) && item.actions.length ? item.actions.join(' · ') : null],
         ['能力要求', capabilities.length ? capabilities.join(', ') : null],
         ['执行席位', assignee?.label ?? (item.state === 'ready' || item.state === 'open' ? '未分派' : null)],
         ['评审席位', reviewer?.label ?? (item.state === 'review' ? '等待选择评审席位' : null)],
@@ -6602,6 +6620,8 @@ window.__ModuleLoader__.load({
           requiredRole: data.requiredRole ?? null,
           phase: data.phase ?? null,
           taskType: data.taskType ?? null,
+          paths: Array.isArray(data.paths) ? data.paths : [],
+          actions: Array.isArray(data.actions) ? data.actions : [],
           dependencies: [],
           risk: 'medium',
           requiresApproval: false,

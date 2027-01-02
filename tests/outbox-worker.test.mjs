@@ -382,7 +382,9 @@ test('structured work orders keep the full payload separate from the bounded mes
     expectedToolProtocol: 'matrix_work',
     requiredRole: 'backend',
     phase: null,
-    taskType: null,
+    taskType: 'build',
+    paths: [],
+    actions: [],
     requiredCapabilities: ['build'],
   })
   const text = renderWorkOrderText(workOrder)

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import { CommandError } from './application/errors.js'
 import { ProjectActor } from './application/actor.js'
@@ -13,6 +13,7 @@ import {
   budgetStatus,
   claimableWorkItemsForSeat,
   constraintGuardReason,
+  effectiveTaskType,
   matchesConstraintPattern,
   normalizeReport,
   normalizeVerdict,
@@ -358,6 +359,103 @@ export class CoreService {
     }
   }
 
+  /**
+   * Validate a guideline docRef against the project directory and fill or
+   * verify its SHA-256 digest before the command reaches the pure reducer.
+   * The event always records `sha256:<hex>` so the reference is reproducible.
+   */
+  async prepareConstraintDocRef(command) {
+    if (command.type !== 'constraint.create' && command.type !== 'constraint.update') return command
+    const payload = command.payload
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return command
+    const constraint = payload.constraint
+    if (constraint === null || typeof constraint !== 'object' || Array.isArray(constraint)) return command
+    const docRef = constraint.docRef
+    if (docRef === undefined || docRef === null) return command
+    if (typeof docRef !== 'object' || Array.isArray(docRef) || typeof docRef.path !== 'string') return command
+    if (constraint.type !== 'guideline') return command
+    const rawPath = docRef.path
+    if (
+      rawPath.trim().length === 0
+      || rawPath.length > 500
+      || rawPath.startsWith('/')
+      || rawPath.startsWith('\\')
+      || /^[A-Za-z]:/.test(rawPath)
+      || rawPath.split(/[\\/]+/).includes('..')
+    ) {
+      // Leave malformed paths to the domain validation so the error shape
+      // stays consistent for direct reducer callers.
+      return command
+    }
+    await this.actor.ensureLoaded()
+    const aggregate = this.actor.current()
+    const projectRoot = aggregate.snapshot.project?.rootPath ?? ''
+    if (typeof projectRoot !== 'string' || projectRoot.trim().length === 0) {
+      throw new CommandError('constraint_doc_unverified', '项目目录为空，无法校验文档引用：' + rawPath, {
+        path: rawPath,
+      })
+    }
+    let realRoot
+    try {
+      realRoot = await realpath(projectRoot)
+    } catch {
+      throw new CommandError('constraint_doc_unverified', '项目目录不存在，无法校验文档引用：' + rawPath, {
+        path: rawPath,
+        rootPath: projectRoot,
+      })
+    }
+    const target = resolve(realRoot, rawPath)
+    if (target !== realRoot && !target.startsWith(realRoot + sep)) {
+      throw new CommandError('invalid_payload', 'docRef.path 必须位于项目目录内：' + rawPath)
+    }
+    let realTarget
+    try {
+      realTarget = await realpath(target)
+    } catch {
+      throw new CommandError('constraint_doc_missing', '文档引用不存在：' + rawPath, { path: rawPath })
+    }
+    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) {
+      throw new CommandError('invalid_payload', 'docRef.path 必须位于项目目录内：' + rawPath)
+    }
+    let bytes
+    try {
+      const info = await stat(realTarget)
+      if (!info.isFile()) throw new Error('not a file')
+      bytes = await readFile(realTarget)
+    } catch {
+      throw new CommandError('constraint_doc_missing', '文档引用不存在或不是文件：' + rawPath, { path: rawPath })
+    }
+    const actual = createHash('sha256').update(bytes).digest('hex')
+    const provided = docRef.hash
+    if (provided !== undefined && provided !== null && provided !== '') {
+      if (typeof provided !== 'string') {
+        throw new CommandError('invalid_payload', 'docRef.hash 必须是 SHA-256 十六进制摘要。')
+      }
+      let normalized = provided.trim()
+      if (normalized.startsWith('sha256:')) normalized = normalized.slice(7)
+      if (!/^[0-9a-fA-F]{64}$/.test(normalized)) {
+        throw new CommandError('invalid_payload', 'docRef.hash 必须是 SHA-256 十六进制摘要（可带 sha256: 前缀）。')
+      }
+      if (normalized.toLowerCase() !== actual) {
+        throw new CommandError('constraint_doc_hash_mismatch', '文档引用哈希不匹配：' + rawPath, {
+          path: rawPath,
+          provided: 'sha256:' + normalized.toLowerCase(),
+          actual: 'sha256:' + actual,
+        })
+      }
+    }
+    return {
+      ...command,
+      payload: {
+        ...payload,
+        constraint: {
+          ...constraint,
+          docRef: { ...docRef, hash: 'sha256:' + actual },
+        },
+      },
+    }
+  }
+
   async submitCommand(command) {
     await this.requireOpen()
     if (command === null || typeof command !== 'object' || Array.isArray(command)) {
@@ -388,11 +486,12 @@ export class CoreService {
         payload: {},
       })
     }
+    const prepared = await this.prepareConstraintDocRef(command)
     const result = await this.actor.submit({
-      ...command,
+      ...prepared,
       actor: { kind: 'owner', id: 'owner' },
     })
-    if (SEAT_CHANGE_COMMAND_TYPES.has(command.type)) {
+    if (SEAT_CHANGE_COMMAND_TYPES.has(prepared.type)) {
       await this.notifySeatChange()
     }
     return result
@@ -568,7 +667,8 @@ export class CoreService {
       if (run.seatId !== seat.id || run.sessionId !== sessionId) continue
       if (!activeRunStates.has(run.state)) continue
       const item = snapshot.workItems?.[run.workItemId]
-      if (typeof item?.taskType === 'string' && item.taskType.length > 0) taskTypes.push(item.taskType)
+      const taskType = effectiveTaskType(item)
+      if (typeof taskType === 'string' && taskType.length > 0) taskTypes.push(taskType)
     }
     return constraintGuardReason(
       snapshot.project?.constraints ?? [],

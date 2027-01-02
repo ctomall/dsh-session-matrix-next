@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import net from 'node:net'
@@ -557,9 +558,14 @@ async function seedPlanProject(api) {
 
 async function seedOwnerUiProject(api) {
   const name = '编排编辑验证'
+  const ownerDocPath = join(workDir, 'owner-ui-project')
+  mkdirSync(ownerDocPath, { recursive: true })
+  const ownerDocContent = '# 原型项目规范\n\n编辑前先阅读本文件。\n'
+  writeFileSync(join(ownerDocPath, 'AGENTS.md'), ownerDocContent, 'utf8')
+  const ownerDocHash = 'sha256:' + createHash('sha256').update(ownerDocContent).digest('hex')
   const created = await api.request('/projects', {
     method: 'POST',
-    body: { name, rootPath: join(workDir, 'owner-ui-project') },
+    body: { name, rootPath: ownerDocPath },
   })
   const projectId = created.project.id
   await api.command('policy.update', 'proto-ui-policy', {
@@ -608,6 +614,7 @@ async function seedOwnerUiProject(api) {
     itemATitle: aTitle,
     itemBTitle: bTitle,
     itemCTitle: cTitle,
+    ownerDocHash,
   }
 }
 
@@ -1180,6 +1187,8 @@ async function main() {
       && rotatedDrawerText.includes('历史会话'), { seatId: idleSeat.id, oldSessionId: idleSeat.sessionId, newSessionId: rotatedSeat.sessionId })
     await screenshot(page, 'proto-team-rotate-session.png')
     await page.locator('.smn-team-drawer .smn-v3-drawer-head button').click()
+    await projectSelect.selectOption(ownerUiProject.projectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, ownerUiProject.projectId, { timeout: 30000 })
     await page.getByRole('tab', { name: '设置', exact: true }).click()
     await page.locator('.smn-settings-nav-item').filter({ hasText: '策略与自动化' }).click()
     await page.waitForSelector('.smn-policy', { timeout: 30000 })
@@ -1210,11 +1219,14 @@ async function main() {
     await constraintDrawer.getByLabel('约束作用域路径').fill('secrets/*')
     const denyPreview = await constraintDrawer.locator('.smn-constraint-preview').innerText()
     await constraintDrawer.getByLabel('约束类型').selectOption('guideline')
+    const guidelineScopeFieldsVisible = await constraintDrawer.getByLabel('约束作用域动作').isVisible()
+      && await constraintDrawer.getByLabel('约束作用域路径').isVisible()
+    check('非 deny 约束抽屉同样提供动作与路径作用域', guidelineScopeFieldsVisible)
     await constraintDrawer.getByLabel('约束标题').fill('部署规范（验证）')
     await constraintDrawer.getByLabel('约束作用域角色').fill('backend')
     await constraintDrawer.getByLabel('约束作用域任务类型').fill('deploy')
     await constraintDrawer.getByLabel('规范文档路径').fill('AGENTS.md')
-    await constraintDrawer.getByLabel('规范文档哈希').fill('sha256-demo-agent')
+    await constraintDrawer.getByLabel('规范文档哈希').fill(ownerUiProject.ownerDocHash)
     const guidePreview = await constraintDrawer.locator('.smn-constraint-preview').innerText()
     check('约束抽屉扩展作用域、生效预览与文档 path/hash', denyScopeFieldsVisible
       && denyPreview.includes('动作 write, apply_*')
@@ -1222,21 +1234,110 @@ async function main() {
       && denyPreview.includes('任务类型 deploy')
       && denyPreview.includes('DSH 工具守卫')
       && guidePreview.includes('文档预览：AGENTS.md')
-      && guidePreview.includes('文档哈希：sha256-demo-agent')
+      && guidePreview.includes('文档哈希：' + ownerUiProject.ownerDocHash)
       && guidePreview.includes('仅提示/评审'), { denyPreview, guidePreview })
     await screenshot(page, 'proto-rule-drawer-desktop.png')
     await constraintDrawer.getByRole('button', { name: '添加约束', exact: true }).click()
     await page.waitForFunction(() => document.querySelector('.smn-constraint-drawer-form')?.hidden === true, null, { timeout: 30000 })
     await page.waitForFunction(title => document.querySelector('.smn-constraint-list')?.textContent?.includes(title), '部署规范（验证）', { timeout: 30000 })
-    const savedConstraint = (await api.request('/core/bootstrap')).snapshot.project.constraints.find(constraint => constraint.title === '部署规范（验证）')
+    const savedConstraint = (await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId }))
+      .snapshot.project.constraints.find(constraint => constraint.title === '部署规范（验证）')
     const constraintListText = await page.locator('.smn-constraint-list').innerText()
     check('约束任务类型与文档引用保存后在项目规约中可见', Boolean(savedConstraint)
       && savedConstraint.scope?.taskTypes?.includes('deploy')
       && savedConstraint.scope?.roles?.includes('backend')
       && savedConstraint.docRef?.path === 'AGENTS.md'
-      && savedConstraint.docRef?.hash === 'sha256-demo-agent'
+      && savedConstraint.docRef?.hash === ownerUiProject.ownerDocHash
       && constraintListText.includes('任务类型 deploy')
       && constraintListText.includes('文档 AGENTS.md'), { savedConstraint })
+
+    const docRejections = []
+    for (const [operationId, docRef] of [
+      ['proto-doc-missing', { path: 'MISSING.md' }],
+      ['proto-doc-wrong-hash', { path: 'AGENTS.md', hash: 'sha256:' + '0'.repeat(64) }],
+    ]) {
+      try {
+        await api.command('constraint.create', operationId, {
+          constraint: {
+            type: 'guideline',
+            title: '文档校验负向 ' + operationId,
+            description: '验证文档引用负向路径',
+            scope: { roles: ['backend'] },
+            docRef,
+          },
+        }, ownerUiProject.projectId)
+        docRejections.push({ operationId, code: 'accepted' })
+      } catch (error) {
+        docRejections.push({ operationId, code: error?.code ?? null })
+      }
+    }
+    check('guideline 文档引用缺失或哈希不匹配时拒绝保存', docRejections.some(row => row.operationId === 'proto-doc-missing' && row.code === 'constraint_doc_missing')
+      && docRejections.some(row => row.operationId === 'proto-doc-wrong-hash' && row.code === 'constraint_doc_hash_mismatch')
+      && !docRejections.some(row => row.code === 'accepted'), docRejections)
+    await api.command('constraint.create', 'proto-doc-auto-hash', {
+      constraint: {
+        type: 'guideline',
+        title: '自动哈希文档（验证）',
+        description: '留空哈希时自动计算',
+        scope: { roles: ['backend'] },
+        docRef: { path: 'AGENTS.md' },
+      },
+    }, ownerUiProject.projectId)
+    const ownerBootForDocs = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+    const autoHashConstraint = ownerBootForDocs.snapshot.project.constraints.find(constraint => constraint.title === '自动哈希文档（验证）')
+    check('guideline 文档引用留空哈希时自动计算 sha256', autoHashConstraint?.docRef?.path === 'AGENTS.md'
+      && autoHashConstraint?.docRef?.hash === ownerUiProject.ownerDocHash, { docRef: autoHashConstraint?.docRef ?? null })
+    await api.command('constraint.create', 'proto-action-gate', {
+      constraint: {
+        type: 'gate',
+        title: '部署动作门禁（验证）',
+        description: '仅匹配声明 deploy 动作的工作项',
+        scope: { roles: ['backend'], actions: ['deploy'] },
+        gateStage: 'execution',
+      },
+    }, ownerUiProject.projectId)
+    const deployScopeItem = await api.command('workItem.create', 'proto-infer-deploy', {
+      objectiveId: ownerUiProject.objectiveId,
+      title: 'Deploy payment service to production',
+      brief: '',
+      acceptanceCriteria: ['部署完成'],
+      requiredRole: 'backend',
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'medium',
+      requiresApproval: false,
+      paths: ['infra/payment.yml'],
+      actions: ['deploy'],
+    }, ownerUiProject.projectId)
+    const readScopeItem = await api.command('workItem.create', 'proto-infer-review', {
+      objectiveId: ownerUiProject.objectiveId,
+      title: 'Review pull request',
+      brief: '',
+      acceptanceCriteria: ['评审完成'],
+      requiredRole: 'backend',
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'medium',
+      requiresApproval: false,
+      paths: ['docs/guide.md'],
+      actions: ['read'],
+    }, ownerUiProject.projectId)
+    const ownerBootForScope = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+    const deployScopeState = ownerBootForScope.snapshot.workItems?.[deployScopeItem.data.workItemId]
+    const readScopeState = ownerBootForScope.snapshot.workItems?.[readScopeItem.data.workItemId]
+    const deployGateException = Object.values(ownerBootForScope.snapshot.exceptions ?? {})
+      .find(exception => exception.state === 'open' && exception.workItemId === deployScopeItem.data.workItemId && exception.kind === 'gate')
+    check('工作项未填 taskType 时自动推断，并按声明的 actions/paths 命中约束', deployScopeState?.taskType === 'deploy'
+      && deployScopeState?.state === 'waiting_human'
+      && deployScopeState?.waitingOn?.kind === 'gate'
+      && Boolean(deployGateException)
+      && readScopeState?.taskType === 'review'
+      && readScopeState?.state === 'ready'
+      && readScopeState?.waitingOn?.kind === 'assignment', {
+      deploy: { taskType: deployScopeState?.taskType ?? null, state: deployScopeState?.state ?? null, waitingOn: deployScopeState?.waitingOn ?? null },
+      read: { taskType: readScopeState?.taskType ?? null, state: readScopeState?.state ?? null, waitingOn: readScopeState?.waitingOn ?? null },
+      gateException: Boolean(deployGateException),
+    })
 
     await projectSelect.selectOption(planProject.projectId)
     await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, planProject.projectId, { timeout: 30000 })
@@ -1390,6 +1491,31 @@ async function main() {
       await page.locator('.smn-v3-goal-row-title').filter({ hasText: ownerUiProject.title }).first().click()
     }
     await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+    await page.getByRole('button', { name: '添加工作项', exact: true }).click()
+    await page.waitForSelector('.smn-v3-form-card', { timeout: 30000 })
+    const workItemForm = page.locator('.smn-v3-form-card')
+    const workItemScopeInputsVisible = await workItemForm.getByLabel('涉及路径').isVisible()
+      && await workItemForm.getByLabel('涉及动作').isVisible()
+    await workItemForm.getByLabel('工作项标题').fill('界面新增部署项')
+    await workItemForm.getByLabel('验收标准').fill('路径与动作保存为工作项字段')
+    await workItemForm.getByLabel('涉及路径').fill('docs/guide.md')
+    await workItemForm.getByLabel('涉及动作').fill('write')
+    await workItemForm.getByRole('button', { name: '添加', exact: true }).click()
+    const uiCreatedItem = await waitFor('界面新增带涉及路径与动作的工作项', async () => {
+      const current = await api.request('/core/bootstrap', { projectId: ownerUiProject.projectId })
+      const item = Object.values(current.snapshot.workItems ?? {}).find(entry => entry.title === '界面新增部署项')
+      return item ?? null
+    }, 30000, 300)
+    check('新增工作项表单可填写涉及路径与动作，并按标题自动推断任务类型', workItemScopeInputsVisible
+      && uiCreatedItem.paths?.[0] === 'docs/guide.md'
+      && uiCreatedItem.actions?.[0] === 'write'
+      && uiCreatedItem.taskType === 'deploy', {
+      workItemScopeInputsVisible,
+      paths: uiCreatedItem.paths,
+      actions: uiCreatedItem.actions,
+      taskType: uiCreatedItem.taskType,
+    })
+    await page.waitForFunction(() => document.querySelector('.smn-v3-form-card') === null, null, { timeout: 30000 })
     await page.locator('.smn-v3-flow-node').filter({ hasText: ownerUiProject.itemBTitle }).first().click()
     await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
     await page.waitForSelector('.smn-v3-item-deps', { timeout: 30000 })

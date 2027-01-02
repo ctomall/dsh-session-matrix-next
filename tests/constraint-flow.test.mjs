@@ -14,8 +14,9 @@ function nextOperation(prefix) {
   return 'm23_' + prefix + '_' + operationCounter
 }
 
-async function setup({ reviewer = false } = {}) {
+async function setup({ reviewer = false, withRoot = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'smn-m23-'))
+  await writeFile(join(root, 'AGENTS.md'), '# Repository conventions\n\nRead this file before editing.\n')
   const storageDomain = new FakeStorageDomain()
   const sessions = new FakeSessionAdapter()
   const engine = new CoreService({
@@ -23,7 +24,7 @@ async function setup({ reviewer = false } = {}) {
     sessions,
     projectId: 'project_m23',
     projectName: 'M2-3 project',
-    rootPath: root,
+    rootPath: withRoot ? root : '',
   })
   await engine.open()
   const objective = await submit(engine, 'objective.create', {
@@ -149,7 +150,10 @@ test('constraint CRUD is versioned, owner-only and feeds the deny tool guard', a
     assert.equal(view.snapshot.project.constraintsVersion, 1)
     assert.equal(view.snapshot.project.constraints.length, 1)
     assert.equal(view.snapshot.project.constraints[0].id, guideline)
-    assert.deepEqual(view.snapshot.project.constraints[0].docRef, { path: 'AGENTS.md', hash: null })
+    assert.deepEqual(view.snapshot.project.constraints[0].docRef, {
+      path: 'AGENTS.md',
+      hash: 'sha256:' + createHash('sha256').update('# Repository conventions\n\nRead this file before editing.\n').digest('hex'),
+    })
 
     await assert.rejects(
       () => addConstraint(engine, {
@@ -544,6 +548,198 @@ test('a gate constraint opens an owner gate and approval dispatches the item', a
     view = await engine.bootstrap()
     assert.equal(view.snapshot.workItems[item.id].state, 'assigned')
     assert.equal(engine.toolGuardDenial(execSession.sessionId, { name: 'bash', arguments: { command: 'ls' } }), undefined)
+  } finally {
+    await cleanup(context)
+  }
+})
+
+test('guideline docRef verifies the project document and records a normalized sha256 digest', async () => {
+  const context = await setup()
+  const { engine } = context
+  try {
+    const digest = createHash('sha256').update('# Repository conventions\n\nRead this file before editing.\n').digest('hex')
+    const autoHashId = await addConstraint(engine, {
+      type: 'guideline',
+      title: 'Auto hash guideline',
+      description: 'Read AGENTS.md.',
+      scope: { roles: ['backend'] },
+      docRef: { path: 'AGENTS.md' },
+    })
+    const verifiedId = await addConstraint(engine, {
+      type: 'guideline',
+      title: 'Verified hash guideline',
+      description: 'Read AGENTS.md.',
+      scope: { roles: ['backend'] },
+      docRef: { path: 'AGENTS.md', hash: 'sha256:' + digest },
+    })
+    const bareHashId = await addConstraint(engine, {
+      type: 'guideline',
+      title: 'Bare hash guideline',
+      description: 'Read AGENTS.md.',
+      scope: { roles: ['backend'] },
+      docRef: { path: 'AGENTS.md', hash: digest },
+    })
+    const view = await engine.bootstrap()
+    for (const id of [autoHashId, verifiedId, bareHashId]) {
+      const constraint = view.snapshot.project.constraints.find(entry => entry.id === id)
+      assert.deepEqual(constraint.docRef, { path: 'AGENTS.md', hash: 'sha256:' + digest })
+    }
+
+    await assert.rejects(
+      () => addConstraint(engine, {
+        type: 'guideline',
+        title: 'Wrong hash guideline',
+        scope: { roles: ['backend'] },
+        docRef: { path: 'AGENTS.md', hash: '0'.repeat(64) },
+      }),
+      error => error?.code === 'constraint_doc_hash_mismatch',
+    )
+    await assert.rejects(
+      () => addConstraint(engine, {
+        type: 'guideline',
+        title: 'Bad hash format guideline',
+        scope: { roles: ['backend'] },
+        docRef: { path: 'AGENTS.md', hash: 'sha256:not-a-hash' },
+      }),
+      error => error?.code === 'invalid_payload',
+    )
+    await assert.rejects(
+      () => addConstraint(engine, {
+        type: 'guideline',
+        title: 'Missing document guideline',
+        scope: { roles: ['backend'] },
+        docRef: { path: 'MISSING.md' },
+      }),
+      error => error?.code === 'constraint_doc_missing',
+    )
+    await assert.rejects(
+      () => addConstraint(engine, {
+        type: 'guideline',
+        title: 'Escaping document guideline',
+        scope: { roles: ['backend'] },
+        docRef: { path: '../outside.md' },
+      }),
+      error => error?.code === 'invalid_payload',
+    )
+  } finally {
+    await cleanup(context)
+  }
+})
+
+test('guideline docRef is rejected when the project has no directory to verify against', async () => {
+  const context = await setup({ withRoot: false })
+  const { engine } = context
+  try {
+    await assert.rejects(
+      () => addConstraint(engine, {
+        type: 'guideline',
+        title: 'Unverified doc guideline',
+        scope: { roles: ['backend'] },
+        docRef: { path: 'AGENTS.md' },
+      }),
+      error => error?.code === 'constraint_doc_unverified',
+    )
+  } finally {
+    await cleanup(context)
+  }
+})
+
+test('inferred task types trigger task-type scoped constraints and work order fields', async () => {
+  const context = await setup()
+  const { engine, execSession, objectiveId } = context
+  try {
+    await addConstraint(engine, {
+      type: 'guideline',
+      title: 'Deploy checklist',
+      description: 'Applies only to deploy tasks.',
+      scope: { roles: ['backend'], taskTypes: ['deploy'] },
+      reviewRequired: false,
+    })
+    const deploy = await createItem(engine, objectiveId, 'Deploy the API to production')
+    const refactor = await createItem(engine, objectiveId, 'Refactor login module')
+    for (const [item, seq] of [[deploy, 1], [refactor, 2]]) {
+      const runId = item.data.autoAssignments?.[0]?.runId
+      assert.ok(runId)
+      await deliver(engine, runId, seq)
+    }
+    const deployRead = await engine.agentWorkRead(execSession.sessionId, deploy.data.autoAssignments[0].runId)
+    const refactorRead = await engine.agentWorkRead(execSession.sessionId, refactor.data.autoAssignments[0].runId)
+    assert.equal(deployRead.workOrder.taskType, 'deploy')
+    assert.equal(refactorRead.workOrder.taskType, 'refactor')
+    assert.deepEqual(deployRead.workOrder.paths, [])
+    assert.deepEqual(deployRead.workOrder.actions, [])
+    assert.equal(deployRead.workOrder.constraints.some(constraint => constraint.title === 'Deploy checklist'), true)
+    assert.equal(refactorRead.workOrder.constraints.some(constraint => constraint.title === 'Deploy checklist'), false)
+    const view = await engine.bootstrap()
+    assert.equal(view.snapshot.workItems[deploy.data.workItemId].taskType, 'deploy')
+    assert.equal(view.snapshot.workItems[refactor.data.workItemId].taskType, 'refactor')
+  } finally {
+    await cleanup(context)
+  }
+})
+
+test('non-deny constraints use declared work item paths and actions as scope', async () => {
+  const context = await setup()
+  const { engine, execSession, objectiveId } = context
+  try {
+    await addConstraint(engine, {
+      type: 'gate',
+      title: 'Deploy action gate',
+      description: 'Items that deploy need approval.',
+      scope: { roles: ['backend'], actions: ['deploy'] },
+      gateStage: 'execution',
+    })
+    await addConstraint(engine, {
+      type: 'require',
+      title: 'Source write checks',
+      description: 'Source writes need tests.',
+      scope: { roles: ['backend'], paths: ['src/*'], actions: ['write'] },
+      requiredChecks: ['tests'],
+    })
+    const gated = await createItem(engine, objectiveId, 'Deploy payment service', {
+      paths: ['infra/payment.yml'],
+      actions: ['deploy'],
+    })
+    const readme = await createItem(engine, objectiveId, 'Review readme notes', {
+      paths: ['README.md'],
+      actions: ['read'],
+    })
+    assert.equal(gated.data.autoAssignments, undefined)
+    assert.equal(gated.data.autoExceptionsOpened?.length, 1)
+    assert.equal(gated.data.autoExceptionsOpened[0].kind, 'gate')
+    let view = await engine.bootstrap()
+    assert.equal(view.snapshot.workItems[gated.data.workItemId].state, 'waiting_human')
+    assert.equal(view.snapshot.workItems[readme.data.workItemId].state, 'assigned')
+
+    const requireOnly = await createItem(engine, objectiveId, 'Edit source files', {
+      paths: ['src/app.js'],
+      actions: ['write'],
+    })
+    const runId = requireOnly.data.autoAssignments?.[0]?.runId
+    assert.ok(runId)
+    await deliver(engine, runId, 3)
+    const read = await engine.agentWorkRead(execSession.sessionId, runId)
+    assert.equal(read.workOrder.constraints.some(constraint => constraint.title === 'Source write checks'), true)
+    assert.equal(read.workOrder.constraints.some(constraint => constraint.title === 'Deploy action gate'), false)
+
+    const notMatching = await createItem(engine, objectiveId, 'Edit docs files', {
+      paths: ['docs/guide.md'],
+      actions: ['write'],
+    })
+    const secondRunId = notMatching.data.autoAssignments?.[0]?.runId
+    assert.ok(secondRunId)
+    await deliver(engine, secondRunId, 4)
+    const secondRead = await engine.agentWorkRead(execSession.sessionId, secondRunId)
+    assert.equal(secondRead.workOrder.constraints.some(constraint => constraint.title === 'Source write checks'), false)
+
+    const untypedPaths = await createItem(engine, objectiveId, 'Edit docs without scope', {
+      actions: ['write'],
+    })
+    const thirdRunId = untypedPaths.data.autoAssignments?.[0]?.runId
+    assert.ok(thirdRunId)
+    await deliver(engine, thirdRunId, 5)
+    const thirdRead = await engine.agentWorkRead(execSession.sessionId, thirdRunId)
+    assert.equal(thirdRead.workOrder.constraints.some(constraint => constraint.title === 'Source write checks'), false)
   } finally {
     await cleanup(context)
   }

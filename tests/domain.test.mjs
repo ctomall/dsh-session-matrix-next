@@ -15,6 +15,9 @@ import {
   budgetStatus,
   workItemRequiresCompletionGate,
   constraintGuardReason,
+  constraintAppliesToWorkItem,
+  inferTaskType,
+  effectiveTaskType,
   assignmentPolicyOf,
   sessionPolicyOf,
   PLAN_LIMITS,
@@ -1900,23 +1903,43 @@ test('constraint scope supports task types, actions and paths with bounded wildc
     constraintGuardReason(h.state.project.constraints, ['backend'], 'write', { file_path: 'secrets/key.txt' }),
     undefined,
   )
-  throwsCode(() => h.apply('constraint.created', {
+  h.apply('constraint.created', {
     constraint: {
-      id: 'constraint_bad_scope_paths',
+      id: 'constraint_guideline_paths',
       type: 'guideline',
       title: 'Path scope on guideline',
       scope: { paths: ['secrets/*'] },
+      reviewRequired: true,
+      docRef: { path: 'AGENTS.md', hash: null },
     },
-  }), 'invalid_payload')
-  throwsCode(() => h.apply('constraint.created', {
+  })
+  addItem(h, 'item_secret_path', {
+    requiredRole: 'backend',
+    taskType: 'refactor',
+    paths: ['secrets/key.txt'],
+    actions: ['write'],
+  })
+  addItem(h, 'item_public_path', {
+    requiredRole: 'backend',
+    taskType: 'refactor',
+    paths: ['src/app.js'],
+    actions: ['read'],
+  })
+  const guideline = h.state.project.constraints.find(constraint => constraint.id === 'constraint_guideline_paths')
+  assert.equal(constraintAppliesToWorkItem(guideline, h.state.workItems.item_secret_path), true)
+  assert.equal(constraintAppliesToWorkItem(guideline, h.state.workItems.item_public_path), false)
+  h.apply('constraint.created', {
     constraint: {
-      id: 'constraint_bad_scope_actions',
+      id: 'constraint_gate_actions',
       type: 'gate',
       title: 'Action scope on gate',
       gateStage: 'execution',
       scope: { actions: ['write'] },
     },
-  }), 'invalid_payload')
+  })
+  const actionGate = h.state.project.constraints.find(constraint => constraint.id === 'constraint_gate_actions')
+  assert.equal(constraintAppliesToWorkItem(actionGate, h.state.workItems.item_secret_path), true)
+  assert.equal(constraintAppliesToWorkItem(actionGate, h.state.workItems.item_public_path), false)
   throwsCode(() => h.apply('constraint.created', {
     constraint: {
       id: 'constraint_bad_scope_types',
@@ -2429,4 +2452,131 @@ test('automatic engine persists hourly counters, ignores idempotent replays and 
   const bad = structuredClone(h.state)
   bad.autoEngine.hours['2026-01-03T01'].reviewed = -1
   throwsCode(() => assertProjectInvariants(bad), 'invariant_violation')
+})
+
+test('task type inference is deterministic, title-first and never overrides explicit types', () => {
+  assert.equal(inferTaskType('Deploy the API to production'), 'deploy')
+  assert.equal(inferTaskType('Fix login bug', 'Update docs afterwards'), 'fix')
+  assert.equal(inferTaskType('Update docs', 'Migrate the database schema'), 'docs')
+  assert.equal(inferTaskType('发布到生产环境'), 'deploy')
+  assert.equal(inferTaskType('Refactor module'), 'refactor')
+  assert.equal(inferTaskType('Unclear activity'), null)
+  assert.equal(effectiveTaskType({ title: 'Deploy release', taskType: 'refactor' }), 'refactor')
+  assert.equal(effectiveTaskType({ title: 'Deploy release', brief: '' }), 'deploy')
+
+  const h = new Harness()
+  addItem(h, 'item_inferred', { requiredRole: 'backend' })
+  addItem(h, 'item_explicit', { requiredRole: 'backend', title: 'Deploy release', taskType: 'refactor' })
+  assert.equal(h.state.workItems.item_inferred.taskType, null)
+  assert.equal(effectiveTaskType(h.state.workItems.item_inferred), null)
+
+  const inferred = new Harness()
+  inferred.apply('workItem.created', {
+    id: 'item_deploy',
+    objectiveId: 'objective_1',
+    title: 'Deploy the API to production',
+    brief: '',
+    acceptanceCriteria: ['acceptance'],
+    requiredRole: 'backend',
+    requiredCapabilities: [],
+    dependencies: [],
+    risk: 'medium',
+    requiresApproval: false,
+    paths: ['src/api/', 'infra/*.yml'],
+    actions: ['deploy', 'write'],
+  })
+  assert.equal(inferred.state.workItems.item_deploy.taskType, 'deploy')
+  assert.deepEqual(inferred.state.workItems.item_deploy.paths, ['src/api/', 'infra/*.yml'])
+  assert.deepEqual(inferred.state.workItems.item_deploy.actions, ['deploy', 'write'])
+  assertProjectInvariants(inferred.state)
+})
+
+test('work item paths and actions are validated and scoped constraints respect them', () => {
+  const h = new Harness()
+  throwsCode(() => addItem(h, 'item_escape', { paths: ['../secrets.txt'] }), 'invalid_payload')
+  throwsCode(() => addItem(h, 'item_absolute', { paths: ['/etc/passwd'] }), 'invalid_payload')
+  throwsCode(() => addItem(h, 'item_dup', { paths: ['src/a.js', 'src/a.js'] }), 'invalid_payload')
+  throwsCode(() => addItem(h, 'item_bad_action', { actions: [''] }), 'invalid_payload')
+
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_require_action',
+      type: 'require',
+      title: 'Write changes require tests',
+      scope: { actions: ['write'] },
+      requiredChecks: ['tests'],
+    },
+  })
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_gate_path',
+      type: 'gate',
+      title: 'Infra changes need approval',
+      gateStage: 'execution',
+      scope: { paths: ['infra/*'] },
+    },
+  })
+  addItem(h, 'item_infra', { requiredRole: 'backend', paths: ['infra/main.tf'], actions: ['write'] })
+  addItem(h, 'item_readme', { requiredRole: 'backend', paths: ['README.md'], actions: ['read'] })
+  const requireConstraint = h.state.project.constraints.find(constraint => constraint.id === 'constraint_require_action')
+  const gateConstraint = h.state.project.constraints.find(constraint => constraint.id === 'constraint_gate_path')
+  assert.equal(constraintAppliesToWorkItem(requireConstraint, h.state.workItems.item_infra), true)
+  assert.equal(constraintAppliesToWorkItem(requireConstraint, h.state.workItems.item_readme), false)
+  assert.equal(constraintAppliesToWorkItem(gateConstraint, h.state.workItems.item_infra), true)
+  assert.equal(constraintAppliesToWorkItem(gateConstraint, h.state.workItems.item_readme), false)
+  assert.equal(h.state.workItems.item_infra.state, 'waiting_human')
+  assert.equal(h.state.workItems.item_readme.state, 'ready')
+
+  const invalid = structuredClone(h.state)
+  invalid.workItems.item_infra.paths = ['../escape']
+  throwsCode(() => assertProjectInvariants(invalid), 'invariant_violation')
+})
+
+test('deny tool guard matches nested actions, multi-path arguments and patch headers', () => {
+  const h = new Harness()
+  h.apply('constraint.created', {
+    constraint: {
+      id: 'constraint_deny_secrets',
+      type: 'deny',
+      title: 'No secrets writes',
+      scope: { roles: ['backend'], actions: ['apply_patch', 'delete'], paths: ['secrets/*'] },
+      tool: '*',
+      argument: 'path',
+      pattern: '*',
+    },
+  })
+  const constraints = h.state.project.constraints
+  assert.match(
+    constraintGuardReason(constraints, ['backend'], 'apply_patch', {
+      patch: '*** Begin Patch\n*** Update File: secrets/key.txt\n@@\n-a\n+b\n*** End Patch',
+    }),
+    /No secrets writes/,
+  )
+  assert.match(
+    constraintGuardReason(constraints, ['backend'], 'apply_patch', {
+      patch: '--- a/secrets/key.txt\n+++ b/secrets/key.txt\n@@\n-a\n+b',
+    }),
+    /No secrets writes/,
+  )
+  assert.match(
+    constraintGuardReason(constraints, ['backend'], 'edit', {
+      action: 'delete',
+      files: [{ path: 'README.md' }, { path: 'secrets/key.txt' }],
+    }),
+    /No secrets writes/,
+  )
+  assert.equal(
+    constraintGuardReason(constraints, ['backend'], 'write', {
+      action: 'update',
+      file_path: 'secrets/key.txt',
+    }),
+    undefined,
+  )
+  assert.equal(
+    constraintGuardReason(constraints, ['backend'], 'edit', {
+      action: 'delete',
+      files: [{ path: 'README.md' }, { path: 'src/app.js' }],
+    }),
+    undefined,
+  )
 })

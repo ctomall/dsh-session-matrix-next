@@ -1,4 +1,4 @@
-import { PLAN_LIMITS } from '../domain/model.js'
+import { PLAN_LIMITS, effectiveTaskType, workItemActionsOf, workItemPathsOf } from '../domain/model.js'
 
 const MAX_BRIEF_CHARS = 1200
 const MAX_REPORT_SUMMARY_CHARS = 800
@@ -129,7 +129,9 @@ export function buildWorkOrder({
     expectedToolProtocol: expectedToolFor(run),
     requiredRole: workItem.requiredRole ?? null,
     phase: workItem.phase ?? null,
-    taskType: workItem.taskType ?? null,
+    taskType: effectiveTaskType(workItem),
+    paths: workItemPathsOf(workItem),
+    actions: workItemActionsOf(workItem),
     requiredCapabilities: Array.isArray(workItem.requiredCapabilities)
       ? [...workItem.requiredCapabilities]
       : [],
@@ -251,7 +253,7 @@ function renderPlanWorkOrderText(workOrder) {
   lines.push('revisionsRemaining: ' + Math.max(0, (workOrder.maxRevisions ?? PLAN_LIMITS.maxRevisions) - planRejections))
   lines.push('')
   lines.push('请使用 matrix_plan 提交计划：planRunId、objectiveId 与 items[]。')
-  lines.push('每个 item 需要 key、title、acceptanceCriteria[]；可选 brief、requiredRole、requiredCapabilities[]、phase、taskType、dependencies[]、risk。')
+  lines.push('每个 item 需要 key、title、acceptanceCriteria[]；可选 brief、requiredRole、requiredCapabilities[]、phase、taskType、paths[]、actions[]、dependencies[]、risk。')
   lines.push('dependencies 使用本计划内的 key 或已有工作项 ID；Host 会校验 DAG、角色/能力、数量上限和验收标准。')
   lines.push('计划不合法时 Host 会返回 issues；可修正后重新提交，但修订次数有限。')
   lines.push('计划通过后工作项会自动创建并按策略分派；重复提交会返回原回执。')
@@ -392,6 +394,12 @@ export function renderWorkOrderText(workOrder) {
   }
   if (typeof workOrder.taskType === 'string' && workOrder.taskType.length > 0) {
     lines.push('taskType: ' + workOrder.taskType)
+  }
+  if (Array.isArray(workOrder.paths) && workOrder.paths.length > 0) {
+    lines.push('paths: ' + workOrder.paths.join(', '))
+  }
+  if (Array.isArray(workOrder.actions) && workOrder.actions.length > 0) {
+    lines.push('actions: ' + workOrder.actions.join(', '))
   }
   if (Array.isArray(workOrder.requiredCapabilities) && workOrder.requiredCapabilities.length > 0) {
     lines.push('requiredCapabilities: ' + workOrder.requiredCapabilities.join(', '))

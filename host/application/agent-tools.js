@@ -243,7 +243,7 @@ export function createMatrixPlanTool(core) {
       + 'The seat identity comes from this session; projectId and seatId are not accepted. '
       + 'Use matrix_work action=list/read with the plan runId to inspect the objective, role catalog, plan limits and revision state. '
       + 'planRunId, objectiveId and items[] are required. Each item needs a unique key, title and at least one acceptance criterion; '
-      + 'brief, requiredRole, requiredCapabilities, phase, taskType, dependencies and risk are optional. Dependencies reference keys in this plan or existing work item ids. '
+      + 'brief, requiredRole, requiredCapabilities, phase, taskType, paths, actions, dependencies and risk are optional. Dependencies reference keys in this plan or existing work item ids. '
       + 'The host validates the DAG, roles, capabilities, item count and acceptance criteria. '
       + 'An invalid plan returns issues; fix and resubmit, but the number of revisions is limited. '
       + 'Accepted plans create work items and let the normal dispatch/review flow continue. A duplicate submission returns the original plan receipt.',
@@ -292,7 +292,17 @@ export function createMatrixPlanTool(core) {
               },
               taskType: {
                 type: 'string',
-                description: 'Optional task type used by constraint scope matching, at most ' + PLAN_LIMITS.maxTaskTypeLength + ' characters.',
+                description: 'Optional task type used by constraint scope matching, at most ' + PLAN_LIMITS.maxTaskTypeLength + ' characters. When omitted the host infers a deterministic type from the title and brief.',
+              },
+              paths: {
+                type: 'array',
+                description: 'Optional project-relative paths this work item touches, used by constraint path scope; at most ' + PLAN_LIMITS.maxPaths + ' entries.',
+                items: { type: 'string' },
+              },
+              actions: {
+                type: 'array',
+                description: 'Optional action names this work item performs, used by constraint action scope; at most ' + PLAN_LIMITS.maxActions + ' entries.',
+                items: { type: 'string' },
               },
               phase: {
                 type: 'string',
