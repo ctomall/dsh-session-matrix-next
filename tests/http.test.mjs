@@ -297,6 +297,19 @@ test('project routes and projectId selection forward to the engine with owner ch
   assert.equal(allProjects.status, 200)
   assert.deepEqual(calls[5], { method: 'workbenchAll', options: { inboxLimit: '5' } })
 
+  const filteredProjects = new MockResponse()
+  await http.handle(getRequest('/core/workbench-all?inboxLimit=5&itemLimit=10&itemScope=pending&itemCursor=cursor_1'), filteredProjects, owner)
+  assert.equal(filteredProjects.status, 200)
+  assert.deepEqual(calls.at(-1), {
+    method: 'workbenchAll',
+    options: {
+      inboxLimit: '5',
+      itemLimit: '10',
+      itemScope: 'pending',
+      itemCursor: 'cursor_1',
+    },
+  })
+
   const anonymous = new MockResponse()
   await http.handle(getRequest('/projects'), anonymous, null)
   assert.equal(anonymous.status, 401)

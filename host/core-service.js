@@ -23,6 +23,7 @@ import { buildSessionWork } from './application/session-work.js'
 import { buildDiagnostics } from './application/diagnostics.js'
 import {
   buildExceptionContexts,
+  buildProjectItemPage,
   buildProjectWorkbenchScope,
   buildWorkbenchView,
 } from './application/workbench-view.js'
@@ -32,6 +33,8 @@ export const CORE_DOMAIN_NAME = 'dsh_session_matrix_next_core'
 export const CORE_TABLE_NAME = 'projects'
 export const DEFAULT_PROJECT_ID = 'project_default'
 export const DEFAULT_PROJECT_NAME = '默认项目'
+
+const AGGREGATE_AUTO_EVENT_TYPES = new Set(['workItem.assigned', 'run.reported', 'review.completed'])
 
 export const OWNER_COMMAND_TYPES = new Set([
   'project.update',
@@ -248,7 +251,27 @@ export class CoreService {
   async workbenchScopeSummary() {
     await this.requireOpen()
     await this.actor.ensureLoaded()
-    return buildProjectWorkbenchScope(this.store.peek())
+    const aggregate = this.store.peek()
+    const timeline = buildDiagnostics(aggregate, {
+      limit: 40,
+      now: this.clock(),
+    }).timeline
+    return {
+      ...buildProjectWorkbenchScope(aggregate),
+      autoEvents: timeline.filter(event => AGGREGATE_AUTO_EVENT_TYPES.has(event.type)),
+    }
+  }
+
+  async workbenchItemPage({ limit = 50, after = null, scope = 'active' } = {}) {
+    await this.requireOpen()
+    await this.actor.ensureLoaded()
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new CommandError('invalid_command', '全部项目工作项分页 limit 必须是正整数。')
+    }
+    if (scope !== 'active' && scope !== 'pending' && scope !== 'done') {
+      throw new CommandError('invalid_command', '全部项目工作项状态必须是 active / pending / done。')
+    }
+    return buildProjectItemPage(this.store.peek(), { limit, after, scope })
   }
 
   /**

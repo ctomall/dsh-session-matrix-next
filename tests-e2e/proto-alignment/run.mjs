@@ -602,6 +602,38 @@ async function seedOwnerUiProject(api) {
   }
 }
 
+async function seedPaginationProject(api) {
+  const name = '分页验证'
+  const created = await api.request('/projects', {
+    method: 'POST',
+    body: { name, rootPath: join(workDir, 'pagination-project') },
+  })
+  const projectId = created.project.id
+  await api.command('policy.update', 'proto-page-policy', { assignment: { mode: 'manual' } }, projectId)
+  for (let batch = 0; batch < 3; batch += 1) {
+    const objective = await api.command('objective.create', 'proto-page-objective-' + batch, {
+      title: '分页验证目标 ' + (batch + 1),
+      brief: '用于全部项目工作项分页验证',
+      risk: 'low',
+    }, projectId)
+    const items = Array.from({ length: 20 }, (_, index) => ({
+      key: 'page-' + batch + '-' + index,
+      title: '分页工作项 ' + (batch + 1) + '-' + (index + 1),
+      brief: '',
+      acceptanceCriteria: ['用于全部项目工作项分页验证'],
+      requiredRole: null,
+      requiredCapabilities: [],
+      dependencies: [],
+      risk: 'low',
+    }))
+    await api.command('plan.submit', 'proto-page-plan-' + batch, {
+      objectiveId: objective.data.objectiveId,
+      items,
+    }, projectId)
+  }
+  return { projectId, name, itemCount: 60 }
+}
+
 async function main() {
   evidence = {
     startedAt: new Date().toISOString(),
@@ -680,6 +712,46 @@ async function main() {
   evidence.stages.planProject = planProject
   const ownerUiProject = await seedOwnerUiProject(api)
   evidence.stages.ownerUiProject = ownerUiProject
+  const paginationProject = await seedPaginationProject(api)
+  evidence.stages.paginationProject = paginationProject
+  const firstAggregatePage = await api.request('/core/workbench-all?itemScope=pending&itemLimit=5')
+  const secondAggregatePage = await api.request(
+    '/core/workbench-all?itemScope=pending&itemLimit=5&itemCursor=' + encodeURIComponent(firstAggregatePage.itemPage.nextCursor),
+  )
+  const firstPageKeys = firstAggregatePage.items.map(item => item.projectId + ':' + item.id)
+  const secondPageKeys = secondAggregatePage.items.map(item => item.projectId + ':' + item.id)
+  check('全部项目工作项接口按游标分页且跨项目不重复', firstAggregatePage.itemPage.limit === 5
+    && firstAggregatePage.itemPage.returned === 5
+    && firstAggregatePage.itemPage.total >= 60
+    && firstAggregatePage.itemPage.hasMore === true
+    && typeof firstAggregatePage.itemPage.nextCursor === 'string'
+    && secondAggregatePage.itemPage.scope === 'pending'
+    && secondAggregatePage.itemPage.returned === 5
+    && firstAggregatePage.items.every(item => typeof item.projectId === 'string' && typeof item.projectName === 'string')
+    && secondAggregatePage.items.every(item => typeof item.projectId === 'string' && typeof item.projectName === 'string')
+    && secondPageKeys.every(key => !firstPageKeys.includes(key)), {
+    total: firstAggregatePage.itemPage.total,
+    returned: firstAggregatePage.itemPage.returned,
+    first: firstPageKeys,
+    second: secondPageKeys,
+  })
+  check('全部项目聚合接口返回工作项分页、席位、自动引擎与 Token 预算字段', Array.isArray(firstAggregatePage.seats)
+    && firstAggregatePage.seats.some(seat => typeof seat.projectName === 'string' && typeof seat.label === 'string'
+      && typeof seat.activeRuns === 'number' && typeof seat.currentWorkItemTitle !== 'undefined')
+    && Array.isArray(firstAggregatePage.autoEvents)
+    && firstAggregatePage.autoEvents.some(event => typeof event.projectName === 'string'
+      && ['workItem.assigned', 'run.reported', 'review.completed'].includes(event.type))
+    && typeof firstAggregatePage.itemCounts?.pending === 'number'
+    && firstAggregatePage.itemCounts.pending >= 60
+    && firstAggregatePage.totals?.budget?.dailyTokens > 0
+    && firstAggregatePage.totals?.budget?.tokens >= 0
+    && firstAggregatePage.totals?.seatsInExecution >= 0
+    && firstAggregatePage.totals?.seatsInReview >= 0, {
+    seats: firstAggregatePage.seats.length,
+    autoEvents: firstAggregatePage.autoEvents.length,
+    itemCounts: firstAggregatePage.itemCounts,
+    budget: firstAggregatePage.totals?.budget,
+  })
   const boot = await api.request('/core/bootstrap')
   evidence.stages.seededState = {
     objectives: Object.values(boot.snapshot.objectives ?? {}).map(objective => objective.title),
@@ -695,8 +767,60 @@ async function main() {
     await openPluginPage(page, token)
     await page.waitForSelector('.smn-v3-kpis', { timeout: 30000 })
     await page.waitForSelector('.smn-v3-rail', { timeout: 30000 })
+    await page.waitForSelector('.smn-v3-all-project-list', { timeout: 30000 })
+    const projectSelect = page.locator('#smn-project-select')
     const tabs = await page.locator('.smn-tabs .smn-tab').allTextContents()
     check('一级页签为 工作台 / 目标 / 团队 / 设置', JSON.stringify(tabs.map(text => text.trim())) === JSON.stringify(['工作台', '目标', '团队', '设置']), tabs)
+    const initialScope = await projectSelect.inputValue()
+    const aggregateKpiLabels = await page.locator('.smn-v3-kpi-label').allTextContents()
+    check('工作台默认范围为全部项目并显示聚合 KPI、自动引擎、席位与预算', initialScope === '__all__'
+      && await page.locator('.smn-v3-all-project-list').count() === 1
+      && aggregateKpiLabels.some(text => text.includes('今日自动动作'))
+      && aggregateKpiLabels.some(text => text.includes('Token 预算'))
+      && await page.locator('.smn-v3-card[aria-label="全部项目自动引擎"]').count() === 1
+      && await page.locator('.smn-v3-card[aria-label="全部项目在线席位"]').count() === 1, {
+      initialScope,
+      aggregateKpiLabels,
+    })
+    await page.getByRole('tab', { name: /待安排/ }).click()
+    await page.waitForFunction(() => (
+      document.querySelectorAll('.smn-v3-work-list .smn-wb-item').length === 50
+    ), null, { timeout: 30000 })
+    const initialAggregateItems = await page.locator('.smn-v3-work-list .smn-wb-item').count()
+    const aggregateItemTags = await page.locator('.smn-v3-work-list .smn-v3-all-project-tag').allTextContents()
+    const loadMoreButton = page.locator('.smn-wb-more button').filter({ hasText: '加载更多工作项' })
+    check('全部项目工作项支持状态页签、项目标签与分页', initialAggregateItems === 50
+      && aggregateItemTags.length === 50
+      && await loadMoreButton.count() === 1, {
+      initialAggregateItems,
+      tags: aggregateItemTags.length,
+    })
+    await loadMoreButton.click()
+    await page.waitForFunction(() => (
+      document.querySelectorAll('.smn-v3-work-list .smn-wb-item').length > 50
+    ), null, { timeout: 30000 })
+    const aggregateAfterMore = await page.locator('.smn-v3-work-list .smn-wb-item').count()
+    check('全部项目工作项“加载更多”追加下一页', aggregateAfterMore > 50, { aggregateAfterMore })
+    for (const tabName of ['目标', '团队', '设置']) {
+      await page.getByRole('tab', { name: tabName, exact: true }).click()
+      await page.waitForFunction(() => (
+        document.querySelector('#smn-project-select')?.value !== '__all__'
+        && document.querySelectorAll('#smn-project-select option[value="__all__"]').length === 0
+      ), null, { timeout: 30000 })
+    }
+    await page.getByRole('tab', { name: '工作台', exact: true }).click()
+    await page.waitForFunction(expected => (
+      document.querySelector('#smn-project-select')?.value === expected
+      && !document.querySelector('.smn-v3-all-project-list')
+      && document.querySelectorAll('.smn-v3-work-list .smn-wb-item').length > 0
+    ), seeded.defaultProjectId, { timeout: 30000 })
+    check('目标/团队/设置强制使用单项目并退出全部项目范围', await projectSelect.inputValue() === seeded.defaultProjectId)
+    await projectSelect.selectOption(seeded.defaultProjectId)
+    await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, seeded.defaultProjectId, { timeout: 30000 })
+    await page.waitForFunction(() => (
+      !document.querySelector('.smn-v3-all-project-list')
+      && document.querySelectorAll('.smn-v3-work-list .smn-wb-item').length > 0
+    ), null, { timeout: 30000 })
     const kpiCount = await page.locator('.smn-v3-kpi').count()
     check('工作台显示 v3 的 KPI 行、收件箱、工作项与右侧数据列', kpiCount >= 6
       && await page.locator('.smn-v3-rail').count() === 1
@@ -729,9 +853,13 @@ async function main() {
       check('收件箱“稍后”本地隐藏，刷新后重新出现', hiddenAfterLater && await page.locator('.smn-wb-inbox-item').count() > 0)
     }
 
-    const projectSelect = page.locator('#smn-project-select')
     await projectSelect.selectOption('__all__')
     await page.waitForSelector('.smn-v3-all-project-list', { timeout: 30000 })
+    await page.getByRole('tab', { name: /进行中/ }).click()
+    await page.waitForFunction(() => (
+      document.querySelector('.smn-v3-work-tab[aria-selected="true"]')?.textContent?.includes('进行中')
+      && document.querySelectorAll('.smn-v3-work-list .smn-wb-item').length > 0
+    ), null, { timeout: 30000 })
     await page.waitForFunction(() => (
       document.querySelectorAll('.smn-wb-inbox-item .smn-v3-all-project-tag').length >= 2
     ), null, { timeout: 30000 })

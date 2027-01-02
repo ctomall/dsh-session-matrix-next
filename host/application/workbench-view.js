@@ -1,11 +1,22 @@
 import { CommandError } from './errors.js'
-import { budgetStatus } from '../domain/model.js'
+import { budgetStatus, createDefaultPolicy } from '../domain/model.js'
 
 export const WORKBENCH_DEFAULT_ITEM_LIMIT = 50
 export const WORKBENCH_MAX_ITEM_LIMIT = 200
 export const WORKBENCH_RECENT_RUN_LIMIT = 20
 export const ALL_PROJECTS_DEFAULT_INBOX_LIMIT = 20
 export const ALL_PROJECTS_MAX_INBOX_LIMIT = 50
+export const ALL_PROJECTS_DEFAULT_ITEM_LIMIT = 50
+export const ALL_PROJECTS_MAX_ITEM_LIMIT = 200
+export const ALL_PROJECTS_ITEM_SCOPES = Object.freeze(['active', 'pending', 'done'])
+export const ALL_PROJECTS_DEFAULT_SEAT_LIMIT = 50
+export const ALL_PROJECTS_DEFAULT_AUTO_EVENT_LIMIT = 100
+
+const ALL_PROJECTS_ITEM_SCOPE_STATES = {
+  active: new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human']),
+  pending: new Set(['open', 'ready']),
+  done: new Set(['done']),
+}
 
 const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
 
@@ -116,6 +127,54 @@ export function parseAggregateInboxLimit(raw) {
   return Math.min(value, ALL_PROJECTS_MAX_INBOX_LIMIT)
 }
 
+export function parseAggregateItemLimit(raw) {
+  if (raw === undefined || raw === null || raw === '') return ALL_PROJECTS_DEFAULT_ITEM_LIMIT
+  const value = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new CommandError('invalid_command', '全部项目工作项参数 itemLimit 必须是正整数。')
+  }
+  return Math.min(value, ALL_PROJECTS_MAX_ITEM_LIMIT)
+}
+
+export function parseAggregateItemScope(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'active'
+  if (typeof raw !== 'string' || !ALL_PROJECTS_ITEM_SCOPES.includes(raw)) {
+    throw new CommandError('invalid_command', '全部项目工作项状态必须是 active / pending / done。')
+  }
+  return raw
+}
+
+export function parseAggregateItemCursor(raw) {
+  if (raw === undefined || raw === null || raw === '') return null
+  if (typeof raw !== 'string' || raw.length > 1200) {
+    throw new CommandError('invalid_command', '全部项目工作项游标无效。')
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+  } catch {
+    throw new CommandError('invalid_command', '全部项目工作项游标无效。')
+  }
+  if (
+    !Array.isArray(parsed)
+    || parsed.length !== 3
+    || typeof parsed[0] !== 'string'
+    || typeof parsed[1] !== 'string'
+    || typeof parsed[2] !== 'string'
+  ) {
+    throw new CommandError('invalid_command', '全部项目工作项游标无效。')
+  }
+  return { createdAt: parsed[0], id: parsed[1], projectId: parsed[2] }
+}
+
+export function encodeAggregateItemCursor(item) {
+  return Buffer.from(JSON.stringify([
+    item?.createdAt ?? '',
+    item?.id ?? '',
+    item?.projectId ?? '',
+  ]), 'utf8').toString('base64url')
+}
+
 /**
  * Project-scoped counts and open-exception metadata used by the hub to build
  * the read-only all-projects workbench. It deliberately omits work-item pages
@@ -127,6 +186,18 @@ export function buildProjectWorkbenchScope(aggregate) {
   const allItems = Object.values(snapshot.workItems ?? {})
   const allRuns = Object.values(snapshot.runs ?? {})
   const allSeats = Object.values(snapshot.seats ?? {})
+  const activeRunBySeat = new Map()
+  const activeReviewBySeat = new Map()
+  for (const run of allRuns) {
+    if (!ACTIVE_RUN_STATES.has(run.state)) continue
+    activeRunBySeat.set(run.seatId, (activeRunBySeat.get(run.seatId) ?? 0) + 1)
+    if (run.kind === 'review') {
+      activeReviewBySeat.set(run.seatId, (activeReviewBySeat.get(run.seatId) ?? 0) + 1)
+    }
+  }
+  const budget = budgetStatus(snapshot)
+  const budgets = snapshot.policy?.budgets ?? createDefaultPolicy().budgets
+  const projectBudget = budgets.project ?? createDefaultPolicy().budgets.project
   const stateCounts = {}
   for (const item of allItems) stateCounts[item.state] = (stateCounts[item.state] ?? 0) + 1
   const activeStates = new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human'])
@@ -147,8 +218,111 @@ export function buildProjectWorkbenchScope(aggregate) {
     doneWorkItems,
     activeRuns: allRuns.filter(run => ACTIVE_RUN_STATES.has(run.state)).length,
     seats: allSeats.filter(seat => seat.state !== 'removed').length,
+    seatDetails: allSeats
+      .filter(seat => seat.state !== 'removed')
+      .map(seat => {
+        const currentItem = seat.sessionWorkItemId
+          ? snapshot.workItems?.[seat.sessionWorkItemId] ?? null
+          : null
+        return {
+          id: seat.id,
+          label: seat.label ?? seat.id,
+          state: seat.state,
+          roles: Array.isArray(seat.roles) ? [...seat.roles] : [],
+          capacity: { maxRuns: seat.capacity?.maxRuns ?? 1 },
+          quarantined: seat.quarantined === true,
+          sessionWorkItemId: seat.sessionWorkItemId ?? null,
+          currentWorkItemTitle: currentItem?.title ?? null,
+          activeRuns: activeRunBySeat.get(seat.id) ?? 0,
+          activeReviewRuns: activeReviewBySeat.get(seat.id) ?? 0,
+          bindingEpoch: Number.isSafeInteger(seat.bindingEpoch) ? seat.bindingEpoch : 1,
+          createdAt: seat.createdAt ?? null,
+        }
+      }),
+    seatsInExecution: new Set(
+      allRuns
+        .filter(run => (
+          ACTIVE_RUN_STATES.has(run.state)
+          && run.kind !== 'review'
+          && allSeats.some(seat => seat.id === run.seatId && seat.state !== 'removed')
+        ))
+        .map(run => run.seatId),
+    ).size,
+    seatsInReview: new Set(
+      allRuns
+        .filter(run => (
+          ACTIVE_RUN_STATES.has(run.state)
+          && run.kind === 'review'
+          && allSeats.some(seat => seat.id === run.seatId && seat.state !== 'removed')
+        ))
+        .map(run => run.seatId),
+    ).size,
+    budget: {
+      day: budget.usage.day ?? null,
+      tokens: budget.usage.project.tokens ?? 0,
+      dailyTokens: projectBudget.dailyTokens,
+      wakeups: budget.usage.project.wakeups ?? 0,
+      dailyWakeups: projectBudget.dailyWakeups,
+      maxConcurrentRuns: projectBudget.maxConcurrentRuns,
+      exhausted: budget.exhausted === true,
+      warnings: budget.warnings.length,
+      violations: budget.violations.length,
+    },
     exceptions: Object.values(snapshot.exceptions ?? {})
       .filter(exception => exception.state === 'open'),
+  }
+}
+
+function aggregateWorkItemView(snapshot, item) {
+  return {
+    id: item.id,
+    title: item.title,
+    state: item.state,
+    objectiveId: item.objectiveId,
+    objectiveTitle: snapshot.objectives?.[item.objectiveId]?.title ?? null,
+    requiredRole: item.requiredRole ?? null,
+    requiredCapabilities: Array.isArray(item.requiredCapabilities) ? [...item.requiredCapabilities] : [],
+    phase: item.phase ?? null,
+    taskType: item.taskType ?? null,
+    waitingOn: item.waitingOn ?? null,
+    dependencies: Array.isArray(item.dependencies) ? [...item.dependencies] : [],
+    assigneeSeatId: item.assigneeSeatId ?? null,
+    reviewerSeatId: item.reviewerSeatId ?? null,
+    reviewCycles: Number.isSafeInteger(item.reviewCycles) ? item.reviewCycles : 0,
+    createdAt: item.createdAt ?? null,
+    updatedAt: item.updatedAt ?? null,
+  }
+}
+
+/**
+ * One project's contribution to the bounded all-projects work-item page.
+ * The hub requests `limit + 1` rows from every project, merges them in
+ * createdAt/id order and keeps one global cursor, so no project's full list
+ * is ever returned.
+ */
+export function buildProjectItemPage(aggregate, { limit = ALL_PROJECTS_DEFAULT_ITEM_LIMIT, after = null, scope = 'active' } = {}) {
+  const snapshot = aggregate?.snapshot ?? {}
+  const projectId = snapshot.project?.id ?? ''
+  const compareAll = (left, right) => (
+    compareText(left?.createdAt, right?.createdAt)
+    || compareText(left?.id, right?.id)
+    || compareText(left?.projectId, right?.projectId)
+  )
+  const states = ALL_PROJECTS_ITEM_SCOPE_STATES[scope] ?? ALL_PROJECTS_ITEM_SCOPE_STATES.active
+  const filtered = Object.values(snapshot.workItems ?? {})
+    .filter(item => states.has(item.state))
+    .map(item => ({ ...item, projectId: item.projectId ?? projectId }))
+    .sort(compareAll)
+  let start = 0
+  if (after !== null && after !== undefined) {
+    const index = filtered.findIndex(item => compareAll(item, after) > 0)
+    start = index === -1 ? filtered.length : index
+  }
+  const page = filtered.slice(start, start + limit)
+  return {
+    items: page.map(item => aggregateWorkItemView(snapshot, item)),
+    hasMore: start + page.length < filtered.length,
+    total: filtered.length,
   }
 }
 

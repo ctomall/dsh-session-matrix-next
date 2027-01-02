@@ -9,7 +9,15 @@ import {
 } from '../core-service.js'
 import { openDshTableStorage } from '../adapters/storage.js'
 import { stableStringify } from '../infra/retention.js'
-import { parseAggregateInboxLimit } from './workbench-view.js'
+import {
+  ALL_PROJECTS_DEFAULT_AUTO_EVENT_LIMIT,
+  ALL_PROJECTS_DEFAULT_SEAT_LIMIT,
+  encodeAggregateItemCursor,
+  parseAggregateInboxLimit,
+  parseAggregateItemCursor,
+  parseAggregateItemLimit,
+  parseAggregateItemScope,
+} from './workbench-view.js'
 import { planAutoSeatCreation, sessionPolicyOf } from '../domain/model.js'
 
 export const PROJECT_REGISTRY_FORMAT = 'smn-project-registry/1'
@@ -969,8 +977,14 @@ export class ProjectHub {
       '全部项目读取参数必须是对象。',
     )
     const inboxLimit = parseAggregateInboxLimit(options.inboxLimit)
+    const itemLimit = parseAggregateItemLimit(options.itemLimit)
+    const itemScope = parseAggregateItemScope(options.itemScope)
+    const itemCursor = parseAggregateItemCursor(options.itemCursor)
     const projects = []
     const allExceptions = []
+    const allAutoEvents = []
+    const allSeats = []
+    const itemCandidates = []
     for (const entry of this.registry.projects) {
       const runtime = this.getRuntime(entry.id)
       const summary = await runtime.core.workbenchScopeSummary()
@@ -988,10 +1002,27 @@ export class ProjectHub {
         doneWorkItems: summary.doneWorkItems,
         activeRuns: summary.activeRuns,
         seats: summary.seats,
+        seatsInExecution: summary.seatsInExecution ?? 0,
+        seatsInReview: summary.seatsInReview ?? 0,
+        budget: summary.budget ?? null,
         openExceptions: summary.exceptions.length,
       })
       for (const exception of summary.exceptions) {
         allExceptions.push({ ...exception, projectId: entry.id, projectName: entry.name })
+      }
+      for (const event of summary.autoEvents ?? []) {
+        allAutoEvents.push({ ...event, projectId: entry.id, projectName: entry.name })
+      }
+      for (const seat of summary.seatDetails ?? []) {
+        allSeats.push({ ...seat, projectId: entry.id, projectName: entry.name })
+      }
+      const page = await runtime.core.workbenchItemPage({
+        limit: itemLimit + 1,
+        after: itemCursor,
+        scope: itemScope,
+      })
+      for (const item of page.items) {
+        itemCandidates.push({ ...item, projectId: entry.id, projectName: entry.name })
       }
     }
     allExceptions.sort((left, right) => (
@@ -1017,6 +1048,32 @@ export class ProjectHub {
       ...exception,
       ...(contexts.get(exception.projectId + '\u0000' + exception.id) ?? {}),
     }))
+    allAutoEvents.sort((left, right) => (
+      String(right.at ?? '').localeCompare(String(left.at ?? ''))
+      || String(left.projectId ?? '').localeCompare(String(right.projectId ?? ''))
+      || (Number(right.seq ?? 0) - Number(left.seq ?? 0))
+    ))
+    const autoEventsTruncated = allAutoEvents.length > ALL_PROJECTS_DEFAULT_AUTO_EVENT_LIMIT
+    const autoEvents = allAutoEvents.slice(0, ALL_PROJECTS_DEFAULT_AUTO_EVENT_LIMIT)
+    allSeats.sort((left, right) => (
+      (right.activeRuns ?? 0) - (left.activeRuns ?? 0)
+      || (right.activeReviewRuns ?? 0) - (left.activeReviewRuns ?? 0)
+      || String(left.projectId ?? '').localeCompare(String(right.projectId ?? ''))
+      || String(left.createdAt ?? '').localeCompare(String(right.createdAt ?? ''))
+      || String(left.label ?? '').localeCompare(String(right.label ?? ''))
+    ))
+    const seatsTruncated = allSeats.length > ALL_PROJECTS_DEFAULT_SEAT_LIMIT
+    const seats = allSeats.slice(0, ALL_PROJECTS_DEFAULT_SEAT_LIMIT)
+    itemCandidates.sort((left, right) => (
+      String(left.createdAt ?? '').localeCompare(String(right.createdAt ?? ''))
+      || String(left.id ?? '').localeCompare(String(right.id ?? ''))
+      || String(left.projectId ?? '').localeCompare(String(right.projectId ?? ''))
+    ))
+    const pageItems = itemCandidates.slice(0, itemLimit)
+    const hasMoreItems = itemCandidates.length > itemLimit
+    const nextItemCursor = hasMoreItems && pageItems.length > 0
+      ? encodeAggregateItemCursor(pageItems[pageItems.length - 1])
+      : null
     const totals = {
       projects: projects.length,
       workItems: 0,
@@ -1026,9 +1083,26 @@ export class ProjectHub {
       doneWorkItems: 0,
       activeRuns: 0,
       seats: 0,
+      seatsInExecution: 0,
+      seatsInReview: 0,
       openExceptions: allExceptions.length,
       inboxReturned: inbox.length,
       inboxTruncated: allExceptions.length > inbox.length,
+      seatsReturned: seats.length,
+      seatsTruncated,
+      autoEventsReturned: autoEvents.length,
+      autoEventsTruncated,
+      budget: {
+        day: null,
+        tokens: 0,
+        dailyTokens: 0,
+        wakeups: 0,
+        dailyWakeups: 0,
+        exhaustedProjects: 0,
+        warningProjects: 0,
+        violationProjects: 0,
+        projectsWithBudget: 0,
+      },
     }
     for (const project of projects) {
       totals.workItems += project.workItemCount
@@ -1037,15 +1111,49 @@ export class ProjectHub {
       totals.doneWorkItems += project.doneWorkItems
       totals.activeRuns += project.activeRuns
       totals.seats += project.seats
+      totals.seatsInExecution += project.seatsInExecution
+      totals.seatsInReview += project.seatsInReview
       for (const [state, count] of Object.entries(project.stateCounts)) {
         totals.stateCounts[state] = (totals.stateCounts[state] ?? 0) + count
       }
+      const budget = project.budget
+      if (budget === null || budget === undefined) continue
+      if (budget.day !== null && budget.day !== undefined) {
+        if (totals.budget.day === null || String(budget.day) > totals.budget.day) totals.budget.day = budget.day
+      }
+      totals.budget.tokens += budget.tokens ?? 0
+      totals.budget.dailyTokens += budget.dailyTokens ?? 0
+      totals.budget.wakeups += budget.wakeups ?? 0
+      totals.budget.dailyWakeups += budget.dailyWakeups ?? 0
+      if (budget.exhausted === true) totals.budget.exhaustedProjects += 1
+      if ((budget.warnings ?? 0) > 0) totals.budget.warningProjects += 1
+      if ((budget.violations ?? 0) > 0) totals.budget.violationProjects += 1
+      if ((budget.dailyTokens ?? 0) > 0) totals.budget.projectsWithBudget += 1
+    }
+    const itemCounts = {
+      active: totals.activeWorkItems,
+      pending: totals.pendingWorkItems,
+      done: totals.doneWorkItems,
     }
     return {
       generatedAt: this.clock(),
       inboxLimit,
+      itemLimit,
+      itemScope,
       projects,
       inbox,
+      items: pageItems,
+      itemCounts,
+      itemPage: {
+        scope: itemScope,
+        limit: itemLimit,
+        returned: pageItems.length,
+        total: itemCounts[itemScope] ?? 0,
+        hasMore: hasMoreItems,
+        nextCursor: nextItemCursor,
+      },
+      seats,
+      autoEvents,
       totals,
     }
   }

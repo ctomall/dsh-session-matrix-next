@@ -253,8 +253,16 @@ export class MatrixNextHttp {
             return
           }
           const rawLimit = url.searchParams.get('inboxLimit')
+          const rawItemLimit = url.searchParams.get('itemLimit')
+          const itemCursor = url.searchParams.get('itemCursor')
+          const itemScope = url.searchParams.get('itemScope')
+          const options = {}
+          if (rawLimit !== null && rawLimit !== '') options.inboxLimit = rawLimit
+          if (rawItemLimit !== null && rawItemLimit !== '') options.itemLimit = rawItemLimit
+          if (itemCursor !== null && itemCursor !== '') options.itemCursor = itemCursor
+          if (itemScope !== null && itemScope !== '') options.itemScope = itemScope
           const data = await this.engine.workbenchAll(
-            rawLimit === null || rawLimit === '' ? {} : { inboxLimit: rawLimit },
+            options,
           )
           sendJson(response, 200, { ok: true, data: { ...data, version: this.version } })
           return

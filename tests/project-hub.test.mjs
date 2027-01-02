@@ -1342,3 +1342,102 @@ test('ProjectHub skips automatic seat creation while read-only and resumes after
     await hub.close()
   }
 })
+
+test('ProjectHub all-projects workbench paginates work items across projects with a stable cursor', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const projectA = await hub.createProject({ name: '分页A', rootPath: '/tmp/all-pages-a' })
+  const projectB = await hub.createProject({ name: '分页B', rootPath: '/tmp/all-pages-b' })
+  for (const [projectId, ids] of [[projectA.project.id, ['aa', 'shared']], [projectB.project.id, ['bb', 'shared']]]) {
+    await command(hub, projectId, 'policy.update', { assignment: { mode: 'manual' } })
+    const objective = await command(hub, projectId, 'objective.create', {
+      title: '分页目标 ' + projectId,
+      brief: '',
+      risk: 'low',
+    })
+    for (const id of ids) {
+      await command(hub, projectId, 'workItem.create', {
+        id,
+        objectiveId: objective.result.data.objectiveId,
+        title: '分页工作项 ' + id,
+        brief: '',
+        acceptanceCriteria: ['acceptance'],
+        requiredRole: 'backend',
+        requiredCapabilities: [],
+        dependencies: [],
+        risk: 'low',
+        requiresApproval: false,
+      })
+    }
+  }
+  const first = await hub.workbenchAll({ itemScope: 'pending', itemLimit: 2 })
+  assert.equal(first.itemScope, 'pending')
+  assert.equal(first.itemPage.limit, 2)
+  assert.equal(first.itemPage.total, 4)
+  assert.equal(first.itemCounts.pending, 4)
+  assert.equal(first.itemPage.returned, 2)
+  assert.equal(first.itemPage.hasMore, true)
+  assert.equal(typeof first.itemPage.nextCursor, 'string')
+  assert.deepEqual(first.items.map(item => item.id), ['aa', 'bb'])
+  assert.equal(first.items[0].projectName, '分页A')
+  assert.equal(first.items[1].projectName, '分页B')
+  assert.equal(first.items[0].phase, null)
+  assert.equal(first.items[0].objectiveTitle.startsWith('分页目标'), true)
+
+  const second = await hub.workbenchAll({
+    itemScope: 'pending',
+    itemLimit: 2,
+    itemCursor: first.itemPage.nextCursor,
+  })
+  assert.equal(second.itemPage.total, 4)
+  assert.equal(second.itemPage.hasMore, false)
+  assert.equal(second.itemPage.returned, 2)
+  assert.equal(second.itemPage.nextCursor, null)
+  const allKeys = [...first.items, ...second.items]
+    .map(item => item.projectName + ':' + item.id)
+    .sort()
+  assert.deepEqual(allKeys, ['分页A:aa', '分页A:shared', '分页B:bb', '分页B:shared'])
+
+  const active = await hub.workbenchAll({ itemScope: 'active' })
+  assert.equal(active.items.length, 0)
+  assert.equal(active.itemPage.total, 0)
+  await assert.rejects(() => hub.workbenchAll({ itemLimit: 0 }), error => error?.code === 'invalid_command')
+  await assert.rejects(() => hub.workbenchAll({ itemScope: 'unknown' }), error => error?.code === 'invalid_command')
+  await assert.rejects(() => hub.workbenchAll({ itemCursor: 'not-a-cursor' }), error => error?.code === 'invalid_command')
+})
+
+test('ProjectHub all-projects workbench exposes seat details, auto events and budget aggregates', async () => {
+  const domain = new PersistentDomain()
+  const { hub } = makeHub(domain)
+  await hub.open()
+  const fixture = await createProjectFixture(hub, '指标项目', '/tmp/all-metrics')
+  const all = await hub.workbenchAll({})
+  const project = all.projects.find(entry => entry.id === fixture.projectId)
+  assert.equal(project.seats, 1)
+  assert.equal(project.seatsInExecution, 1)
+  assert.equal(project.seatsInReview, 0)
+  assert.equal(project.budget.exhausted, false)
+  assert.ok(project.budget.dailyTokens > 0)
+  assert.equal(project.budget.tokens, 0)
+  const seat = all.seats.find(entry => entry.projectId === fixture.projectId)
+  assert.ok(seat)
+  assert.equal(seat.label, '席位 指标项目')
+  assert.equal(seat.activeRuns, 1)
+  assert.equal(seat.activeReviewRuns, 0)
+  assert.equal(seat.currentWorkItemTitle, '工作项 指标项目')
+  assert.deepEqual(seat.roles, ['backend'])
+  assert.equal(all.projects.length, 2)
+  assert.equal(all.totals.seats, 1)
+  assert.equal(all.totals.seatsInExecution, 1)
+  assert.equal(all.totals.seatsTruncated, false)
+  assert.ok(all.autoEvents.some(event => (
+    event.projectId === fixture.projectId
+    && event.projectName === '指标项目'
+    && event.type === 'workItem.assigned'
+  )))
+  assert.equal(all.totals.autoEventsReturned, all.autoEvents.length)
+  assert.ok(all.totals.budget.dailyTokens > 0)
+  assert.equal(all.totals.budget.tokens, 0)
+  assert.equal(all.totals.budget.exhaustedProjects, 0)
+})

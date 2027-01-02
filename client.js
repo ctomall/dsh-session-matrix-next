@@ -4815,14 +4815,33 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'smn-btn quiet', onClick: onBack }, '返回上一页')))
     }
 
-    function AllProjectsWorkbench({ data, loading = false, busy = false, error = '', notice = '', onRefresh, onEnterProject }) {
+    function AllProjectsWorkbench({
+      data,
+      loading = false,
+      busy = false,
+      error = '',
+      notice = '',
+      onRefresh,
+      onLoadMore,
+      onChangeItemScope,
+      itemScope = 'active',
+      loadingMore = false,
+      onEnterProject,
+    }) {
       const [dismissed, setDismissed] = useState({})
       useEffect(() => {
         setDismissed({})
       }, [data?.generatedAt])
       const projects = Array.isArray(data?.projects) ? data.projects : []
       const inbox = Array.isArray(data?.inbox) ? data.inbox : []
+      const items = Array.isArray(data?.items) ? data.items : []
+      const seats = Array.isArray(data?.seats) ? data.seats : []
+      const autoEvents = [...(Array.isArray(data?.autoEvents) ? data.autoEvents : [])]
+        .sort((left, right) => String(right.at ?? '').localeCompare(String(left.at ?? '')))
+      const itemCounts = data?.itemCounts ?? {}
+      const itemPage = data?.itemPage ?? {}
       const totals = data?.totals ?? {}
+      const budgetTotals = totals.budget ?? {}
       const errorBlock = error
         ? h('div', { className: 'smn-error smn-diagnostics-error', role: 'alert' },
             h('span', null, error),
@@ -4857,17 +4876,57 @@ window.__ModuleLoader__.load({
       const runningProjects = projects.filter(project => project.schedule !== 'paused').length
       const pendingTotal = Number.isFinite(totals.openExceptions) ? totals.openExceptions : inbox.length
       const truncatedNote = totals.inboxTruncated ? ' · 仅显示最近 ' + inbox.length + ' 项' : ''
+      const today = new Date()
+      const todayKey = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0')
+      const isToday = value => {
+        const date = new Date(value)
+        if (Number.isNaN(date.getTime())) return false
+        return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0') === todayKey
+      }
+      const todayAuto = autoEvents.filter(event => isToday(event.at))
+      const todayAssign = todayAuto.filter(event => event.type === 'workItem.assigned').length
+      const todayReport = todayAuto.filter(event => event.type === 'run.reported').length
+      const todayPass = todayAuto.filter(event => event.type === 'review.completed').length
+      const hourMs = 3600000
+      const currentHour = new Date()
+      currentHour.setMinutes(0, 0, 0)
+      const chartBase = currentHour.getTime() - 5 * hourMs
+      const chartBuckets = Array.from({ length: 6 }, (_, index) => {
+        const start = new Date(chartBase + index * hourMs)
+        return { label: String(start.getHours()).padStart(2, '0'), assign: 0, report: 0, pass: 0 }
+      })
+      for (const event of autoEvents) {
+        const at = Date.parse(event.at)
+        if (!Number.isFinite(at)) continue
+        const index = Math.floor((at - chartBase) / hourMs)
+        if (index < 0 || index > 5) continue
+        const bucket = chartBuckets[index]
+        if (event.type === 'workItem.assigned') bucket.assign += 1
+        else if (event.type === 'run.reported') bucket.report += 1
+        else if (event.type === 'review.completed') bucket.pass += 1
+      }
+      const chartMax = Math.max(1, ...chartBuckets.map(bucket => bucket.assign + bucket.report + bucket.pass))
+      const feedEvents = autoEvents.slice(0, 5)
+      const tokenUsed = budgetTotals.tokens ?? 0
+      const tokenLimit = budgetTotals.dailyTokens ?? 0
+      const tokenPct = tokenLimit > 0 ? Math.max(0, Math.round((tokenUsed / tokenLimit) * 100)) : null
+      const budgetSub = tokenLimit > 0
+        ? formatCompactNumber(tokenUsed) + ' / ' + formatCompactNumber(tokenLimit)
+          + ((budgetTotals.exhaustedProjects ?? 0) > 0
+            ? ' · ' + budgetTotals.exhaustedProjects + ' 个项目超限'
+            : ((budgetTotals.warningProjects ?? 0) > 0 ? ' · ' + budgetTotals.warningProjects + ' 个项目接近' : ''))
+        : '未设置预算'
       const kpiCard = (label, tone, value, sub) => h('article', { className: 'smn-v3-kpi' },
         h('div', { className: 'smn-v3-kpi-label' }, h('span', { className: 'smn-wb-dot tone-' + tone, 'aria-hidden': true }), label),
         h('div', { className: 'smn-v3-kpi-value' }, value),
         h('div', { className: 'smn-v3-kpi-sub' }, sub))
       const kpiRow = h('section', { className: 'smn-v3-kpis', 'aria-label': '全部项目关键指标' },
         kpiCard('需要你处理', 'error', String(pendingTotal), '全部项目 · 只读聚合'),
-        kpiCard('进行中', 'brand', String(totals.activeWorkItems ?? 0), '执行、评审、阻塞与等待人工'),
+        kpiCard('进行中', 'brand', String(totals.activeWorkItems ?? 0), '活跃运行 ' + (totals.activeRuns ?? 0) + ' · 执行/评审/阻塞/等待人工'),
         kpiCard('待安排', 'neutral', String(totals.pendingWorkItems ?? 0), '等待可用席位'),
-        kpiCard('在线席位', 'success', String(totals.seats ?? 0), projects.length + ' 个项目'),
-        kpiCard('项目', 'brand', String(totals.projects ?? projects.length), runningProjects + ' 个自动运行 · ' + (projects.length - runningProjects) + ' 个已暂停'),
-        kpiCard('活跃运行', 'warn', String(totals.activeRuns ?? 0), '全部项目合计'))
+        kpiCard('在线席位', 'success', String(totals.seats ?? 0), '执行中 ' + (totals.seatsInExecution ?? 0) + ' · 待评审 ' + (totals.seatsInReview ?? 0)),
+        kpiCard('今日自动动作', 'brand', String(todayAuto.length), '分派 ' + todayAssign + ' · 汇报 ' + todayReport + ' · 通过 ' + todayPass),
+        kpiCard('Token 预算', 'warn', tokenPct === null ? '—' : tokenPct + '%', budgetSub))
 
       const inboxCard = h('section', { className: 'smn-wb-inbox' + (visibleExceptions.length === 0 ? ' empty' : ''), 'aria-label': '全部项目待处理' },
         h('div', { className: 'smn-wb-inbox-head' },
@@ -4924,6 +4983,113 @@ window.__ModuleLoader__.load({
                   }, '处理')))
               })))
 
+      const itemTabs = [
+        { id: 'active', label: '进行中', count: itemCounts.active ?? totals.activeWorkItems ?? 0 },
+        { id: 'pending', label: '待安排', count: itemCounts.pending ?? totals.pendingWorkItems ?? 0 },
+        { id: 'done', label: '最近完成', count: itemCounts.done ?? totals.doneWorkItems ?? 0 },
+      ]
+      const itemTotal = Number.isFinite(itemPage.total) ? itemPage.total : (itemCounts[itemScope] ?? 0)
+      const loadMoreBlock = itemPage.hasMore
+        ? h('div', { className: 'smn-wb-more' },
+            h('button', {
+              type: 'button',
+              className: 'smn-btn',
+              disabled: busy || loading || loadingMore,
+              onClick: () => { if (typeof onLoadMore === 'function') void onLoadMore() },
+            }, loadingMore ? '正在加载…' : '加载更多工作项'),
+            h('span', { className: 'smn-wb-more-meta' }, '已显示 ' + items.length + ' / ' + itemTotal + ' 个工作项'))
+        : null
+      const workCard = h('section', { className: 'smn-v3-card', 'aria-label': '全部项目工作项' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '工作项'),
+          h('div', { className: 'smn-v3-card-hint' }, '已显示 ' + items.length + ' / ' + itemTotal + ' 项')),
+        h('div', { className: 'smn-v3-work-tabs', role: 'tablist', 'aria-label': '全部项目工作项状态' },
+          itemTabs.map(tab => h('button', {
+            key: tab.id,
+            type: 'button',
+            role: 'tab',
+            className: 'smn-v3-work-tab',
+            'aria-selected': itemScope === tab.id,
+            disabled: loading || busy,
+            onClick: () => {
+              if (typeof onChangeItemScope === 'function') onChangeItemScope(tab.id)
+            },
+          }, tab.label, h('span', { className: 'smn-v3-work-tab-count' }, String(tab.count))))),
+        items.length === 0
+          ? h('p', { className: 'smn-v3-work-empty' }, loading
+              ? '正在读取工作项…'
+              : '当前范围没有工作项。可切换状态页签，或进入具体项目查看目标与流程。')
+          : h('ul', { className: 'smn-v3-work-list' }, items.map(item => {
+              const state = workItemDisplayState(item)
+              const waiting = waitingOnRowText(item)
+              return h('li', {
+                key: (item.projectId ?? '') + ':' + item.id,
+                className: 'smn-wb-item',
+                'data-work-item-id': (item.projectId ?? '') + ':' + item.id,
+              },
+              h('div', { className: 'smn-wb-item-main' },
+                h('div', { className: 'smn-wb-item-titlewrap smn-v3-all-inbox-titlewrap' },
+                  h('span', { className: 'smn-wb-dot tone-' + state.tone, 'aria-hidden': true }),
+                  h('button', {
+                    type: 'button',
+                    className: 'smn-wb-item-title smn-link',
+                    onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(item.projectId, { workItemId: item.id }) },
+                  }, item.title),
+                  item.projectName ? h('span', { className: 'smn-v3-all-project-tag' }, item.projectName) : null),
+                h('div', { className: 'smn-wb-item-meta' },
+                  h('span', null, state.label),
+                  item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+                  item.phase ? h('span', null, '阶段 ' + item.phase) : null,
+                  item.objectiveTitle ? h('span', null, '目标 ' + item.objectiveTitle) : null,
+                  waiting ? h('span', null, waiting) : null,
+                  item.reviewCycles > 0 ? h('span', null, '评审轮次 ' + item.reviewCycles) : null)),
+              h('div', { className: 'smn-wb-item-side' },
+                h('button', {
+                  type: 'button',
+                  className: 'smn-btn quiet',
+                  disabled: busy || loading,
+                  'aria-label': '查看工作项：' + item.title,
+                  onClick: () => { if (typeof onEnterProject === 'function') onEnterProject(item.projectId, { workItemId: item.id }) },
+                }, '查看')))})),
+        loadMoreBlock)
+
+      const engineCard = h('section', { className: 'smn-v3-card', 'aria-label': '全部项目自动引擎' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '自动引擎'),
+          h('div', { className: 'smn-v3-card-hint' }, '近 6 小时动作' + (totals.autoEventsTruncated ? ' · 最近 ' + autoEvents.length + ' 条' : ''))),
+        h('div', { className: 'smn-v3-chart', 'aria-label': '全部项目近 6 小时自动动作' }, chartBuckets.map(bucket => h('div', { key: bucket.label, className: 'smn-v3-bar-col' },
+          h('div', { className: 'smn-v3-bar-stack' },
+            bucket.assign > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.assign / chartMax * 80)) + 'px', background: '#4d93f8' } }) : null,
+            bucket.report > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.report / chartMax * 80)) + 'px', background: '#2dd4bf' } }) : null,
+            bucket.pass > 0 ? h('span', { className: 'smn-v3-bar-seg', style: { height: Math.max(2, Math.round(bucket.pass / chartMax * 80)) + 'px', background: '#4ed17e' } }) : null)))),
+        h('div', { className: 'smn-v3-chart-labels', 'aria-hidden': true }, chartBuckets.map(bucket => h('span', { key: bucket.label }, bucket.label))),
+        feedEvents.length === 0
+          ? h('p', { className: 'smn-v3-empty' }, '最近没有自动动作。')
+          : h('ol', { className: 'smn-v3-feed' }, feedEvents.map(event => h('li', { key: (event.projectId ?? '') + ':' + (event.seq ?? event.at) },
+              h('span', { className: 'smn-v3-feed-time' }, formatClock(event.at)),
+              h('span', { className: 'smn-v3-feed-text' }, (event.projectName ? event.projectName + ' · ' : '') + (event.title ?? event.type))))))
+
+      const seatsCard = h('section', { className: 'smn-v3-card', 'aria-label': '全部项目在线席位' },
+        h('div', { className: 'smn-v3-card-head' },
+          h('div', { className: 'smn-v3-card-title' }, '在线席位'),
+          h('div', { className: 'smn-v3-card-hint' }, (totals.seats ?? seats.length) + ' 个' + (totals.seatsTruncated ? ' · 显示前 ' + seats.length + ' 个' : ''))),
+        seats.length === 0
+          ? h('p', { className: 'smn-v3-empty' }, '还没有在线席位。进入项目后在团队页绑定会话。')
+          : h('ul', { className: 'smn-v3-seat-list' }, seats.map(seat => {
+              const status = seat.quarantined
+                ? '隔离中'
+                : seat.activeReviewRuns > 0
+                  ? '待评审'
+                  : seat.activeRuns > 0
+                    ? '执行中'
+                    : '空闲'
+              return h('li', { key: (seat.projectId ?? '') + ':' + seat.id, className: 'smn-v3-seat-row' },
+                h('span', { className: 'smn-wb-dot tone-' + (seat.quarantined ? 'warn' : 'brand'), 'aria-hidden': true }),
+                h('span', { className: 'smn-v3-seat-name' }, seat.label),
+                h('span', { className: 'smn-v3-seat-state' }, status),
+                h('span', { className: 'smn-v3-seat-task' }, (seat.projectName ? seat.projectName + ' · ' : '') + (seat.currentWorkItemTitle ?? (seat.roles ?? []).join(', '))))
+            })))
+
       const projectsCard = h('section', { className: 'smn-v3-card', 'aria-label': '项目状态' },
         h('div', { className: 'smn-v3-card-head' },
           h('div', { className: 'smn-v3-card-title' }, '项目状态'),
@@ -4934,7 +5100,9 @@ window.__ModuleLoader__.load({
               h('div', { className: 'smn-v3-all-project-main' },
                 h('div', { className: 'smn-v3-all-project-name' }, project.name),
                 h('div', { className: 'smn-v3-all-project-meta' },
-                  project.workItemCount + ' 个工作项 · 进行中 ' + project.activeWorkItems + ' · 待安排 ' + project.pendingWorkItems + ' · 待处理 ' + project.openExceptions)),
+                  project.workItemCount + ' 个工作项 · 进行中 ' + project.activeWorkItems + ' · 待安排 ' + project.pendingWorkItems
+                  + ' · 活跃运行 ' + project.activeRuns + ' · 席位 ' + project.seats + ' · 待处理 ' + project.openExceptions
+                  + (project.budget?.exhausted ? ' · 预算已超限' : ((project.budget?.warnings ?? 0) > 0 ? ' · 预算接近上限' : '')))),
               h('div', { className: 'smn-v3-all-project-side' },
                 h('span', { className: 'smn-v3-all-project-schedule' }, project.schedule === 'paused' ? '已暂停' : '自动运行中'),
                 h('button', {
@@ -4975,7 +5143,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'smn-v3-card-head' },
           h('div', { className: 'smn-v3-card-title' }, '聚合范围'),
           h('div', { className: 'smn-v3-card-hint' }, '只读')),
-        h('p', { className: 'smn-v3-all-projects-note' }, '全部项目视图只读聚合各项目的收件箱与状态计数，不在这里写入或修改任何项目。点击“处理”会切换到对应项目并打开收件箱抽屉。'))
+        h('p', { className: 'smn-v3-all-projects-note' }, '全部项目视图只读聚合各项目的收件箱、工作项分页、自动引擎、席位、今日自动动作与 Token 预算，不在这里写入或修改任何项目。点击“处理”或工作项会切换到对应项目；目标、团队与设置始终使用当前选定的单个项目。'))
 
       return h('div', { className: 'smn-v3-workbench' },
         errorBlock,
@@ -4985,9 +5153,12 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-v3-grid' },
             h('div', { className: 'smn-v3-main' },
               inboxCard,
+              workCard,
               projectsCard),
-            h('aside', { className: 'smn-v3-rail', 'aria-label': '全部项目分布与说明' },
+            h('aside', { className: 'smn-v3-rail', 'aria-label': '全部项目分布、自动引擎与席位' },
               distributionCard,
+              engineCard,
+              seatsCard,
               scopeCard))))
     }
 
@@ -5565,6 +5736,8 @@ window.__ModuleLoader__.load({
       const [scopeAll, setScopeAll] = useState(false)
       const [allCore, setAllCore] = useState(null)
       const [allLoading, setAllLoading] = useState(false)
+      const [allLoadingMore, setAllLoadingMore] = useState(false)
+      const [allItemScope, setAllItemScope] = useState('active')
       const [allError, setAllError] = useState('')
       const [pendingException, setPendingException] = useState(null)
       const [projectsLoading, setProjectsLoading] = useState(true)
@@ -5658,7 +5831,9 @@ window.__ModuleLoader__.load({
         setDetailItemId(null)
         setDetailError('')
         if (needsProjectLoad) await activateProject(nextProjectId)
-        if (options.exceptionId) {
+        if (options.workItemId) {
+          await openItemDetail(options.workItemId)
+        } else if (options.exceptionId) {
           setPendingException(current => ({
             id: options.exceptionId,
             nonce: (current?.nonce ?? 0) + 1,
@@ -5715,20 +5890,52 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function loadAllCore({ quiet = false } = {}) {
-        if (!quiet) setAllLoading(true)
+      async function loadAllCore({ quiet = false, scope = allItemScope, cursor = null, append = false } = {}) {
+        if (!append && !quiet) setAllLoading(true)
+        if (append) setAllLoadingMore(true)
         try {
-          const data = await request('/core/workbench-all?inboxLimit=20', {}, { skipProject: true })
-          setAllCore(data)
+          const query = new URLSearchParams()
+          query.set('inboxLimit', '20')
+          query.set('itemLimit', '50')
+          query.set('itemScope', scope)
+          if (cursor) query.set('itemCursor', cursor)
+          const data = await request('/core/workbench-all?' + query.toString(), {}, { skipProject: true })
           if (data?.version) setVersion(data.version)
+          if (append) {
+            setAllCore(current => {
+              if (!current || current.itemPage?.scope !== data.itemPage?.scope) return data
+              const seen = new Set((current.items ?? []).map(item => (item.projectId ?? '') + ':' + item.id))
+              const appended = (data.items ?? []).filter(item => !seen.has((item.projectId ?? '') + ':' + item.id))
+              const items = [...(current.items ?? []), ...appended]
+              return { ...data, items }
+            })
+          } else {
+            setAllCore(data)
+          }
           setAllError('')
           return true
         } catch (failed) {
           setAllError(friendlyFailure(failed, '无法读取全部项目聚合，请检查 DSH 连接后重试。'))
           return false
         } finally {
-          if (!quiet) setAllLoading(false)
+          if (!append && !quiet) setAllLoading(false)
+          if (append) setAllLoadingMore(false)
         }
+      }
+
+      async function loadMoreAll() {
+        if (allLoading || allLoadingMore) return
+        const page = allCore?.itemPage
+        if (!page?.hasMore || !page.nextCursor) return
+        await loadAllCore({ scope: page.scope, cursor: page.nextCursor, append: true })
+      }
+
+      function changeAllItemScope(next) {
+        if (next === allItemScope) return
+        setAllItemScope(next)
+        setAllCore(null)
+        setAllLoading(true)
+        setAllError('')
       }
 
       async function loadMoreCore() {
@@ -5835,7 +6042,7 @@ window.__ModuleLoader__.load({
           rememberProject(chosen)
         }
         if (tab === 'workbench' && scopeAll) {
-          await Promise.all([loadAllCore(), loadSessions()])
+          await Promise.all([loadAllCore({ scope: allItemScope }), loadSessions()])
           return
         }
         const tasks = [loadCore(), loadSessions()]
@@ -6092,6 +6299,7 @@ window.__ModuleLoader__.load({
           void loadSessions()
           void checkUpdate(false)
           if (pending?.itemId) {
+            setScopeAll(false)
             setTab('workbench')
             setFocusWorkItemId(pending.itemId)
             setFocusLoading(true)
@@ -6099,7 +6307,11 @@ window.__ModuleLoader__.load({
               setFocusLoading(false)
               if (!ok) setFocusWorkItemId(null)
             })
+          } else if (pending?.projectId) {
+            setScopeAll(false)
+            void loadCore()
           } else {
+            setScopeAll(true)
             void loadCore()
           }
         }
@@ -6113,13 +6325,13 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (tab !== 'workbench' || !scopeAll) return
-        void loadAllCore()
-      }, [tab, scopeAll])
+        void loadAllCore({ scope: allItemScope })
+      }, [tab, scopeAll, allItemScope])
 
       useEffect(() => {
-        if (!core) return
+        if (!core || scopeAll) return
         void loadActivity()
-      }, [core?.revision, projectId])
+      }, [core?.revision, projectId, scopeAll])
 
       useEffect(() => {
         const listener = request => {
@@ -6289,7 +6501,7 @@ window.__ModuleLoader__.load({
       const tabTitle = tab === 'workbench' ? '工作台' : tab === 'goals' ? '目标' : tab === 'team' ? '团队' : '设置'
       const tabSubtitle = tab === 'workbench'
         ? (aggregateWorkbench
-            ? '聚合各项目的收件箱与状态计数；处理时会进入对应项目的收件箱抽屉。'
+            ? '默认聚合全部项目：收件箱、工作项分页、自动引擎、席位、今日自动动作与 Token 预算；处理或查看时进入对应项目。'
             : '今天需要处理什么、正在发生什么；收件箱、工作项和自动引擎集中在这里。')
         : tab === 'goals'
           ? '按原型 v4/v5 的目标流程与任务树查看拆解、依赖和成员工作。'
@@ -6482,9 +6694,13 @@ window.__ModuleLoader__.load({
                   ? h(AllProjectsWorkbench, {
                       data: allCore,
                       loading: allLoading,
+                      loadingMore: allLoadingMore,
                       busy: coreBusy,
                       error: allError,
                       notice: '',
+                      itemScope: allItemScope,
+                      onLoadMore: loadMoreAll,
+                      onChangeItemScope: changeAllItemScope,
                       onRefresh: refreshCore,
                       onEnterProject: enterProjectFromAggregate,
                     })
