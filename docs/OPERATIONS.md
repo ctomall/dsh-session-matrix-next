@@ -1,6 +1,6 @@
 # 长期运行与多项目运维手册（M3-5）
 
-本手册面向在单个 DSH Host、单个 owner 下长期运行 `dsh-session-matrix-next` 的部署。v1 不包含多 Host 高可用、多租户、跨项目共享任务或跨项目统一并发调度；这些能力的边界见文末。发布、升级、回滚与不创建 Release 的演练步骤见 [RELEASE.md](RELEASE.md)；当前最新公开 Release 为 **v0.2.5**，生产 profile 已通过真实 OTA 更新到发布 commit `f915bc1…`（v0.2.5 发布与生产 OTA 见 [VERIFICATION-RELEASE-V0.2.5.md](VERIFICATION-RELEASE-V0.2.5.md)，历史版本见 [RELEASE.md](RELEASE.md)）。
+本手册面向在单个 DSH Host、单个 owner 下长期运行 `dsh-session-matrix-next` 的部署。v1 不包含多 Host 高可用、多租户、跨项目共享任务或跨项目统一并发调度；这些能力的边界见文末。发布、升级、回滚与不创建 Release 的演练步骤见 [RELEASE.md](RELEASE.md)；当前最新公开 Release 为 **v0.2.6**，生产 profile 已通过真实 OTA 更新到发布 commit `36421a7…`（v0.2.6 发布与生产 OTA 见 [VERIFICATION-RELEASE-V0.2.6.md](VERIFICATION-RELEASE-V0.2.6.md)，历史版本见 [RELEASE.md](RELEASE.md)）。
 
 ## 1. 运行前提与拓扑
 
@@ -149,7 +149,7 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - 通知渠道（通用 webhook / 可选 DSH IM / 浏览器桌面通知）为全局共享，webhook 默认关闭，失败在内存队列内按指数退避重试（退出即丢弃）；结构化日志按大小轮转但不压缩；指标每 15 秒写辅助键，崩溃最多丢一个周期。
 - 项目约束文件（v0.2.4）：仅根目录 `AGENTS.md` 的受管 JSON 块，不读取子目录文件、不支持 YAML 或多块合并；文件存在但无受管块时不自动插入；外部同步依赖文件监听与面板规则视图 4 秒轮询；未打开面板或进程退出期间不监听。文件缺失且聚合仍有约束时会导出恢复；没有持久化的一次性导出标记；如果聚合中存在带哈希的 `AGENTS.md` 自引用 `guideline`，自动重建会被阻止并返回 `constraint_file_self_reference`，可在原文编辑器清空/重算哈希后保存。文件只读/符号链接/目录/不可读时拒绝在线编辑。已随 v0.2.4 发布并通过生产 OTA 更新；生产项目现有 `AGENTS.md` 无受管块，面板显示 `block_missing` 且未改写文件。
 - 角色中文显示（v0.2.4）：内置角色在界面显示中文，角色 ID、能力名称、API/存储值和 DSH 角色同名预设匹配仍使用英文内部标识；自定义角色若仍使用英文 ID 则显示英文 ID，不支持独立的中文显示名称。
-- 角色 ID 与能力中文显示（main，待发布）：已知角色 ID 与能力在界面以中文显示并支持中文输入，保存时映射回英文内部标识；未命中映射的自定义英文项保持原值。API、数据存储与 DSH 预设匹配不变。
+- 角色 ID 与能力中文显示（v0.2.6）：已知角色 ID 与能力在界面以中文显示并支持中文输入，保存时映射回英文内部标识；未命中映射的自定义英文项保持原值。API、数据存储与 DSH 预设匹配不变。已随 v0.2.6 发布并通过生产面板 OTA 更新。
 - M3-5 真实验证使用任意会话 ID 验证跨项目唯一绑定与目录/路由，Agent 工具路由由单测夹具覆盖；未用真实 DSH 会话执行工具调用，会话内“工作”视图的多项目选择未做浏览器点击验证。
 - SLA 二次升级每个运行只升级一次，owner 选择“继续等待”后不再重复提醒；策略变更只影响之后的催办/升级；首次读取会话状态失败时不催办、不判失败，也不安排二次检查。
 - claim 为拉取模式，不自动向空闲席位发送领取通知或唤醒提示；领取租约只释放未开始且会话空闲或未投递的 Run，活动/等待审批会话不释放；未创建新 Release，生产 profile 未改动。

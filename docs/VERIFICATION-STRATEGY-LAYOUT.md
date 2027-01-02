@@ -4,7 +4,7 @@
 - 范围：设置 → 策略与自动化（调度策略、预算与并发、角色与能力目录）
 - 状态：已随 **v0.2.5** 发布并完成生产 OTA；生产 profile 已更新到发布 commit `f915bc1…`。
 - 目标：重整信息层级、分组、密度与响应式布局；保持全部功能、字段、`aria-label`、内部角色 ID、API 与提交 payload 不变。
-- 后续改动：`main` 已把角色 ID 与能力改为中文显示/输入并移除内部 ID 标签，见 [VERIFICATION-ROLE-CAPABILITY-LABELS.md](VERIFICATION-ROLE-CAPABILITY-LABELS.md)。
+- 后续改动：v0.2.6 已把角色 ID 与能力改为中文显示/输入并移除内部 ID 标签，见 [VERIFICATION-ROLE-CAPABILITY-LABELS.md](VERIFICATION-ROLE-CAPABILITY-LABELS.md)。
 
 ## 1. 重构前
 
