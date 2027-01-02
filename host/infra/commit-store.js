@@ -3,6 +3,7 @@ import { applyEventsInPlace, assertProjectInvariants, createEmptyState } from '.
 import {
   compactAggregate,
   createEmptyRetentionSummary,
+  pruneOperationReceipts,
   replayFrom,
   snapshotDigest,
   stableStringify,
@@ -895,7 +896,17 @@ export class CommitStore {
       next.baseSnapshotHash = retention.aggregate.baseSnapshotHash
       next.compaction = retention.aggregate.compaction
       next.retentionSummary = retention.aggregate.retentionSummary
+      next.readModel = retention.aggregate.readModel
       next.snapshot = retention.aggregate.snapshot
+    }
+    const operationPruning = pruneOperationReceipts(next, {
+      now: committedAt,
+      preserveOperationIds: new Set(operations.map(operation => operation.operationId)),
+    })
+    if (operationPruning.changed) {
+      next.operations = operationPruning.aggregate.operations
+      next.retentionSummary = operationPruning.aggregate.retentionSummary
+      next.readModel = operationPruning.aggregate.readModel
     }
 
     try {
@@ -964,6 +975,9 @@ export class CommitStore {
       trigger,
       policyRetention: this.aggregate.snapshot?.policy?.retention,
     })
+    let next = result.compacted ? result.aggregate : this.aggregate
+    const operationPruning = pruneOperationReceipts(next, { now: at })
+    if (operationPruning.changed) next = operationPruning.aggregate
     const summary = {
       compacted: result.compacted,
       trigger,
@@ -975,9 +989,9 @@ export class CommitStore {
       droppedToSeq: result.droppedToSeq ?? null,
       droppedByType: result.droppedByType ?? {},
       triggers: result.triggers ?? [],
+      prunedOperations: operationPruning.prunedOperations,
     }
-    if (!result.compacted) return summary
-    const next = result.aggregate
+    if (!result.compacted && !operationPruning.changed) return summary
     try {
       await this.storage.write(this.key, structuredClone(next))
     } catch (error) {
@@ -990,6 +1004,8 @@ export class CommitStore {
       compactions: next.retentionSummary?.compactions ?? 0,
       compactedEvents: next.retentionSummary?.compactedEvents ?? 0,
       lastCompactedAt: next.retentionSummary?.lastCompactedAt ?? null,
+      lastPrunedAt: next.retentionSummary?.lastPrunedAt ?? null,
+      totalPrunedOperations: next.retentionSummary?.prunedOperations ?? 0,
     }
   }
 

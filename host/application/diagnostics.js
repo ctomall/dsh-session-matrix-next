@@ -510,6 +510,7 @@ export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().to
         baseSeq: aggregate.readModel.baseSeq ?? null,
         eventsReplayed: aggregate.readModel.eventsReplayed ?? null,
         digest: aggregate.readModel.digest ?? null,
+        updatedAt: aggregate.readModel.updatedAt ?? null,
       }
   return {
     revision: aggregate.commitSeq,
@@ -548,7 +549,14 @@ export function buildDiagnostics(aggregate, { itemId, limit, now = new Date().to
       compactedEvents,
       compactions: Number.isSafeInteger(retentionSummary.compactions) ? retentionSummary.compactions : 0,
       lastCompactedAt: retentionSummary.lastCompactedAt ?? null,
+      prunedOperations: Number.isSafeInteger(retentionSummary.prunedOperations) ? retentionSummary.prunedOperations : 0,
+      lastPrunedAt: retentionSummary.lastPrunedAt ?? null,
       lastCompaction,
+    },
+    operations: {
+      retained: Array.isArray(aggregate.operations) ? aggregate.operations.length : 0,
+      pruned: Number.isSafeInteger(retentionSummary.prunedOperations) ? retentionSummary.prunedOperations : 0,
+      lastPrunedAt: retentionSummary.lastPrunedAt ?? null,
     },
     readModel: rebuilt,
     recentErrors: recentErrors(events, outbox),

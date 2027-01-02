@@ -12,7 +12,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64；Playwright Chrom
 - 项目聚合升级为 schemaVersion 2：新增 `baseSeq`、`baseSnapshot`、`baseSnapshotHash`（sha256）、`compaction`、`retentionSummary` 与 `readModel`；旧 schemaVersion 1 聚合仍可读取，并在下一次写入时升级。
 - 事件前缀满足年龄或数量条件时，自动在**同一次原子写入**中折叠为基线快照 + 摘要；`retention.refresh` 可按当前策略立即执行。摘要包含触发原因、压缩区间、丢弃事件数、按事件类型计数与策略快照；累计摘要保留压缩次数、累计事件数与类型计数。
 - 压缩边界不会拆分单个命令的事件批次；保留事件从 `baseSeq + 1` 连续排列。操作回执保留用于命令幂等，允许引用已压缩事件；恢复时校验基线快照序号、不变量与摘要。
-- 未到提交或手动刷新时，不运行后台保留定时器；空闲项目的年龄压缩在下次提交或 owner 刷新时触发。
+- 未到提交或手动刷新时，不运行后台保留定时器；空闲项目的年龄压缩在下次提交或 owner 刷新时触发。（任务 12 已补齐：每个项目运行时新增后台保留 worker，默认每 60 秒评估一次；见 [VERIFICATION-RETENTION-MAINTENANCE.md](VERIFICATION-RETENTION-MAINTENANCE.md)。）
 
 ### 读模型重建与对账
 
@@ -77,13 +77,13 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64；Playwright Chrom
 
 - 压缩只涉及插件事件日志；DSH 会话日志仍由 DSH 管理，不复制、不压缩。
 - 单个命令批次不会被拆分；若候选边界落在批次内部，压缩会退到批次之前，因此保留事件数可能略高于 `eventMaxEvents`（本次实测保持 6 条）。保留事件数只在有上限时尽量收敛，不会因操作边界而丢失状态。
-- 操作回执（operation receipts）仍完整保留以保证幂等，并可引用已压缩事件；操作记录本身的长期裁剪不在 M3-1 范围。
+- 操作回执（operation receipts）在 M3-1 仍完整保留以保证幂等，并可引用已压缩事件；操作记录本身的长期裁剪不在 M3-1 范围。（任务 12 已补齐：按 30 天 / 2000 条窗口裁剪，`seat.create`/`seat.rotate` 始终保留；见 [VERIFICATION-RETENTION-MAINTENANCE.md](VERIFICATION-RETENTION-MAINTENANCE.md)。）
 - 维护命令不是事件溯源命令：不产生事件、不占用 operationId 幂等记录，依赖 `expectedRevision` 与自然幂等；`diagnostics.reconcile` 不代替 Outbox Worker 的会话回执核对，只处理终态/缺失运行与过期租约。
-- 年龄压缩在提交或手动刷新时评估，没有后台周期任务；空闲项目超过保留期的事件会在下一次提交/刷新处理。
+- 年龄压缩在提交或手动刷新时评估，没有后台周期任务；空闲项目超过保留期的事件会在下一次提交/刷新处理。（任务 12 已补齐后台保留 worker；只读项目跳过，无变更不写盘。）
 - `readModel` 记录的是最近一次重建时的 `baseSeq` 与事件数；之后基线继续前进时，该历史记录不会自动改写，恢复时仍总是从当前基线与保留事件重建投影。
 - 真实 DSH 验证使用本地脚本化模型与临时探针；脚本化模型只用于会话预热与工作单投递后的状态推进，没有调用外部模型供应商。本轮未重跑 M1-8 崩溃恢复与 M2 各完整套件。
 - 本轮原型对齐只覆盖 `原型图-v6` 的设置页与诊断页：当时未新增原型中的“团队”一级页签，未把“目标与任务”改成原型的目标页，也未把工作台整体重做成 v3/v4 原型的仪表盘（这些已在 2027-01-01 的 v3–v6 原型对齐补充中补齐，见 [VERIFICATION-PROTO-ALIGNMENT.md](VERIFICATION-PROTO-ALIGNMENT.md)）；策略页的“事件保留”字段是 M3-1 为可配置性新增的，原型策略页没有该字段。
-- 诊断页“对账在途投递”说明以本次实现为准：结算终态投递并重新排队过期租约，不查询 DSH 会话、不补记会话回执；原型文案中的“补记回执”未实现。
+- 诊断页“对账在途投递”说明以本次实现为准：结算终态投递并重新排队过期租约，不查询 DSH 会话、不补记会话回执；原型文案中的“补记回执”未实现。（任务 12 已补齐：对账会查询 DSH 会话回执并通过 `run.delivered` 补记投递，不重新提示会话；M3-1 当时的 32 项历史验证结果保持原样。）
 - 未创建新 Release；最新公开 Release 仍为 v0.1.1。
 
 ## 文件
@@ -100,3 +100,8 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64；Playwright Chrom
 - [docs/UI-MOTION.md](UI-MOTION.md)
 - [docs/ROADMAP.md](ROADMAP.md)
 - [docs/DETAIL.md](DETAIL.md)
+
+
+## 后续变更（任务 12）
+
+任务 12（2027-01-02）补齐了本记录中的两项历史限制：每个项目运行时新增后台保留 worker（默认 60 秒，`SMN_RETENTION_INTERVAL_MS` 可调，只读跳过），以及操作回执按 30 天 / 2000 条窗口裁剪（`seat.create`/`seat.rotate` 始终保留）；`diagnostics.reconcile` 在本地终态/租约对账后查询 DSH 会话回执并补记 `run.delivered`，`readModel` 基线元数据（`baseSeq`/`eventsReplayed`/`digest`/`updatedAt`）随压缩与裁剪刷新，诊断页显示回执核对与裁剪计数。实现、测试与限制见 [VERIFICATION-RETENTION-MAINTENANCE.md](VERIFICATION-RETENTION-MAINTENANCE.md)。

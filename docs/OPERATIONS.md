@@ -8,7 +8,7 @@
 - 同一 Host 内可有多个项目。每个项目拥有独立聚合、独立单写者 Actor 和独立 `OutboxWorker` / `TimerManager` / `BudgetManager`；项目之间不共享工作项、目标、异常或预算计数。
 - 项目注册表、跨项目会话绑定目录和每个项目聚合共用核心存储域；它们在运维上是一个整体。
 - 插件只在 DSH 进程存活时推进定时器、Outbox 与预算采样。DSH 停止后不会后台推进；重启后由持久聚合、Timer 与启动对账恢复。
-- 默认最多 20 个项目（`SMN_MAX_PROJECTS` 可调）。每个项目启动时都会加载其聚合并启动三组后台 worker，内存与定时器数量随已注册项目数增长；建议按项目数和单项目规模规划 `DSH_HOME` 资源。
+- 默认最多 20 个项目（`SMN_MAX_PROJECTS` 可调）。每个项目启动时都会加载其聚合并启动四组后台 worker（Outbox、Timer、预算、保留），内存与定时器数量随已注册项目数增长；建议按项目数和单项目规模规划 `DSH_HOME` 资源。保留 worker 默认每 60 秒评估一次（`SMN_RETENTION_INTERVAL_MS`，正整数毫秒），只在年龄/数量压缩或操作回执裁剪确实改变聚合时写盘；只读项目跳过。
 
 ## 2. 启停与健康检查
 
@@ -32,9 +32,10 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - `exceptions.open`、`outbox.pending/failed/inflight`、`timers.active/overdue`；
 - `dataVersion.mode` 应为 `read_write`；出现 `read_only` 时先按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 处理；
 - `hub.projectCount`、`hub.sessionDirectory.bound/conflicts`；`conflicts` 应为 0；
-- 运行指标 `metrics` 中的 Actor 队列/失败、重试、异常、就绪未分派年龄、日志缓冲与通知统计。
+- 运行指标 `metrics` 中的 Actor 队列/失败、重试、异常、就绪未分派年龄、日志缓冲与通知统计；
+- `operations.retained`/`operations.pruned`/`operations.lastPrunedAt`、`retention.prunedOperations`/`lastPrunedAt` 与 `readModel.updatedAt`；`readModel.updatedAt` 在每次压缩或回执裁剪刷新基线元数据时更新，`lastRebuiltAt` 只代表最近一次显式 `diagnostics.rebuild`。
 
-结构化运行日志默认在 `<DSH_HOME>/logs/session-matrix-next.log`（`SMN_LOG_FILE` 可覆盖），按 JSON 行记录 `command.committed`、`command.failed`、`command.rejected`、`event.committed`、`api.error`、`delivery.*`、`timer.*`、`budget.sampled`、`hub.project.*`。日志文件不自动轮转，需由部署方按期截断或轮转。
+结构化运行日志默认在 `<DSH_HOME>/logs/session-matrix-next.log`（`SMN_LOG_FILE` 可覆盖），按 JSON 行记录 `command.committed`、`command.failed`、`command.rejected`、`event.committed`、`api.error`、`delivery.*`、`timer.*`、`budget.sampled`、`retention.applied`、`reconcile.receipts`、`hub.project.*`。日志文件不自动轮转，需由部署方按期截断或轮转。
 
 ## 3. 多项目运维
 
@@ -73,14 +74,14 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 以下节奏是运维建议，不是插件强制定时任务：
 
 - **每班次/每日**：检查各项目 `schedule`、异常收件箱、`outbox.failed`、`timers.overdue`、`dataVersion.mode`；查看 `hub.sessionDirectory.conflicts`；确认 DSH 进程存活。
-- **每周**：检查日志文件大小并轮转；检查保留策略是否仍符合事件量；运行 `diagnostics.reconcile`（必要时）与 `retention.refresh`（需要立即压缩时）；对 `DSH_HOME/sessions` 与 `storages` 做完整备份。
+- **每周**：检查日志文件大小并轮转；检查保留策略是否仍符合事件量；后台保留 worker 会按策略和回执窗口自动压缩/裁剪，需要立即执行或怀疑空闲项目未及时压缩时再运行 `retention.refresh`；出现投递中 Run 长时间未结算时运行 `diagnostics.reconcile`（同时核对 DSH 会话回执）；对 `DSH_HOME/sessions` 与 `storages` 做完整备份。
 - **变更前/升级前**：暂停相关项目或确认在途运行可控；按 [DATA-VERSIONING.md](DATA-VERSIONING.md) 备份并记录 revision/lastSeq、策略与暂停状态；按 [RELEASE.md](RELEASE.md) 的发布/回滚流程执行。
 - **角色目录与依赖变更**：角色目录在设置-策略页维护；被活动席位、约束或未完成工作项直接引用的角色不能移除，需先处理引用。工作项依赖只能在尚未开始执行（无 Run）的工作项上编辑；保存会重新计算就绪/门禁状态，若返回 `409 dependency_cycle`，按提示移除环中的一条依赖后重试。修改后可在工作项详情与诊断时间线查看“工作项依赖已更新”，并用 `workItem.dependencies` 的 owner 回执核对。
 - **SLA 二次升级**：设置-策略页“催办后升级”配置首次催办后的二次检查延迟（默认 120 秒，1 秒–24 小时）。首次检查只在会话空闲且无汇报/结论时失败；运行中或等待审批时只催办一次。二次检查若会话已空闲则按超时失败，仍活动/等待审批则进入收件箱“SLA 升级”，由 owner 选择“继续等待”或“取消工作项”。继续等待后本次运行不再安排重复提醒；如需进一步处理，请在收件箱或工作项上进行明确操作并查看诊断时间线。
 - **claim 分派模式**：设置-策略页“分派方式”可选择自动/手动/领取，并设置“领取超时”（默认 120 秒）。领取模式下就绪工作项不自动分派，绑定席位通过 `matrix_work action=list` 查看可领取项并 `action=claim` 领取；项目暂停、项目/席位容量已满、席位隔离、无执行角色/能力或需要换新时领取会被拒绝。未投递或已投递但会话空闲的未开始领取到期后释放回待安排；活动/等待审批会话不会被打断。claim 为拉取模式，当前不自动唤醒空闲席位；owner 仍可在工作台手动分派作为覆盖。
 - **会话策略与显式阶段**：设置-策略页“会话与成员”可配置自动新增席位、轮换模式（手动/按工作项/按显式阶段）、上下文高水位、是否允许替代会话以及“新会话预设”。工作项表单、计划项与 `matrix_work` 可携带可选 `phase`；按阶段轮换只在该工作项阶段与席位当前 `sessionPhase` 不同时换新，未填写阶段的旧工作项沿用运行边界。自动新增与自动轮换只在项目运行、非只读、预算未耗尽且无活动 Run 时进行；预算耗尽或只读时应先恢复项目/预算，不能期待自动新增或轮换。标题/预设创建失败会在同一次请求返回错误并归档未绑定会话；如创建日志仍有待清理项，查看诊断 `hub.sessionCreations` 并在归档可用后重试或重启。
 - **全部项目巡检**：工作台默认进入全部项目；如看不到部分工作项/席位/自动事件，先确认状态页签（进行中/待安排/最近完成）、是否点击过“加载更多”，并检查响应中的 `itemPage.hasMore`、`seatsTruncated`、`autoEventsTruncated` 与各项目预算标记。自动引擎柱状与今日数量来自 `autoEngine.hours`（最多 48 个 UTC 小时桶，`source` 应为 `persisted`；旧压缩基线可能为 `events`），最近动作列表仍受每项目最近 40 条诊断与全局 100 条事件上限限制。需要写入或处理异常时进入对应项目；目标/团队/设置选择器没有“全部项目”是正常规则。若合计 Token 预算与单个项目不一致，先核对各项目日预算与当日用量，合计不做统一账期重算。
-- **长期归档**：事件保留默认 30 天 / 20000 条；超限事件折叠为基线快照与摘要。运行指标和 Actor/日志缓冲是派生统计，重启归零，不作为审计账本；审计以事件与迁移记录为准。
+- **长期归档**：事件保留默认 30 天 / 20000 条；超限事件折叠为基线快照与摘要。操作回执默认保留 30 天或最多 2000 条（先超限者），`seat.create`/`seat.rotate` 回执始终保留以防旧 `operationId` 重放再次创建会话；回执窗口独立于事件保留策略。`diagnostics.reconcile` 先做本地终态/租约对账，再对至多 20 个处于 `dispatching` 的 Run 的 `run.deliver` 副作用查询 DSH 会话历史（每次查询 5 秒超时），找到消息回执后通过幂等 `run.delivered` 命令补记并结算副作用，不重新提示会话。运行指标和 Actor/日志缓冲是派生统计，重启归零，不作为审计账本；审计以事件与迁移记录为准。
 
 ## 5. 常见故障处理
 
@@ -139,3 +140,4 @@ GET /session-matrix-next/api/core/workbench-all?inboxLimit=20&itemLimit=50&itemS
 - 自动引擎限制：小时桶按 UTC 保留 48 个，不提供更长趋势、按项目/席位下钻或小时明细；最近动作列表仍是事件列表；旧版本已压缩基线首次新自动事件后不回溯压缩前缀；未创建新 Release，生产 profile 未改动。
 - 详情与流程限制：面板深链不是服务端路由、需打开插件面板；流程只高亮上游依赖闭包，不支持手工拖拽改布局/依赖、下游高亮或节点拖拽；移动端无缩放/平移手势；详情只处理该工作项的开放异常，拒绝/取消需二次确认；视图模式、选中项与画布变换保存在当前面板内存和 URL 哈希，不写入项目聚合；未创建新 Release，生产 profile 未改动。
 - 移动端与会话视图限制：≤640px 工作台行打开可操作的底部详情抽屉（可直接处理该工作项开放异常，拒绝/取消需二次确认），收件箱与深链仍进入完整详情页；会话内“工作”视图在页面可见时每 5 秒自动刷新、隐藏标签页暂停并在恢复可见时补一次，属于轮询而非实时推送；离开视图会清理定时器与 `visibilitychange` 监听。
+- 保留与维护限制：后台保留只在 DSH 进程存活时运行（默认 60 秒），停止期间不推进；只读项目跳过；操作回执窗口固定为 30 天/2000 条，未通过策略或环境变量暴露，`at` 缺失的旧回执只受数量窗口约束；`seat.create`/`seat.rotate` 永不裁剪，其他回执一旦超过窗口，相同 `operationId` 重放会按新命令校验 revision/参数（极旧重放可能得到 `stale_revision` 或重复语义）；`diagnostics.reconcile` 每次最多核对 20 个 dispatching 副作用，查询失败或事件写入失败只计 `receiptErrors` 并跳过，下一次对账/Outbox 会再尝试；回执只读取 DSH 会话历史，不修改 DSH 日志；未创建新 Release，生产 profile 未改动。

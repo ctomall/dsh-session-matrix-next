@@ -4395,8 +4395,8 @@ window.__ModuleLoader__.load({
       {
         type: 'diagnostics.reconcile',
         label: '对账在途投递',
-        desc: '结算终态投递并重新排队过期租约；不直接提示会话。',
-        confirm: '确认对账在途投递？将结算终态投递并重新排队过期租约；不会重复投递。',
+        desc: '结算终态投递、重新排队过期租约，并向 DSH 会话历史核对投递回执。',
+        confirm: '确认对账在途投递？将结算终态投递、重新排队过期租约，并核对 DSH 会话回执；找到已接受消息时会补记投递事件，不重复提示会话。',
       },
       {
         type: 'diagnostics.rebuild',
@@ -4453,6 +4453,8 @@ window.__ModuleLoader__.load({
         if (result?.requeued) parts.push('重新排队 ' + result.requeued)
         if (result?.done) parts.push('标记完成 ' + result.done)
         if (result?.failed) parts.push('标记失败 ' + result.failed)
+        if (result?.receiptChecked) parts.push('核对会话回执 ' + result.receiptChecked + ' 项')
+        if (result?.delivered) parts.push('补记投递 ' + result.delivered)
         return '投递对账完成：' + parts.join(' · ') + '。'
       }
       if (type === 'diagnostics.rebuild') {
@@ -4460,10 +4462,13 @@ window.__ModuleLoader__.load({
           + (result?.changed ? '，已纠正投影。' : '，投影一致。')
       }
       if (type === 'retention.refresh') {
+        const pruned = result?.prunedOperations ?? 0
         if (result?.compacted) {
-          return '保留策略已刷新：压缩 ' + (result?.droppedEvents ?? 0) + ' 条事件，保留 ' + (result?.retainedEvents ?? 0) + ' 条。'
+          return '保留策略已刷新：压缩 ' + (result?.droppedEvents ?? 0) + ' 条事件，保留 ' + (result?.retainedEvents ?? 0) + ' 条'
+            + (pruned ? '，裁剪 ' + pruned + ' 条操作回执。' : '。')
         }
-        return '保留策略已刷新：' + (result?.retainedEvents ?? 0) + ' 条事件均保留。'
+        return '保留策略已刷新：' + (result?.retainedEvents ?? 0) + ' 条事件均保留'
+          + (pruned ? '，裁剪 ' + pruned + ' 条操作回执。' : '。')
       }
       if (type === 'data.rollback') {
         return '迁移已回滚：数据恢复到 v' + (result?.toVersion ?? '?') + '，当前版本进入只读；请切换到上一版本插件后重启。'
@@ -4655,7 +4660,9 @@ window.__ModuleLoader__.load({
           h('p', { className: 'smn-diag-policy' },
             '保留策略：事件 ' + (retention.policy?.eventMaxAgeDays ?? 30) + ' 天 / ' + (retention.policy?.eventMaxEvents ?? 20000) + ' 条'
             + (retention.compactions ? ' · 已压缩 ' + (retention.compactedEvents ?? 0) + ' 条（' + retention.compactions + ' 次）' : '')
-            + (readModel.lastRebuiltAt ? ' · 读模型重建于 ' + formatDateTime(readModel.lastRebuiltAt) : '')))
+            + (retention.prunedOperations ? ' · 已裁剪操作回执 ' + retention.prunedOperations + ' 条' : '')
+            + (readModel.lastRebuiltAt ? ' · 读模型重建于 ' + formatDateTime(readModel.lastRebuiltAt) : '')
+            + (readModel.updatedAt ? ' · 读模型元数据更新于 ' + formatDateTime(readModel.updatedAt) : '')))
 
         const filter = h('div', { className: 'smn-diagnostics-filter' },
           h('label', { className: 'smn-session-field' },

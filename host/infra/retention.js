@@ -6,6 +6,11 @@ export const DEFAULT_RETENTION_POLICY = Object.freeze({
   eventMaxEvents: 20_000,
 })
 
+const PROTECTED_OPERATION_TYPES = new Set(['seat.create', 'seat.rotate'])
+export const DEFAULT_OPERATION_RETENTION = Object.freeze({
+  maxAgeDays: 30,
+  maxCount: 2000,
+})
 const DAY_MS = 86_400_000
 
 function isPlainObject(value) {
@@ -30,11 +35,102 @@ export function createEmptyRetentionSummary() {
   return {
     compactions: 0,
     compactedEvents: 0,
+    prunedOperations: 0,
     byType: {},
     lastCompactedAt: null,
+    lastPrunedAt: null,
     lastBaseSeq: 0,
     lastDroppedFromSeq: null,
     lastDroppedToSeq: null,
+  }
+}
+
+/**
+ * Keep readModel metadata aligned with the current baseline after the event
+ * layout changes. rebuiltAt/digest still describe the last explicit rebuild;
+ * updatedAt records when maintenance last refreshed the layout metadata.
+ */
+function refreshedReadModel(aggregate, at) {
+  const previous = isPlainObject(aggregate.readModel) ? aggregate.readModel : {}
+  return {
+    ...previous,
+    baseSeq: Number.isSafeInteger(aggregate.baseSeq) ? aggregate.baseSeq : 0,
+    eventsReplayed: Array.isArray(aggregate.events) ? aggregate.events.length : 0,
+    digest: snapshotDigest(aggregate.snapshot),
+    updatedAt: at,
+  }
+}
+
+/**
+ * Prune operation receipts older than a separate idempotency window or beyond
+ * a bounded receipt count. Event compaction alone never removes a receipt:
+ * clients may replay a recent command after its events were compacted.
+ * Session creation/rotation receipts stay protected because replaying an old
+ * operationId there would create a new DSH session.
+ */
+export function pruneOperationReceipts(aggregate, {
+  now,
+  preserveOperationIds = [],
+  maxAgeDays = DEFAULT_OPERATION_RETENTION.maxAgeDays,
+  maxCount = DEFAULT_OPERATION_RETENTION.maxCount,
+} = {}) {
+  const nowIso = typeof now === 'string' && !Number.isNaN(Date.parse(now)) ? now : new Date().toISOString()
+  const nowMs = Date.parse(nowIso)
+  const operations = Array.isArray(aggregate.operations) ? aggregate.operations : []
+  const preserve = preserveOperationIds instanceof Set ? preserveOperationIds : new Set(preserveOperationIds ?? [])
+  const ageCutoff = maxAgeDays > 0 && Number.isFinite(nowMs) ? nowMs - maxAgeDays * DAY_MS : null
+  const protectedOps = []
+  const surviving = []
+  const expired = []
+  for (const operation of operations) {
+    const protectedType = PROTECTED_OPERATION_TYPES.has(operation?.type)
+    const protectedId = preserve.has(operation?.operationId)
+    const atMs = Date.parse(operation?.at)
+    if (protectedType || protectedId) protectedOps.push(operation)
+    else if (ageCutoff !== null && Number.isFinite(atMs) && atMs < ageCutoff) expired.push(operation)
+    else surviving.push(operation)
+  }
+  // Count pruning removes the oldest unprotected receipts; protected receipts
+  // always stay, even if that keeps the total above maxCount.
+  const prunedIds = new Set(expired.map(operation => operation.operationId))
+  if (maxCount > 0) {
+    const excess = protectedOps.length + surviving.length - maxCount
+    if (excess > 0) {
+      const oldest = surviving
+        .slice()
+        .sort((left, right) => (
+          (Number.isSafeInteger(left?.commitSeq) ? left.commitSeq : 0)
+          - (Number.isSafeInteger(right?.commitSeq) ? right.commitSeq : 0)
+        ))
+      for (const operation of oldest.slice(0, excess)) prunedIds.add(operation.operationId)
+    }
+  }
+  if (prunedIds.size === 0) {
+    return {
+      changed: false,
+      aggregate,
+      prunedOperations: 0,
+      retainedOperations: operations.length,
+      prunedOperationIds: [],
+    }
+  }
+  const retained = operations.filter(operation => !prunedIds.has(operation.operationId))
+  const prunedCount = operations.length - retained.length
+  const next = structuredClone(aggregate)
+  next.operations = retained
+  const previous = isPlainObject(next.retentionSummary) ? next.retentionSummary : createEmptyRetentionSummary()
+  next.retentionSummary = {
+    ...previous,
+    prunedOperations: (Number.isSafeInteger(previous.prunedOperations) ? previous.prunedOperations : 0) + prunedCount,
+    lastPrunedAt: nowIso,
+  }
+  next.readModel = refreshedReadModel(next, nowIso)
+  return {
+    changed: true,
+    aggregate: next,
+    prunedOperations: prunedCount,
+    retainedOperations: retained.length,
+    prunedOperationIds: operations.filter(operation => prunedIds.has(operation.operationId)).map(operation => operation.operationId),
   }
 }
 
@@ -201,12 +297,15 @@ export function compactAggregate(aggregate, { now, trigger = 'auto', policyReten
   next.retentionSummary = {
     compactions: (Number.isSafeInteger(previous.compactions) ? previous.compactions : 0) + 1,
     compactedEvents: (Number.isSafeInteger(previous.compactedEvents) ? previous.compactedEvents : 0) + dropped.length,
+    prunedOperations: Number.isSafeInteger(previous.prunedOperations) ? previous.prunedOperations : 0,
     byType: addTypeCounts(previous.byType, byType),
     lastCompactedAt: nowIso,
+    lastPrunedAt: previous.lastPrunedAt ?? null,
     lastBaseSeq: baseSeq,
     lastDroppedFromSeq: dropped[0]?.seq ?? null,
     lastDroppedToSeq: dropped[dropped.length - 1]?.seq ?? null,
   }
+  next.readModel = refreshedReadModel(next, nowIso)
   return {
     compacted: true,
     aggregate: next,

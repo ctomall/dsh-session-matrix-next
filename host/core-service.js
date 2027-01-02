@@ -456,6 +456,143 @@ export class CoreService {
     }
   }
 
+  /**
+   * Apply age/count retention and operation-receipt pruning to an idle project.
+   * The commit-store queue serializes this with normal commits; nothing is
+   * written unless the aggregate actually changed. Background ticks never
+   * append events or change run/outbox state.
+   */
+  async runBackgroundRetention({ now } = {}) {
+    await this.requireOpen()
+    if (this.isReadOnly()) return { skipped: 'read_only', compacted: false, prunedOperations: 0 }
+    const at = typeof now === 'string' && !Number.isNaN(Date.parse(now)) ? now : this.clock()
+    return await this.store.compact({ now: at, trigger: 'background' })
+  }
+
+  async findDeliveryReceipt(sessionId, requestId) {
+    if (typeof this.sessions?.findPromptReceipt !== 'function') return null
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('findPromptReceipt timeout')), 5000)
+    timer.unref?.()
+    try {
+      return await this.sessions.findPromptReceipt({ sessionId, requestId, signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
+   * Owner "reconcile deliveries" first performs the local terminal/lease
+   * reconciliation, then verifies ambiguous dispatching effects against the
+   * DSH session history. A message found there is recorded through the normal
+   * idempotent run.delivered command before the outbox effect is marked done.
+   */
+  async reconcileDeliveries(command) {
+    const base = await this.actor.maintain({ ...command, payload: {} })
+    if (this.isReadOnly()) return base
+    const summary = {
+      receiptChecked: 0,
+      receiptsFound: 0,
+      delivered: 0,
+      receiptsUpdated: 0,
+      receiptErrors: 0,
+    }
+    const initial = this.actor.current()
+    const pendingEffects = (initial.outbox ?? []).filter(effect => (
+      effect?.kind === 'run.deliver'
+      && (effect.state === 'pending' || effect.state === 'inflight')
+    ))
+    for (const candidate of pendingEffects.slice(0, 20)) {
+      const aggregate = this.actor.current()
+      const effect = (aggregate.outbox ?? []).find(item => item.id === candidate.id)
+      if (effect === undefined || (effect.state !== 'pending' && effect.state !== 'inflight')) continue
+      const runId = effect.payload?.runId
+      const run = typeof runId === 'string' ? aggregate.snapshot?.runs?.[runId] : undefined
+      if (run === undefined || run.state !== 'dispatching') continue
+      const sessionId = effect.target?.sessionId ?? run.sessionId
+      if (typeof sessionId !== 'string' || sessionId.length === 0) continue
+      summary.receiptChecked += 1
+      let receipt = null
+      try {
+        receipt = await this.findDeliveryReceipt(sessionId, 'smn-deliver:' + effect.id)
+      } catch {
+        summary.receiptErrors += 1
+        continue
+      }
+      if (receipt === null || receipt === undefined) continue
+      summary.receiptsFound += 1
+      try {
+        // run.delivered derives an Outbox update that requires the effect to be
+        // inflight, so a locally requeued pending effect is claimed first.
+        const freshEffect = (this.actor.current().outbox ?? []).find(item => item.id === effect.id)
+        if (freshEffect?.state === 'pending') {
+          await this.updateOutbox([{ id: effect.id, state: 'inflight', leaseUntil: null, lastError: null }])
+          summary.receiptsUpdated += 1
+        }
+        await this.submitInternal({
+          type: 'run.delivered',
+          operationId: 'reconcile-delivery:' + effect.id,
+          payload: {
+            runId: run.id,
+            deliveryId: effect.id,
+            ...(typeof receipt.messageId === 'string' && receipt.messageId.length > 0
+              ? { messageId: receipt.messageId }
+              : {}),
+            ...(Number.isSafeInteger(receipt.seq) ? { receiptSeq: receipt.seq } : {}),
+          },
+        })
+        summary.delivered += 1
+      } catch (error) {
+        this.structuredLogger?.warn?.('maintenance', 'reconcile.delivery_event_failed', {
+          projectId: this.projectId,
+          effectId: effect.id,
+          runId: run.id,
+          code: error?.code ?? null,
+          reason: error?.message ?? String(error),
+        })
+        summary.receiptErrors += 1
+        continue
+      }
+      try {
+        const fresh = this.actor.current()
+        const current = (fresh.outbox ?? []).find(item => item.id === effect.id)
+        if (current !== undefined && (current.state === 'pending' || current.state === 'inflight')) {
+          if (current.state === 'pending') {
+            await this.updateOutbox([{ id: effect.id, state: 'inflight', leaseUntil: null, lastError: null }])
+            summary.receiptsUpdated += 1
+          }
+          await this.updateOutbox([{ id: effect.id, state: 'done', leaseUntil: null, lastError: null }])
+          summary.receiptsUpdated += 1
+        }
+      } catch (error) {
+        this.structuredLogger?.warn?.('maintenance', 'reconcile.effect_update_failed', {
+          projectId: this.projectId,
+          effectId: effect.id,
+          code: error?.code ?? null,
+          reason: error?.message ?? String(error),
+        })
+        summary.receiptErrors += 1
+      }
+    }
+    if (summary.receiptChecked > 0 || summary.receiptErrors > 0) {
+      this.structuredLogger?.info?.('maintenance', 'reconcile.receipts', {
+        projectId: this.projectId,
+        operationId: command.operationId,
+        correlationId: command.operationId,
+        receiptChecked: summary.receiptChecked,
+        receiptsFound: summary.receiptsFound,
+        delivered: summary.delivered,
+        receiptsUpdated: summary.receiptsUpdated,
+        receiptErrors: summary.receiptErrors,
+      })
+    }
+    return {
+      ...base,
+      ...summary,
+      updated: (Number.isSafeInteger(base.updated) ? base.updated : 0) + summary.receiptsUpdated,
+    }
+  }
+
   async submitCommand(command) {
     await this.requireOpen()
     if (command === null || typeof command !== 'object' || Array.isArray(command)) {
@@ -478,6 +615,14 @@ export class CoreService {
         if (Object.keys(command.payload).length > 0) {
           throw new CommandError('invalid_command', '维护命令不接受 payload 字段。')
         }
+      }
+      if (command.type === 'diagnostics.reconcile') {
+        return await this.reconcileDeliveries({
+          type: command.type,
+          operationId: command.operationId,
+          expectedRevision: command.expectedRevision,
+          payload: {},
+        })
       }
       return this.actor.maintain({
         type: command.type,

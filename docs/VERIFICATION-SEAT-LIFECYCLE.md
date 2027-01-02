@@ -66,7 +66,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - 解绑要求没有活动 Run 且没有未完成工作项引用该席位；在途 Run 不迁移、不重投。解绑不归档原会话，只注销活动绑定与矩阵工具。
 - 归档不可用或失败时不会静默丢弃孤儿登记：日志保留并标记 `cleanupFailedAt`，重试时机为重启或复用同一 `operationId`；不提供独立的后台清理定时器。
 - `seat.create`/`seat.rotate` 的幂等预检依赖已提交操作的参数指纹与创建日志；极端并发下若同一 `operationId` 被同时提交为不同载荷，由 Actor 的 `operation_conflict` 拒绝，已创建但未绑定的会话会被归档。
-- 当前聚合不裁剪已提交 operation 回执；幂等预检直接依赖这些回执。后续实现操作回执裁剪时，需要为 `seat.create`/`seat.rotate` 保留足够的幂等窗口，否则极旧的同 `operationId` 重放可能重新创建会话。
+- M0–任务 11 的聚合不裁剪已提交 operation 回执；幂等预检直接依赖这些回执。任务 12 已实现回执裁剪（默认 30 天 / 2000 条窗口），并始终保留 `seat.create`/`seat.rotate` 回执以防极旧 `operationId` 重放再次创建会话；见 [VERIFICATION-RETENTION-MAINTENANCE.md](VERIFICATION-RETENTION-MAINTENANCE.md)。
 - 已解绑席位保留在聚合中，历史运行和 UI 仍可解析其标签；团队页不提供已解绑席位的历史列表，审计可通过事件时间线、诊断与会话列表查看。
 - 未创建新 Release；`package.json` 版本仍为 `0.1.1`，最新公开 Release 为 v0.1.1，生产 profile 未改动且仍安装旧版。
 

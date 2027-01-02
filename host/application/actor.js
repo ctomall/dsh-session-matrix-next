@@ -529,6 +529,7 @@ function maintenanceLogSummary(type, result) {
       droppedEvents: result.droppedEvents ?? null,
       retainedEvents: result.retainedEvents ?? null,
       baseSeq: result.baseSeq ?? null,
+      prunedOperations: result.prunedOperations ?? null,
     }
   }
   if (type === 'diagnostics.reconcile') {

@@ -1,6 +1,6 @@
 # M1-8 脚本化模型端到端与崩溃恢复验证记录
 
-验证时间：2027-01-02（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-02T03:45:17Z`。<br>
+验证时间：2027-01-02（Asia/Shanghai，UTC+8）；证据生成于 `2027-01-02T04:01:44Z`。<br>
 DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 验证范围：隔离 profile 的真实 DSH + 本地脚本化模型，目标→计划→执行→评审→完成；在投递前、投递中（DSH 接受 prompt 前与接受后、回执写回前）、投递后与汇报前用真实 `SIGKILL` 杀掉 DSH，验证重启后的自动恢复、无重复与无丢失；并新增 `coordinator-plan` 场景验证目标自动启动计划 Run、协调者通过 `matrix_plan` 提交计划并创建工作项；后续补齐目标又新增 `seat-lifecycle`、`orphan-cleanup`、`sla-escalation` 与 `session-policy` 场景，验证席位创建/解绑时的矩阵工具生命周期、启动时孤儿会话归档、活动会话首次催办后的二次检查与 owner 升级路径，以及自动新增真实会话、标题/预设、显式阶段轮换与标题失败归档清理；P1 任务 7、任务 8 与任务 9 只做回归，不新增 M1-8 场景。
 
@@ -18,7 +18,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 
 ## 自动化与端到端结果
 
-- `pnpm test`：**233 项通过**，0 失败。
+- `pnpm test`：**238 项通过**，0 失败。
 - `pnpm run check`：通过（含 `tests-e2e/m1-8/run.mjs`、`model-server.mjs` 与探针的 `node --check`）。
 - `node tests-e2e/m1-8/run.mjs`：**10 个场景全部通过，共 180 项断言**；退出码 0。证据见 [m1-8-evidence.json](../tests-e2e/m1-8/evidence/m1-8-evidence.json)，运行说明见 [tests-e2e/m1-8/README.md](../tests-e2e/m1-8/README.md)。
 - 本轮（P1 任务 6，会话策略补齐）在改动后运行 M1-8，新增 `session-policy` 5 项，完整结果为 10 个场景 180 项；该轮 `pnpm test` 为 221 项通过。
@@ -27,6 +27,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 - 本轮（P1 任务 9，工作项详情与目标流程体验）在改动后再次复跑 M1-8，未新增场景，结果仍为 10 个场景 180 项、0 失败；证据生成于 `2027-01-02T02:56:04Z`；当前 `pnpm test` 为 226 项通过。
 - 本轮（P1 任务 10，约束能力补齐）在改动后再次复跑 M1-8，未新增场景，结果仍为 10 个场景 180 项、0 失败；证据生成于 `2027-01-02T03:14:11Z`；当前 `pnpm test` 为 233 项通过。任务类型自动推断、`paths`/`actions` 进工作单与 `docRef` 校验不改变真实模型闭环与崩溃恢复断言。
 - 本轮（P1 任务 11，移动端与会话内视图）在改动后再次复跑 M1-8，未新增场景，结果仍为 10 个场景 180 项、0 失败；证据生成于 `2027-01-02T03:45:17Z`；当前 `pnpm test` 为 233 项通过。本轮只改 `client.js`（移动端详情抽屉与会话工作视图自动刷新）与原型脚本，不改变真实模型闭环与崩溃恢复断言。
+- 本轮（P2 任务 12，保留与维护）在改动后再次复跑 M1-8，未新增场景，结果仍为 10 个场景 180 项、0 失败；证据生成于 `2027-01-02T04:01:44Z`；当前 `pnpm test` 为 238 项通过。本轮只改后端保留/维护与诊断页维护文案（后台保留 worker、操作回执裁剪、`diagnostics.reconcile` 查询 DSH 会话回执、`readModel` 元数据），不改变真实模型闭环与崩溃恢复断言。
 - 每个场景的断言覆盖：工作项完成与评审轮次、执行/评审 Run 数量与状态、报告与结论、投递效果状态与重试次数、DSH 会话历史中每条投递的 `user/message` / `agent/inbox/spliced` 计数、每个 Run 的矩阵工具调用、项目事件日志中的 `run.delivered` / `run.reported` / `review.completed` 计数、open 异常、会话完成后的空闲状态、脚本化模型是否收到每个 Run 的工作单，以及 `session-auto-resume` 的续跑次数变化。`seat-lifecycle` 与 `orphan-cleanup` 分别断言矩阵工具安装/注销、会话跨项目绑定与归档、创建日志清理和已解绑席位记录保留；`sla-escalation` 断言首次催办、持久二次检查、owner 升级、无重复投递与继续/取消决定；`session-policy` 断言策略预设名单、真实会话标题与预设、自动新增席位、显式阶段轮换与失败归档清理。
 
 ### 场景结果总览
@@ -156,7 +157,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。<br>
 ## 自动化与本地检查
 
 ```text
-pnpm test                    # 233 项通过，0 失败
+pnpm test                    # 238 项通过，0 失败
 pnpm run check               # 通过（含 e2e 脚本语法检查）
 node tests-e2e/m1-8/run.mjs  # 10 个场景全部通过，180 项断言
 git diff --check             # 通过
@@ -188,3 +189,4 @@ git diff --check             # 通过
 - [SLA 二次升级验证记录](VERIFICATION-SLA-ESCALATION.md)
 - [约束能力补齐验证记录](VERIFICATION-CONSTRAINTS.md)
 - [移动端与会话内视图验证记录](VERIFICATION-MOBILE-SESSION.md)
+- [保留与维护验证记录](VERIFICATION-RETENTION-MAINTENANCE.md)
