@@ -970,7 +970,8 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-      .smn-root { --smn-ease: cubic-bezier(0.22, 1, 0.36, 1); --smn-duration-fast: 150ms; --smn-duration-med: 200ms; --smn-duration-tab: 220ms; --smn-duration-sheet: 240ms; --smn-duration-enter: 240ms; --smn-press-scale: 0.98; --smn-stagger: 30ms; box-sizing: border-box; width: 100%; max-width: 1160px; margin: 0 auto; padding: 24px 32px 48px; color: var(--dsw-alias-label-primary); font-family: inherit; background: var(--dsw-alias-bg-base); }
+      .smn-root { --smn-ease: cubic-bezier(0.22, 1, 0.36, 1); --smn-duration-fast: 150ms; --smn-duration-med: 200ms; --smn-duration-tab: 220ms; --smn-duration-sheet: 240ms; --smn-duration-enter: 240ms; --smn-press-scale: 0.98; --smn-stagger: 30ms; box-sizing: border-box; width: 100%; max-width: none; margin: 0 auto; padding: 24px 32px 48px; color: var(--dsw-alias-label-primary); font-family: inherit; background: var(--dsw-alias-bg-base); }
+      .smn-root:not(.smn-session) { height: 100%; overflow-y: auto; overflow-x: hidden; }
       .smn-root *, .smn-root *::before, .smn-root *::after { box-sizing: border-box; }
       .smn-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
       .smn-head-copy { min-width: 0; flex: 1 1 420px; }
