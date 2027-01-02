@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-02T02:40:54.543Z",
+  "generatedAt": "2027-01-02T02:54:57.587Z",
   "config": {
     "projectId": "project_scale",
     "projectName": "容量压测项目",
@@ -18,22 +18,22 @@
     {
       "name": "夹具能在 20 秒内完成构建",
       "passed": true,
-      "detail": "4156"
+      "detail": "4124"
     },
     {
       "name": "从 80000 基线 + 20000 保留事件恢复项目",
       "passed": true,
-      "detail": "{\"recoveryMs\":766}"
+      "detail": "{\"recoveryMs\":824}"
     },
     {
       "name": "容量恢复时间目标 <= 10 秒",
       "passed": true,
-      "detail": "766"
+      "detail": "824"
     },
     {
       "name": "全量 bootstrap 载荷超过 200KB 且工作台有界视图低于 200KB",
       "passed": true,
-      "detail": "{\"fullBootstrapBytes\":1248605,\"viewBytes\":35355,\"viewSnapshotBytes\":33763,\"viewMs\":17,\"secondViewMs\":3}"
+      "detail": "{\"fullBootstrapBytes\":1248605,\"viewBytes\":35355,\"viewSnapshotBytes\":33763,\"viewMs\":16,\"secondViewMs\":3}"
     },
     {
       "name": "有界视图首页 50 项、第二页 50 项，聚焦页包含目标工作项",
@@ -48,7 +48,7 @@
     {
       "name": "恢复后的项目数据在内存目标量级（heap < 40MB）",
       "passed": true,
-      "detail": "{\"heapUsed\":19428504,\"rss\":156659712}"
+      "detail": "{\"heapUsed\":19428456,\"rss\":156618752}"
     },
     {
       "name": "崩溃注入 before-write 在存储写入边界被 SIGKILL",
@@ -68,7 +68,7 @@
     {
       "name": "before-write 恢复 + 重试耗时低于 10 秒",
       "passed": true,
-      "detail": "{\"openMs\":890,\"retryMs\":869}"
+      "detail": "{\"openMs\":880,\"retryMs\":883}"
     },
     {
       "name": "before-write 恢复后的投影摘要与其他崩溃点一致",
@@ -93,7 +93,7 @@
     {
       "name": "after-temp 恢复 + 重试耗时低于 10 秒",
       "passed": true,
-      "detail": "{\"openMs\":868,\"retryMs\":854}"
+      "detail": "{\"openMs\":909,\"retryMs\":877}"
     },
     {
       "name": "after-temp 恢复后的投影摘要与其他崩溃点一致",
@@ -118,7 +118,7 @@
     {
       "name": "after-rename 恢复 + 重试耗时低于 10 秒",
       "passed": true,
-      "detail": "{\"openMs\":904,\"retryMs\":1}"
+      "detail": "{\"openMs\":901,\"retryMs\":1}"
     },
     {
       "name": "after-rename 恢复后的投影摘要与其他崩溃点一致",
@@ -138,17 +138,17 @@
     {
       "name": "并发演练恢复耗时低于 10 秒",
       "passed": true,
-      "detail": "{\"concurrentOpenMs\":897,\"concurrentMs\":6625}"
+      "detail": "{\"concurrentOpenMs\":921,\"concurrentMs\":6744}"
     },
     {
       "name": "2000 工作项 / 100k 事件规模下从基线重放重建读模型",
       "passed": true,
-      "detail": "{\"rebuildMs\":887,\"changed\":false,\"baseSeq\":80000,\"eventsReplayed\":20000,\"digest\":\"sha256:e4da720afb6e529d054944986093699859db349ed4cd2215de57fb74d34a1e53\"}"
+      "detail": "{\"rebuildMs\":885,\"changed\":false,\"baseSeq\":80000,\"eventsReplayed\":20000,\"digest\":\"sha256:e4da720afb6e529d054944986093699859db349ed4cd2215de57fb74d34a1e53\"}"
     }
   ],
   "metrics": {
     "fixture": {
-      "buildMs": 4156,
+      "buildMs": 4124,
       "items": 2000,
       "events": 100000,
       "baseSeq": 80000,
@@ -167,9 +167,9 @@
       "fullBootstrapBytes": 1248605,
       "viewBytes": 35355,
       "viewSnapshotBytes": 33763,
-      "viewMs": 17,
+      "viewMs": 16,
       "secondViewMs": 3,
-      "recoveryMs": 766,
+      "recoveryMs": 824,
       "baseFileBytes": 6436216,
       "firstPage": {
         "view": "workbench",
@@ -243,10 +243,10 @@
     },
     "memory": {
       "scenario": "memory",
-      "openMs": 925,
-      "heapUsed": 19428504,
-      "heapTotal": 90689536,
-      "rss": 156659712,
+      "openMs": 897,
+      "heapUsed": 19428456,
+      "heapTotal": 90951680,
+      "rss": 156618752,
       "external": 2928186,
       "items": 2000,
       "retainedEvents": 20000,
@@ -258,8 +258,8 @@
         "marker": [
           "before-write"
         ],
-        "openMs": 890,
-        "retryMs": 869,
+        "openMs": 880,
+        "retryMs": 883,
         "result": {
           "operationId": "op_scale_crash",
           "revision": 100001,
@@ -313,8 +313,8 @@
         "marker": [
           "after-temp"
         ],
-        "openMs": 868,
-        "retryMs": 854,
+        "openMs": 909,
+        "retryMs": 877,
         "result": {
           "operationId": "op_scale_crash",
           "revision": 100001,
@@ -368,7 +368,7 @@
         "marker": [
           "after-rename"
         ],
-        "openMs": 904,
+        "openMs": 901,
         "retryMs": 1,
         "result": {
           "operationId": "op_scale_crash",
@@ -421,8 +421,8 @@
     ],
     "concurrency": {
       "workers": 8,
-      "openMs": 897,
-      "totalMs": 6625,
+      "openMs": 921,
+      "totalMs": 6744,
       "attempts": 36,
       "maxAttempts": 8,
       "results": [
@@ -511,7 +511,7 @@
       "snapshotDigest": "sha256:af147370903ccbb5eb70d14f035124e4928bcd55483ef1a8ee5c5c970b9438ee"
     },
     "readModel": {
-      "rebuildMs": 887,
+      "rebuildMs": 885,
       "changed": false,
       "baseSeq": 80000,
       "eventsReplayed": 20000,
@@ -519,7 +519,7 @@
     }
   },
   "error": null,
-  "finishedAt": "2027-01-02T02:41:19.921Z",
+  "finishedAt": "2027-01-02T02:55:23.260Z",
   "summary": {
     "total": 27,
     "passed": 27,

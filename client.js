@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useState } = React
+    const { useEffect, useState, useRef } = React
 
     const STATUS_LABEL = { todo: '待开始', doing: '进行中', done: '已完成' }
     const STATUS_NEXT = { todo: 'doing', doing: 'done', done: 'todo' }
@@ -45,6 +45,11 @@ window.__ModuleLoader__.load({
     const RUN_KIND = { execute: '执行', review: '评审', plan: '计划' }
     const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
     const ALL_PROJECTS_VALUE = '__all__'
+    const DEEP_LINK_PREFIX = '#smn-matrix?'
+    const FLOW_MIN_ZOOM = 0.6
+    const FLOW_MAX_ZOOM = 1.6
+    const FLOW_MIN_PAN = -1600
+    const FLOW_MAX_PAN = 1600
     const MOBILE_ACTIVE_STATES = new Set(['assigned', 'running', 'review', 'blocked', 'waiting_human'])
     const MOBILE_PENDING_STATES = new Set(['open', 'ready'])
     const MOBILE_FINISHED_STATES = new Set(['done', 'cancelled', 'superseded'])
@@ -99,6 +104,67 @@ window.__ModuleLoader__.load({
 
     function parseList(value) {
       return [...new Set(String(value ?? '').split(/[,，\n]+/).map(item => item.trim()).filter(Boolean))]
+    }
+
+    function normalizeFlowTransform(value = {}) {
+      const zoomRaw = Number(value?.zoom)
+      const zoom = Number.isFinite(zoomRaw)
+        ? Math.min(FLOW_MAX_ZOOM, Math.max(FLOW_MIN_ZOOM, Math.round(zoomRaw * 100) / 100))
+        : 1
+      const pan = raw => {
+        const number = Number(raw)
+        if (!Number.isFinite(number)) return 0
+        return Math.min(FLOW_MAX_PAN, Math.max(FLOW_MIN_PAN, Math.round(number)))
+      }
+      return { zoom, x: pan(value?.x), y: pan(value?.y) }
+    }
+
+    function readMatrixDeepLink() {
+      if (typeof window === 'undefined') return null
+      const hash = window.location.hash || ''
+      if (!hash.startsWith(DEEP_LINK_PREFIX)) return null
+      const params = new URLSearchParams(hash.slice(DEEP_LINK_PREFIX.length))
+      const tab = params.get('tab')
+      const project = params.get('project')
+      const objective = params.get('objective')
+      const view = params.get('view')
+      const item = params.get('item')
+      const selected = params.get('selected')
+      const hasTransform = params.has('zoom') || params.has('x') || params.has('y')
+      return {
+        tab: ['workbench', 'goals', 'team', 'settings'].includes(tab) ? tab : null,
+        project: typeof project === 'string' && project.length > 0 ? project : null,
+        objective: typeof objective === 'string' && objective.length > 0 ? objective : null,
+        view: view === 'tree' || view === 'flow' ? view : null,
+        item: typeof item === 'string' && item.length > 0 ? item : null,
+        selected: typeof selected === 'string' && selected.length > 0 ? selected : null,
+        transform: hasTransform
+          ? normalizeFlowTransform({
+              zoom: params.get('zoom'),
+              x: params.get('x'),
+              y: params.get('y'),
+            })
+          : null,
+      }
+    }
+
+    function matrixDeepLinkHash({ tab, project, scopeAll, objective, viewMode, transform, itemId, selectedItemId }) {
+      const params = new URLSearchParams()
+      if (tab) params.set('tab', tab)
+      if (tab === 'workbench' && scopeAll) params.set('project', ALL_PROJECTS_VALUE)
+      else if (project) params.set('project', project)
+      if (tab === 'goals') {
+        if (objective) params.set('objective', objective)
+        if (viewMode) params.set('view', viewMode)
+        const normalized = normalizeFlowTransform(transform)
+        if (normalized.zoom !== 1) params.set('zoom', String(normalized.zoom))
+        if (normalized.x !== 0) params.set('x', String(normalized.x))
+        if (normalized.y !== 0) params.set('y', String(normalized.y))
+        if (selectedItemId) params.set('selected', selectedItemId)
+      }
+      if (itemId) params.set('item', itemId)
+      const query = params.toString()
+      return query.length > 0 ? DEEP_LINK_PREFIX + query : ''
     }
 
     let roleRowSequence = 0
@@ -656,22 +722,32 @@ window.__ModuleLoader__.load({
 
     function v3FlowLayers(objective, items) {
       const gate = items.filter(item => item.requiresApproval || item.waitingOn?.kind === 'gate')
-      const rest = items.filter(item => !gate.includes(item))
-      const dependedOn = new Set()
-      for (const item of rest) {
-        for (const dependency of item.dependencies ?? []) dependedOn.add(dependency)
+      const gateIds = new Set(gate.map(item => item.id))
+      const rest = items.filter(item => !gateIds.has(item.id))
+      const restById = new Map(rest.map(item => [item.id, item]))
+      const depthById = new Map()
+      const visiting = new Set()
+      function depthOf(item) {
+        if (depthById.has(item.id)) return depthById.get(item.id)
+        if (visiting.has(item.id)) return 0
+        visiting.add(item.id)
+        const dependencies = (item.dependencies ?? [])
+          .filter(id => id !== item.id && restById.has(id))
+        const depth = dependencies.length === 0
+          ? 0
+          : 1 + Math.max(...dependencies.map(id => depthOf(restById.get(id))))
+        visiting.delete(item.id)
+        depthById.set(item.id, depth)
+        return depth
       }
-      const foundation = rest.filter(item => dependedOn.has(item.id))
-      let parallel = rest.filter(item => !dependedOn.has(item.id))
-      if (foundation.length === 0 && parallel.length === 0) parallel = []
+      for (const item of rest) depthOf(item)
+      const maxDepth = rest.reduce((max, item) => Math.max(max, depthById.get(item.id) ?? 0), 0)
       const layers = []
       let y = 112
-      if (foundation.length > 0) {
-        layers.push({ kind: 'foundation', items: foundation, y })
-        y += 104
-      }
-      if (parallel.length > 0) {
-        layers.push({ kind: 'parallel', items: parallel, y })
+      for (let depth = 0; depth <= maxDepth; depth += 1) {
+        const layerItems = rest.filter(item => (depthById.get(item.id) ?? 0) === depth)
+        if (layerItems.length === 0) continue
+        layers.push({ kind: depth === 0 ? 'foundation' : 'parallel', items: layerItems, y })
         y += 104
       }
       if (gate.length > 0) {
@@ -1386,12 +1462,24 @@ window.__ModuleLoader__.load({
       .smn-v3-member-name { display: block; font-size: 13px; line-height: 1.4; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
       .smn-v3-member-meta { display: block; margin-top: 2px; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
       .smn-v3-flow-card { position: relative; overflow: hidden; }
-      .smn-v3-flow { position: relative; min-height: 410px; margin-top: 8px; }
+      .smn-v3-flow-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .smn-v3-flow-controls { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+      .smn-v3-flow-controls .smn-btn { min-height: 30px; padding: 4px 8px; font-size: 12px; }
+      .smn-v3-flow-zoom { min-width: 44px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+      .smn-v3-flow-gesture { margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-flow-viewport { position: relative; margin-top: 8px; overflow: hidden; border-radius: 12px; cursor: grab; touch-action: none; user-select: none; }
+      .smn-v3-flow-viewport.is-dragging { cursor: grabbing; }
+      .smn-v3-flow { position: relative; min-height: 410px; margin-top: 0; }
       .smn-v3-flow-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
       .smn-v3-flow-node { position: absolute; display: flex; flex-direction: column; width: 224px; min-height: 64px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); text-align: left; font: inherit; cursor: pointer; transform: translateX(-50%); box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-bg-base) 65%, transparent); }
       .smn-v3-flow-node:hover { border-color: var(--dsw-alias-border-l3); }
       .smn-v3-flow-node[aria-pressed="true"] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 62%, transparent); }
       .smn-v3-flow-svg path { vector-effect: non-scaling-stroke; stroke-width: 1.25; }
+      .smn-v3-flow.has-focus .smn-v3-flow-node { opacity: .42; }
+      .smn-v3-flow.has-focus .smn-v3-flow-node.is-path { opacity: 1; }
+      .smn-v3-flow-node.is-focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 52%, transparent); }
+      .smn-v3-flow.has-focus .smn-v3-flow-svg path { opacity: .18; }
+      .smn-v3-flow.has-focus .smn-v3-flow-svg path.is-path { opacity: 1; stroke-width: 1.8; }
       .smn-v3-main .smn-wb-inbox { margin-top: 0; }
       .smn-v3-card .smn-wb-panel { padding: 0; border: 0; background: transparent; }
       .smn-v3-flow-node.tone-success { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, var(--dsw-alias-border-l2)); }
@@ -1433,6 +1521,9 @@ window.__ModuleLoader__.load({
       .smn-v3-tree-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-v3-tree-row:first-child { border-top: 0; }
       .smn-v3-tree-title { font-size: 13px; line-height: 1.45; font-weight: 500; }
+      .smn-v3-tree-title.smn-link { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+      .smn-v3-tree-title.smn-link:hover { text-decoration: underline; }
+      .smn-v3-tree-row.is-selected .smn-v3-tree-title { color: var(--dsw-alias-brand-primary); }
       .smn-v3-tree-meta { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-v3-tree-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
       .smn-v3-form-card { margin-top: 12px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-base); }
@@ -1503,6 +1594,12 @@ window.__ModuleLoader__.load({
       .smn-v3-item-deps-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
       .smn-v3-item-deps-head h4 { margin: 0; }
       .smn-v3-item-deps-empty { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-v3-decision-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .smn-v3-decision-row:first-of-type { border-top: 0; padding-top: 0; }
+      .smn-v3-decision-main { min-width: 0; flex: 1 1 280px; }
+      .smn-v3-decision-title { color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.4; font-weight: 600; }
+      .smn-v3-decision-meta { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+      .smn-v3-decision-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; width: 100%; }
       .smn-v3-deps-editor { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); }
       .smn-v3-deps-selected { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
       .smn-v3-deps-selected-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.45; }
@@ -1531,7 +1628,9 @@ window.__ModuleLoader__.load({
         .smn-v3-kpis .smn-v3-kpi:nth-child(n+5) { display: none; }
         .smn-v3-rail { display: none; }
         .smn-v3-card { padding: 14px; }
-        .smn-v3-flow { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+        .smn-v3-flow-viewport { margin-top: 8px; overflow: visible; cursor: default; touch-action: auto; user-select: auto; }
+        .smn-v3-flow-tools .smn-v3-flow-controls, .smn-v3-flow-gesture { display: none; }
+        .smn-v3-flow { min-height: 0; display: flex; flex-direction: column; gap: 12px; transform: none !important; }
         .smn-v3-flow-svg { display: none; }
         .smn-v3-flow-node { position: static; width: 100%; transform: none; box-shadow: none; }
         .smn-v3-flow-node-meta { display: flex; }
@@ -1988,7 +2087,20 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    function TargetFlow({ objective, items, seatsById, runsById, selectedItemId, onSelectItem }) {
+    function TargetFlow({
+      objective,
+      items,
+      seatsById,
+      runsById,
+      selectedItemId,
+      onSelectItem,
+      transform = { zoom: 1, x: 0, y: 0 },
+      onTransformChange,
+    }) {
+      const mobile = useMediaQuery('(max-width: 760px)')
+      const [hoverItemId, setHoverItemId] = useState(null)
+      const dragRef = useRef(null)
+      const [dragging, setDragging] = useState(false)
       const stats = v3TargetStats(items)
       const { layers, height } = v3FlowLayers(objective, items)
       const positioned = layers.map(layer => ({
@@ -2000,15 +2112,24 @@ window.__ModuleLoader__.load({
         })),
       }))
       const root = { x: 0.5, y: 8 }
+      const positionById = new Map(positioned.flatMap(layer => (
+        layer.positions.map(position => [position.item.id, position])
+      )))
       const edges = []
-      for (let index = 0; index < positioned.length; index += 1) {
-        const layer = positioned[index]
-        const parents = index === 0 ? null : positioned[index - 1].positions
-        if (parents === null) {
-          for (const child of layer.positions) edges.push({ from: root, to: child, tone: v3ToneForItem(child.item) })
-        } else {
-          for (const parent of parents) {
-            for (const child of layer.positions) edges.push({ from: parent, to: child, tone: v3ToneForItem(child.item) })
+      for (const layer of positioned) {
+        for (const position of layer.positions) {
+          // Layout is derived from the dependency graph: an item sits after
+          // its prerequisites. Gate items stay in the final layer; edges only
+          // connect real dependencies or the root for dependency-free items.
+          const dependencies = (position.item.dependencies ?? [])
+            .map(id => positionById.get(id))
+            .filter(dependency => dependency !== undefined && dependency.y <= position.y)
+          if (dependencies.length === 0) {
+            edges.push({ from: root, to: position, tone: v3ToneForItem(position.item) })
+          } else {
+            for (const dependency of dependencies) {
+              edges.push({ from: dependency, to: position, tone: v3ToneForItem(position.item) })
+            }
           }
         }
       }
@@ -2025,9 +2146,87 @@ window.__ModuleLoader__.load({
         const middle = (y1 + y2) / 2
         return 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + middle + ', ' + x2 + ' ' + middle + ', ' + x2 + ' ' + y2
       }
+      const currentTransform = mobile ? { zoom: 1, x: 0, y: 0 } : normalizeFlowTransform(transform)
+      const highlightId = hoverItemId !== null && positionById.has(hoverItemId)
+        ? hoverItemId
+        : (selectedItemId && positionById.has(selectedItemId) ? selectedItemId : null)
+      const pathIds = new Set()
+      const addDependencyPath = id => {
+        if (pathIds.has(id)) return
+        const position = positionById.get(id)
+        if (!position) return
+        pathIds.add(id)
+        for (const dependencyId of position.item.dependencies ?? []) {
+          const dependency = positionById.get(dependencyId)
+          if (dependency !== undefined && dependency.y <= position.y) addDependencyPath(dependencyId)
+        }
+      }
+      if (highlightId !== null) addDependencyPath(highlightId)
+      const hasFocus = highlightId !== null
+      const edgeIsPath = edge => (
+        edge.to !== undefined
+        && pathIds.has(edge.to.item.id)
+        && (edge.from === root || pathIds.has(edge.from.item.id))
+      )
+      function changeTransform(next) {
+        if (typeof onTransformChange === 'function') onTransformChange(normalizeFlowTransform(next))
+      }
+      function zoomBy(delta) {
+        changeTransform({
+          zoom: currentTransform.zoom + delta,
+          x: currentTransform.x,
+          y: currentTransform.y,
+        })
+      }
+      function resetTransform() {
+        changeTransform({ zoom: 1, x: 0, y: 0 })
+      }
+      function onPointerDown(event) {
+        if (mobile || event.button !== 0 || event.target?.closest?.('button, a, input, select, textarea')) return
+        dragRef.current = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originX: currentTransform.x,
+          originY: currentTransform.y,
+        }
+        setDragging(true)
+        if (typeof event.currentTarget.setPointerCapture === 'function') {
+          try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
+        }
+      }
+      function onPointerMove(event) {
+        const drag = dragRef.current
+        if (!drag || drag.pointerId !== event.pointerId) return
+        changeTransform({
+          zoom: currentTransform.zoom,
+          x: drag.originX + event.clientX - drag.startX,
+          y: drag.originY + event.clientY - drag.startY,
+        })
+      }
+      function onPointerEnd(event) {
+        const drag = dragRef.current
+        if (!drag || drag.pointerId !== event.pointerId) return
+        dragRef.current = null
+        setDragging(false)
+        if (typeof event.currentTarget.releasePointerCapture === 'function') {
+          try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
+        }
+      }
+      function nodeFocusProps(itemId) {
+        return {
+          onMouseEnter: () => setHoverItemId(itemId),
+          onMouseLeave: () => setHoverItemId(current => (current === itemId ? null : current)),
+          onFocus: () => setHoverItemId(itemId),
+          onBlur: () => setHoverItemId(current => (current === itemId ? null : current)),
+        }
+      }
       const rootNode = h('div', {
-        className: 'smn-v3-flow-node tone-' + (stats.done >= stats.total && stats.total > 0 ? 'success' : 'neutral'),
+        className: 'smn-v3-flow-node tone-'
+          + (stats.done >= stats.total && stats.total > 0 ? 'success' : 'neutral')
+          + (hasFocus ? ' is-path' : ''),
         style: { left: '50%', top: '8px' },
+        'data-flow-node-root': 'true',
       },
       h('div', { className: 'smn-v3-flow-node-head' },
         h('span', { className: 'smn-v3-flow-badge' }, '目'),
@@ -2041,14 +2240,19 @@ window.__ModuleLoader__.load({
         const item = position.item
         const state = workItemDisplayState(item)
         const tone = v3ToneForItem(item)
+        const classNames = ['smn-v3-flow-node', 'tone-' + tone]
+        if (hasFocus && pathIds.has(item.id)) classNames.push('is-path')
+        if (highlightId === item.id) classNames.push('is-focus')
         return h('button', {
           key: item.id,
           type: 'button',
-          className: 'smn-v3-flow-node tone-' + tone,
+          className: classNames.join(' '),
           style: { left: (position.x * 100) + '%', top: position.y + 'px' },
           'aria-pressed': selectedItemId === item.id ? 'true' : 'false',
           'aria-label': '查看工作项：' + item.title,
+          'data-flow-item-id': item.id,
           onClick: () => onSelectItem(item.id),
+          ...nodeFocusProps(item.id),
         },
         h('div', { className: 'smn-v3-flow-node-head' },
           h('span', { className: 'smn-v3-flow-badge' }, v3BadgeForItem(item)),
@@ -2060,14 +2264,63 @@ window.__ModuleLoader__.load({
         h(FlowSignal, { item }))
       }
       const totalLayers = positioned.flatMap(layer => layer.positions)
+      const zoomPercent = Math.round(currentTransform.zoom * 100)
+      const controls = !mobile
+        ? h('div', { className: 'smn-v3-flow-controls', role: 'group', 'aria-label': '流程画布缩放与平移' },
+            h('button', {
+              type: 'button',
+              className: 'smn-btn quiet',
+              disabled: currentTransform.zoom <= FLOW_MIN_ZOOM + 0.001,
+              'aria-label': '缩小流程',
+              onClick: () => zoomBy(-0.1),
+            }, '−'),
+            h('span', { className: 'smn-v3-flow-zoom', 'aria-live': 'polite' }, zoomPercent + '%'),
+            h('button', {
+              type: 'button',
+              className: 'smn-btn quiet',
+              disabled: currentTransform.zoom >= FLOW_MAX_ZOOM - 0.001,
+              'aria-label': '放大流程',
+              onClick: () => zoomBy(0.1),
+            }, '+'),
+            h('button', {
+              type: 'button',
+              className: 'smn-btn quiet',
+              disabled: currentTransform.zoom === 1 && currentTransform.x === 0 && currentTransform.y === 0,
+              'aria-label': '重置流程视图',
+              onClick: resetTransform,
+            }, '重置'))
+        : null
       return h('section', { className: 'smn-v3-card smn-v3-flow-card', 'aria-label': '目标流程' },
         h('div', { className: 'smn-v3-card-head' },
           h('div', { className: 'smn-v3-card-title' }, '任务流程'),
-          h('div', { className: 'smn-v3-card-hint' },
-            h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', background: 'var(--dsw-alias-brand-primary)' } }), '执行 ',
-            h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', marginLeft: '8px', background: 'var(--dsw-alias-state-warn-primary)' } }), '评审/协助 ',
-            h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', marginLeft: '8px', background: 'var(--dsw-alias-state-success-primary)' } }), '已完成')),
-        h('div', { className: 'smn-v3-flow', style: { minHeight: height + 'px' } },
+          h('div', { className: 'smn-v3-flow-tools' },
+            h('div', { className: 'smn-v3-card-hint' },
+              h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', background: 'var(--dsw-alias-brand-primary)' } }), '执行 ',
+              h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', marginLeft: '8px', background: 'var(--dsw-alias-state-warn-primary)' } }), '评审/协助 ',
+              h('span', { className: 'smn-v3-swatch', style: { display: 'inline-block', marginRight: '5px', marginLeft: '8px', background: 'var(--dsw-alias-state-success-primary)' } }), '已完成'),
+            controls)),
+        h('p', { className: 'smn-v3-flow-gesture' }, '拖动空白处平移画布；悬停或选中节点高亮其依赖路径。'),
+        h('div', {
+          className: 'smn-v3-flow-viewport' + (dragging ? ' is-dragging' : ''),
+          style: mobile ? undefined : { height: Math.max(240, height) + 'px' },
+          onPointerDown: mobile ? undefined : onPointerDown,
+          onPointerMove: mobile ? undefined : onPointerMove,
+          onPointerUp: mobile ? undefined : onPointerEnd,
+          onPointerCancel: mobile ? undefined : onPointerEnd,
+          'aria-label': '目标流程画布',
+          'data-flow-dragging': dragging ? 'true' : 'false',
+        },
+        h('div', {
+          className: 'smn-v3-flow' + (hasFocus ? ' has-focus' : ''),
+          style: mobile ? { minHeight: '0px' } : {
+            minHeight: height + 'px',
+            transform: 'translate(' + currentTransform.x + 'px, ' + currentTransform.y + 'px) scale(' + currentTransform.zoom + ')',
+            transformOrigin: '50% 0%',
+          },
+          'data-flow-zoom': String(currentTransform.zoom),
+          'data-flow-pan': currentTransform.x + ',' + currentTransform.y,
+          'data-flow-highlight': highlightId ?? '',
+        },
           h('svg', {
             className: 'smn-v3-flow-svg',
             viewBox: '0 0 100 ' + height,
@@ -2078,13 +2331,14 @@ window.__ModuleLoader__.load({
             d: pathFor(edge),
             stroke: strokeFor(edge.tone),
             fill: 'none',
+            className: edgeIsPath(edge) ? 'is-path' : undefined,
           }))),
           rootNode,
           totalLayers.map(nodeFor),
           totalLayers.length === 0
             ? h('p', { className: 'smn-v3-empty', style: { position: 'absolute', top: '104px', left: '0', right: '0', textAlign: 'center' } }, '这个目标还没有工作项。')
             : null),
-        h('div', { className: 'smn-v3-flow-next' }, nextActionTextForTarget(objective, items, 0)))
+        h('div', { className: 'smn-v3-flow-next' }, nextActionTextForTarget(objective, items, 0))))
     }
 
     function nextActionTextForTarget(objective, items, openCount) {
@@ -2174,10 +2428,14 @@ window.__ModuleLoader__.load({
       onOpenItem,
       selectedObjectiveId = '',
       onSelectObjective,
+      viewMode = 'flow',
+      onViewModeChange,
+      flowTransform,
+      onFlowTransformChange,
+      selectedItemId = null,
+      onSelectItem,
     }) {
       const selectedId = selectedObjectiveId
-      const [viewMode, setViewMode] = useState('flow')
-      const [selectedItemId, setSelectedItemId] = useState(null)
       const [memberSeatId, setMemberSeatId] = useState(null)
       const [showCreate, setShowCreate] = useState(false)
       const [title, setTitle] = useState('')
@@ -2232,8 +2490,11 @@ window.__ModuleLoader__.load({
       const projectRoles = roleOptions(project, seats, { executionOnly: true })
       const memberSeat = memberSeatId ? seatsById.get(memberSeatId) ?? null : null
       const selectItem = id => {
-        setSelectedItemId(id)
-        if (typeof onOpenItem === 'function') onOpenItem(id)
+        if (typeof onSelectItem === 'function') onSelectItem(id)
+        else if (typeof onOpenItem === 'function') onOpenItem(id)
+      }
+      const changeViewMode = next => {
+        if (typeof onViewModeChange === 'function') onViewModeChange(next)
       }
       const closeCreate = () => {
         setShowCreate(false)
@@ -2276,9 +2537,13 @@ window.__ModuleLoader__.load({
         const children = workItems.filter(child => child.parentId === item.id)
         const state = workItemDisplayState(item)
         return h('li', { key: item.id },
-          h('div', { className: 'smn-v3-tree-row' },
+          h('div', { className: 'smn-v3-tree-row' + (selectedItemId === item.id ? ' is-selected' : '') },
             h('div', { style: { minWidth: 0 } },
-              h('div', { className: 'smn-v3-tree-title' }, item.title),
+              h('button', {
+                type: 'button',
+                className: 'smn-v3-tree-title smn-link',
+                onClick: () => selectItem(item.id),
+              }, item.title),
               h('div', { className: 'smn-v3-tree-meta' },
                 [state.label, waitingOnRowText(item), item.assigneeSeatId ? '执行 ' + (seatsById.get(item.assigneeSeatId)?.label ?? item.assigneeSeatId) : '', item.reviewerSeatId ? '评审 ' + (seatsById.get(item.reviewerSeatId)?.label ?? item.reviewerSeatId) : '', (item.dependencies ?? []).length ? '依赖 ' + item.dependencies.length : ''].filter(Boolean).join(' · '))),
             h('span', { className: 'smn-v3-tree-state' }, state.label)),
@@ -2319,7 +2584,7 @@ window.__ModuleLoader__.load({
                     key: objective.id,
                     type: 'button',
                     className: 'smn-v3-goal-row',
-                    onClick: () => { if (typeof onSelectObjective === 'function') onSelectObjective(objective.id); setSelectedItemId(null); setMemberSeatId(null) },
+                    onClick: () => { if (typeof onSelectObjective === 'function') onSelectObjective(objective.id); setMemberSeatId(null) },
                   },
                   h('span', { className: 'smn-v3-goal-row-title' }, objective.title),
                   h('span', { className: 'smn-v3-goal-row-progress' }, v3TargetStatus(targetStats, targetPlan) + ' · ' + targetStats.done + ' / ' + targetStats.total),
@@ -2390,7 +2655,7 @@ window.__ModuleLoader__.load({
         noticeBlock,
         h('div', { className: 'smn-v3-target-head' },
           h('div', { style: { minWidth: 0 } },
-            h('button', { type: 'button', className: 'smn-btn quiet', style: { paddingLeft: 0 }, onClick: () => { if (typeof onSelectObjective === 'function') onSelectObjective(''); setSelectedItemId(null); setMemberSeatId(null) } }, '← 目标'),
+            h('button', { type: 'button', className: 'smn-btn quiet', style: { paddingLeft: 0 }, onClick: () => { if (typeof onSelectObjective === 'function') onSelectObjective(''); setMemberSeatId(null) } }, '← 目标'),
             h('h2', { className: 'smn-v3-target-title' }, selectedObjective.title),
             h('p', { className: 'smn-v3-target-meta' },
               (selectedObjective.brief ? selectedObjective.brief + ' · ' : '')
@@ -2436,10 +2701,19 @@ window.__ModuleLoader__.load({
               h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !workTitle.trim() || !workAcceptance.trim() }, '添加')))) : null,
         h('div', { className: 'smn-v3-target-head' },
           h('div', { className: 'smn-v3-card-actions' },
-            h('button', { type: 'button', className: 'smn-btn quiet', 'aria-pressed': viewMode === 'flow', onClick: () => setViewMode('flow') }, '流程'),
-            h('button', { type: 'button', className: 'smn-btn quiet', 'aria-pressed': viewMode === 'tree', onClick: () => setViewMode('tree') }, '任务树'))),
+            h('button', { type: 'button', className: 'smn-btn quiet', 'aria-pressed': viewMode === 'flow', onClick: () => changeViewMode('flow') }, '流程'),
+            h('button', { type: 'button', className: 'smn-btn quiet', 'aria-pressed': viewMode === 'tree', onClick: () => changeViewMode('tree') }, '任务树'))),
         viewMode === 'flow'
-          ? h(TargetFlow, { objective: selectedObjective, items: selectedItems, seatsById, runsById, selectedItemId, onSelectItem: selectItem })
+          ? h(TargetFlow, {
+              objective: selectedObjective,
+              items: selectedItems,
+              seatsById,
+              runsById,
+              selectedItemId,
+              onSelectItem: selectItem,
+              transform: flowTransform,
+              onTransformChange: onFlowTransformChange,
+            })
           : h('section', { className: 'smn-v3-card', 'aria-label': '任务树' },
               h('div', { className: 'smn-v3-card-head' },
                 h('div', { className: 'smn-v3-card-title' }, '任务树'),
@@ -2477,7 +2751,7 @@ window.__ModuleLoader__.load({
           runsById,
           openExceptions,
           onClose: () => setMemberSeatId(null),
-          onViewMode: setViewMode,
+          onViewMode: changeViewMode,
           onSelectItem: selectItem,
         }) : null)
     }
@@ -4644,14 +4918,28 @@ window.__ModuleLoader__.load({
         h('p', { className: 'smn-sheet-note' }, '审批、重试与取消等处理在“工作台”视图的异常收件箱完成。')))
     }
 
-    function WorkItemDetailPage({ itemId, core, activity, loading = false, error = '', notice = '', busy = false, onBack, onOpenItem, onUpdateDependencies }) {
+    function WorkItemDetailPage({
+      itemId,
+      core,
+      activity,
+      loading = false,
+      error = '',
+      notice = '',
+      busy = false,
+      onBack,
+      onOpenItem,
+      onUpdateDependencies,
+      onResolveException,
+    }) {
       const [editingDeps, setEditingDeps] = useState(false)
       const [depDraft, setDepDraft] = useState([])
       const [depPick, setDepPick] = useState('')
+      const [pendingDecision, setPendingDecision] = useState(null)
       useEffect(() => {
         setEditingDeps(false)
         setDepDraft([])
         setDepPick('')
+        setPendingDecision(null)
       }, [itemId])
       const snapshot = core?.snapshot ?? {}
       const item = snapshot.workItems?.[itemId] ?? null
@@ -4725,6 +5013,20 @@ window.__ModuleLoader__.load({
         const ok = await onUpdateDependencies(item.id, depDraft)
         if (ok) setEditingDeps(false)
       }
+      async function decide(exception, option) {
+        if (busy || typeof onResolveException !== 'function') return
+        if (option === 'reject' || option === 'cancel') {
+          setPendingDecision({ exceptionId: exception.id, option })
+          return
+        }
+        const ok = await onResolveException(exception, option)
+        if (ok !== false) setPendingDecision(null)
+      }
+      async function confirmDecision(exception, option) {
+        if (busy || typeof onResolveException !== 'function') return
+        const ok = await onResolveException(exception, option)
+        if (ok !== false) setPendingDecision(null)
+      }
       const metaRows = [
         ['目标', objective?.title ?? null],
         ['当前等待', waitingOnText(item)],
@@ -4752,12 +5054,60 @@ window.__ModuleLoader__.load({
               state.label))),
         error ? h('div', { className: 'smn-error', role: 'alert' }, error) : null,
         notice ? h('div', { className: 'smn-notice', role: 'status' }, notice) : null,
+        exceptions.length > 0
+          ? h('section', { className: 'smn-v3-card', 'aria-label': '待你决定', 'data-detail-decision': exceptions.length },
+              h('div', { className: 'smn-v3-card-head' },
+                h('div', {},
+                  h('h3', { className: 'smn-v3-section-title', style: { margin: 0, fontSize: '15px' } }, '待你决定'),
+                  h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } },
+                    '可直接在这里处理；提交后会刷新当前详情。拒绝与取消工作项需要再次确认。')),
+                h('span', { className: 'smn-v3-drawer-item-tag' }, exceptions.length + ' 项')),
+              exceptions.map(exception => {
+                const kind = EXCEPTION_KIND[exception.kind] ?? { label: exception.kind, hint: exception.reason }
+                const summary = exceptionSummary(exception, workItemsById, runsById)
+                const pendingOption = pendingDecision && pendingDecision.exceptionId === exception.id
+                  ? pendingDecision.option
+                  : null
+                return h('div', {
+                  key: exception.id,
+                  className: 'smn-v3-decision-row',
+                  'data-detail-exception': exception.kind,
+                },
+                h('div', { className: 'smn-v3-decision-main' },
+                  h('div', { className: 'smn-v3-decision-title' }, kind.label),
+                  h('p', { className: 'smn-v3-decision-meta' }, [summary, kind.hint && kind.hint !== summary ? kind.hint : null].filter(Boolean).join(' · '))),
+                h('div', { className: 'smn-v3-card-actions' },
+                  (exception.options ?? []).map(option => h('button', {
+                    key: option,
+                    type: 'button',
+                    className: 'smn-btn' + (option === 'cancel' ? ' quiet' : ''),
+                    disabled: busy || typeof onResolveException !== 'function',
+                    onClick: () => { void decide(exception, option) },
+                  }, EXCEPTION_OPTION[option] ?? option))),
+                pendingOption
+                  ? h('div', { className: 'smn-v3-decision-confirm', role: 'group', 'aria-label': '确认操作' },
+                      h('span', { className: 'smn-wb-hint' }, '确认' + (EXCEPTION_OPTION[pendingOption] ?? pendingOption) + '？'),
+                      h('button', {
+                        type: 'button',
+                        className: 'smn-btn',
+                        disabled: busy,
+                        onClick: () => { void confirmDecision(exception, pendingOption) },
+                      }, '确认' + (EXCEPTION_OPTION[pendingOption] ?? pendingOption)),
+                      h('button', {
+                        type: 'button',
+                        className: 'smn-btn quiet',
+                        disabled: busy,
+                        onClick: () => setPendingDecision(null),
+                      }, '返回'))
+                  : null)
+              }))
+          : null,
         h('section', { className: 'smn-v3-card' },
           h('div', { className: 'smn-v3-card-head' },
             h('div', {},
               h('h3', { className: 'smn-v3-section-title', style: { margin: 0, fontSize: '15px' } }, '状态与信息'),
               h('p', { className: 'smn-v3-card-hint', style: { margin: '4px 0 0' } },
-                '当前状态、席位、评审与异常集中在这里；决策仍在工作台收件箱完成。')),
+                '当前状态、席位、评审与异常集中在这里；有开放异常时可直接在下方决定。')),
             item.requiresApproval ? h('span', { className: 'smn-v3-drawer-item-tag' }, '门禁') : null),
           h('div', { className: 'smn-v3-meta-grid' }, metaRows.map(entry => h('div', { key: entry[0], className: 'smn-v3-meta-row' },
             h('span', { className: 'smn-v3-meta-label' }, entry[0]),
@@ -5774,6 +6124,12 @@ window.__ModuleLoader__.load({
       const [detailCore, setDetailCore] = useState(null)
       const [detailLoading, setDetailLoading] = useState(false)
       const [detailError, setDetailError] = useState('')
+      const [goalViewMode, setGoalViewMode] = useState('flow')
+      const [goalSelectedItemId, setGoalSelectedItemId] = useState(null)
+      const [goalFlowTransform, setGoalFlowTransform] = useState({ zoom: 1, x: 0, y: 0 })
+      const [deepLinkReady, setDeepLinkReady] = useState(false)
+      const deepLinkApplierRef = useRef(null)
+      const deepLinkSyncingRef = useRef(false)
 
       async function load() {
         setLoading(true)
@@ -5831,6 +6187,9 @@ window.__ModuleLoader__.load({
         setDetailError('')
         setDetailLoading(false)
         setGoalsObjectiveId('')
+        setGoalViewMode('flow')
+        setGoalSelectedItemId(null)
+        setGoalFlowTransform({ zoom: 1, x: 0, y: 0 })
         setGoalsLoading(true)
         setCoreError('')
         setCoreNotice('')
@@ -6049,6 +6408,62 @@ window.__ModuleLoader__.load({
         setDetailItemId(null)
         setDetailError('')
       }
+
+      function changeGoalObjective(nextId) {
+        setGoalsObjectiveId(nextId)
+        setGoalSelectedItemId(null)
+        setGoalFlowTransform({ zoom: 1, x: 0, y: 0 })
+      }
+
+      function selectGoalItem(id) {
+        if (!id) return
+        setGoalSelectedItemId(id)
+        void openItemDetail(id)
+      }
+
+      async function applyMatrixDeepLink(link, { initial = false } = {}) {
+        if (!link) return
+        deepLinkSyncingRef.current = true
+        try {
+          const nextTab = link.tab ?? 'workbench'
+          const linkProject = link.project === ALL_PROJECTS_VALUE && nextTab !== 'workbench'
+            ? null
+            : link.project
+          if (!initial && linkProject && linkProject !== ALL_PROJECTS_VALUE && linkProject !== activeProjectId) {
+            if (projects.some(project => project.id === linkProject)) await activateProject(linkProject)
+          }
+          setTab(nextTab)
+          if (nextTab === 'workbench' && link.project === ALL_PROJECTS_VALUE && !link.item) {
+            if (!scopeAll || tab !== 'workbench') {
+              setAllCore(null)
+              setAllLoading(true)
+            }
+            setScopeAll(true)
+            setAllError('')
+          } else {
+            setScopeAll(false)
+          }
+          setGoalCreateOpen(false)
+          setPendingException(null)
+          setGoalsObjectiveId(nextTab === 'goals' ? (link.objective ?? '') : '')
+          setGoalViewMode(link.view ?? 'flow')
+          setGoalFlowTransform(link.transform ?? { zoom: 1, x: 0, y: 0 })
+          setGoalSelectedItemId(
+            nextTab === 'goals' ? (link.selected ?? link.item ?? null) : null,
+          )
+          if (link.item) {
+            await openItemDetail(link.item)
+          } else {
+            setDetailItemId(null)
+            setDetailCore(null)
+            setDetailError('')
+            setDetailLoading(false)
+          }
+        } finally {
+          deepLinkSyncingRef.current = false
+        }
+      }
+      deepLinkApplierRef.current = applyMatrixDeepLink
 
       async function refreshCore() {
         const chosen = await loadProjects()
@@ -6305,7 +6720,10 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         async function initialize() {
           const pending = consumeWorkbenchRequest()
-          const chosen = await loadProjects({ preferId: pending?.projectId ?? null })
+          const deepLink = pending ? null : readMatrixDeepLink()
+          const preferId = pending?.projectId
+            ?? (deepLink?.project && deepLink.project !== ALL_PROJECTS_VALUE ? deepLink.project : null)
+          const chosen = await loadProjects({ preferId })
           if (chosen) {
             activeProjectId = chosen
             setProjectId(chosen)
@@ -6314,7 +6732,15 @@ window.__ModuleLoader__.load({
           void load()
           void loadSessions()
           void checkUpdate(false)
-          if (pending?.itemId) {
+          if (deepLink) {
+            deepLinkSyncingRef.current = true
+            try {
+              await applyMatrixDeepLink(deepLink, { initial: true })
+            } finally {
+              deepLinkSyncingRef.current = false
+            }
+            void loadCore()
+          } else if (pending?.itemId) {
             setScopeAll(false)
             setTab('workbench')
             setFocusWorkItemId(pending.itemId)
@@ -6330,9 +6756,55 @@ window.__ModuleLoader__.load({
             setScopeAll(true)
             void loadCore()
           }
+          setDeepLinkReady(true)
         }
         void initialize()
       }, [])
+
+      useEffect(() => {
+        if (!deepLinkReady || deepLinkSyncingRef.current) return undefined
+        const hash = matrixDeepLinkHash({
+          tab,
+          project: projectId,
+          scopeAll,
+          objective: goalsObjectiveId,
+          viewMode: goalViewMode,
+          transform: goalFlowTransform,
+          itemId: detailItemId,
+          selectedItemId: goalSelectedItemId,
+        })
+        if (window.location.hash === hash) return undefined
+        const timer = window.setTimeout(() => {
+          if (deepLinkSyncingRef.current) return
+          try {
+            const url = new URL(window.location.href)
+            url.hash = hash
+            window.history.replaceState(window.history.state, '', url.href)
+          } catch {}
+        }, 120)
+        return () => window.clearTimeout(timer)
+      }, [
+        deepLinkReady,
+        tab,
+        projectId,
+        scopeAll,
+        goalsObjectiveId,
+        goalViewMode,
+        goalFlowTransform,
+        detailItemId,
+        goalSelectedItemId,
+      ])
+
+      useEffect(() => {
+        if (typeof window === 'undefined' || !deepLinkReady) return undefined
+        const listener = () => {
+          const link = readMatrixDeepLink()
+          if (!link) return
+          void deepLinkApplierRef.current?.(link, { initial: false })
+        }
+        window.addEventListener('hashchange', listener)
+        return () => window.removeEventListener('hashchange', listener)
+      }, [deepLinkReady])
 
       useEffect(() => {
         if (tab !== 'goals' || !projectId) return
@@ -6581,8 +7053,13 @@ window.__ModuleLoader__.load({
             notice: coreNotice,
             busy: coreBusy || detailLoading,
             onBack: closeItemDetail,
-            onOpenItem: id => { if (id && id !== detailItemId) void openItemDetail(id) },
+            onOpenItem: id => {
+              if (!id || id === detailItemId) return
+              if (tab === 'goals') setGoalSelectedItemId(id)
+              void openItemDetail(id)
+            },
             onUpdateDependencies: updateWorkItemDependencies,
+            onResolveException: resolveException,
           })
         : null
       return h('div', { className: 'smn-root' },
@@ -6769,9 +7246,15 @@ window.__ModuleLoader__.load({
                 createOpen: goalCreateOpen,
                 onCreateOpenChange: setGoalCreateOpen,
                 onGoTeam: () => setTab('team'),
-                onOpenItem: openItemDetail,
+                onOpenItem: id => { setGoalSelectedItemId(id); void openItemDetail(id) },
                 selectedObjectiveId: goalsObjectiveId,
-                onSelectObjective: setGoalsObjectiveId,
+                onSelectObjective: changeGoalObjective,
+                viewMode: goalViewMode,
+                onViewModeChange: setGoalViewMode,
+                flowTransform: goalFlowTransform,
+                onFlowTransformChange: setGoalFlowTransform,
+                selectedItemId: goalSelectedItemId,
+                onSelectItem: selectGoalItem,
               }), legacyPanel))
             : tab === 'team'
               ? h('div', { id: 'smn-panel-team', role: 'tabpanel', 'aria-labelledby': 'smn-tab-team' },

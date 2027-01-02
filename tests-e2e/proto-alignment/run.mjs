@@ -281,6 +281,14 @@ async function openPluginPage(page, token) {
   await dismissDialogs(page)
 }
 
+async function openPluginPanel(page) {
+  await page.waitForTimeout(2500)
+  await dismissDialogs(page)
+  const pluginButton = page.getByRole('button', { name: '会话矩阵 Next', exact: true })
+  await pluginButton.waitFor({ state: 'visible', timeout: 30000 })
+  await pluginButton.click()
+}
+
 async function screenshot(page, name) {
   await page.screenshot({ path: join(shotDir, name), fullPage: true })
   evidence.screenshots.push(name)
@@ -919,6 +927,27 @@ async function main() {
       && await page.locator('.smn-inbox-drawer').getByText(secondProject.itemTitle, { exact: false }).count() >= 1, { projectId: secondProject.projectId })
     await screenshot(page, 'proto-all-projects-processing.png')
     await page.locator('.smn-inbox-drawer .smn-v3-drawer-head button').click()
+    await page.waitForSelector('.smn-inbox-drawer', { state: 'detached', timeout: 30000 })
+    const secondWorkTitle = page.locator('.smn-wb-item-title').filter({ hasText: secondProject.itemTitle }).first()
+    await secondWorkTitle.waitFor({ state: 'visible', timeout: 30000 })
+    await secondWorkTitle.click()
+    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+    await page.waitForSelector('[data-detail-decision]', { timeout: 30000 })
+    check('工作项详情直接展示开放异常与决策动作', await page.locator('[data-detail-decision] .smn-v3-decision-row').count() >= 1
+      && await page.locator('[data-detail-decision]').getByRole('button', { name: '批准', exact: true }).count() === 1
+      && await page.locator('[data-detail-decision]').getByRole('button', { name: '拒绝', exact: true }).count() === 1)
+    await screenshot(page, 'proto-item-decision-desktop.png')
+    await page.locator('[data-detail-decision]').getByRole('button', { name: '拒绝', exact: true }).click()
+    await page.locator('[data-detail-decision]').getByRole('button', { name: '确认拒绝', exact: true }).click()
+    await page.waitForFunction(() => (
+      document.querySelector('[data-detail-exception="gate_rejected"]')
+      && document.querySelector('.smn-v3-item-page .smn-notice')?.textContent?.includes('已处理：人工门禁 → 拒绝')
+    ), null, { timeout: 30000 })
+    check('详情页拒绝决策二次确认后刷新状态', await page.locator('.smn-v3-item-page .smn-notice').getByText('已处理：人工门禁 → 拒绝', { exact: false }).count() >= 1
+      && await page.locator('[data-detail-decision] [data-detail-exception="gate_rejected"]').getByRole('button', { name: '重试', exact: true }).count() === 1
+      && await page.locator('[data-detail-decision] [data-detail-exception="gate_rejected"]').getByRole('button', { name: '取消工作项', exact: true }).count() === 1)
+    await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
+    await page.waitForSelector('.smn-v3-work-tabs', { timeout: 30000 })
     await projectSelect.selectOption(seeded.defaultProjectId)
     await page.waitForFunction(expected => document.querySelector('#smn-project-select')?.value === expected, seeded.defaultProjectId, { timeout: 30000 })
     await page.waitForSelector('.smn-v3-work-tabs', { timeout: 30000 })
@@ -933,16 +962,88 @@ async function main() {
       && await page.locator('.smn-v3-stat').count() === 6
       && await page.locator('.smn-v3-member-card').count() >= 3, { flowNodes })
     await screenshot(page, 'proto-target-flow-desktop.png')
-    await page.locator('.smn-v3-flow-node[aria-label^="查看工作项"]').first().click()
-    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
-    check('目标流程节点打开独立工作项详情页', await page.locator('.smn-v3-item-page .smn-v3-meta-grid').count() === 1)
-    await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
-    await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+    check('目标流程提供缩放、重置与拖拽平移提示', await page.locator('.smn-v3-flow-controls button').count() === 3
+      && await page.locator('.smn-v3-flow-viewport').count() === 1
+      && await page.locator('.smn-v3-flow-viewport').getAttribute('aria-label') === '目标流程画布'
+      && (await page.locator('.smn-v3-flow-gesture').innerText()).includes('拖动空白处平移画布'))
+    const gateNode = page.locator('.smn-v3-flow-node').filter({ hasText: '发布到生产' }).first()
+    await gateNode.hover()
+    await page.waitForFunction(() => (
+      document.querySelector('.smn-v3-flow')?.classList.contains('has-focus')
+      && document.querySelectorAll('.smn-v3-flow-node.is-path').length >= 4
+      && document.querySelectorAll('.smn-v3-flow-svg path.is-path').length >= 4
+    ), null, { timeout: 30000 })
+    const highlightNodes = await page.locator('.smn-v3-flow-node.is-path').count()
+    const highlightEdges = await page.locator('.smn-v3-flow-svg path.is-path').count()
+    check('节点悬停高亮其依赖路径', highlightNodes >= 4 && highlightEdges >= 4, { highlightNodes, highlightEdges })
+    await screenshot(page, 'proto-target-flow-highlight.png')
+    await page.mouse.move(5, 5)
+    await page.getByRole('button', { name: '放大流程', exact: true }).click()
+    await page.waitForFunction(() => document.querySelector('.smn-v3-flow')?.getAttribute('data-flow-zoom') === '1.1', null, { timeout: 30000 })
+    const viewportBox = await page.locator('.smn-v3-flow-viewport').boundingBox()
+    await page.mouse.move(viewportBox.x + 10, viewportBox.y + viewportBox.height - 10)
+    await page.mouse.down()
+    await page.mouse.move(viewportBox.x + 50, viewportBox.y + viewportBox.height - 30, { steps: 6 })
+    await page.mouse.up()
+    await page.waitForFunction(() => {
+      const pan = document.querySelector('.smn-v3-flow')?.getAttribute('data-flow-pan') ?? ''
+      return pan !== '0,0' && pan.length > 0
+    }, null, { timeout: 30000 })
+    const zoomedPan = await page.locator('.smn-v3-flow').evaluate(node => ({
+      zoom: node.getAttribute('data-flow-zoom'),
+      pan: node.getAttribute('data-flow-pan'),
+    }))
+    check('目标流程支持缩放与拖拽平移', zoomedPan.zoom === '1.1' && zoomedPan.pan !== '0,0', zoomedPan)
+
     await page.getByRole('button', { name: '任务树', exact: true }).click()
     await page.waitForSelector('.smn-v3-tree', { timeout: 30000 })
     check('目标页可切换到任务树视图', await page.locator('.smn-v3-tree-row').count() >= 2)
     await screenshot(page, 'proto-target-tree-desktop.png')
+    await page.locator('.smn-v3-tree-title.smn-link').first().click()
+    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+    await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
+    await page.waitForSelector('.smn-v3-tree', { timeout: 30000 })
+    check('从任务树打开详情返回后保留任务树视图', await page.locator('.smn-v3-tree-row').count() >= 2)
     await page.getByRole('button', { name: '流程', exact: true }).click()
+    await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+    const restoredPan = await page.locator('.smn-v3-flow').evaluate(node => ({
+      zoom: node.getAttribute('data-flow-zoom'),
+      pan: node.getAttribute('data-flow-pan'),
+    }))
+    check('详情返回后保留流程缩放与平移状态', restoredPan.zoom === zoomedPan.zoom && restoredPan.pan === zoomedPan.pan, { zoomedPan, restoredPan })
+
+    await page.locator('.smn-v3-flow-node[aria-label^="查看工作项"]').first().click()
+    await page.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+    check('目标流程节点打开独立工作项详情页', await page.locator('.smn-v3-item-page .smn-v3-meta-grid').count() === 1)
+    await page.waitForFunction(() => window.location.hash.startsWith('#smn-matrix?') && window.location.hash.includes('item='), null, { timeout: 30000 })
+    const detailHash = await page.evaluate(() => window.location.hash)
+    const linkedItemId = await page.locator('.smn-v3-item-page').getAttribute('data-work-item-id')
+    const detailParams = new URLSearchParams(detailHash.slice('#smn-matrix?'.length))
+    check('工作项详情写入可分享深链', detailParams.get('tab') === 'goals'
+      && detailParams.get('project') === seeded.defaultProjectId
+      && detailParams.get('objective') === seeded.objectiveId
+      && detailParams.get('view') === 'flow'
+      && detailParams.get('item') === linkedItemId, { detailHash, linkedItemId })
+    const deepContext = await browser.newContext({
+      viewport: { width: 1440, height: 1000 },
+      storageState: await page.context().storageState(),
+    })
+    const deepPage = await deepContext.newPage()
+    try {
+      await deepPage.goto(page.url(), { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await openPluginPanel(deepPage)
+      await deepPage.waitForSelector('.smn-v3-item-page', { timeout: 30000 })
+      const restoredItemId = await deepPage.locator('.smn-v3-item-page').getAttribute('data-work-item-id')
+      await screenshot(deepPage, 'proto-item-deep-link.png')
+      await deepPage.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
+      await deepPage.waitForSelector('.smn-v3-flow', { timeout: 30000 })
+      check('新页面通过深链恢复详情并在返回后回到目标流程', restoredItemId === linkedItemId
+        && await deepPage.locator('.smn-v3-target-title').innerText() === 'ERP-12 发布验收'
+        && await deepPage.locator('.smn-v3-flow-node').count() >= 3, { restoredItemId, linkedItemId })
+    } finally {
+      await deepContext.close()
+    }
+    await page.locator('.smn-v3-item-page').getByRole('button', { name: '返回上一页', exact: true }).click()
     await page.waitForSelector('.smn-v3-flow', { timeout: 30000 })
     const memberCards = page.locator('.smn-v3-member-card')
     if (await memberCards.count() > 0) {
