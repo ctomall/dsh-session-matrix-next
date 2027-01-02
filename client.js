@@ -1541,9 +1541,14 @@ window.__ModuleLoader__.load({
       .smn-policy-state { display: inline-flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; white-space: nowrap; }
       .smn-policy-state-enter { animation: smn-policy-state-in var(--smn-duration-med) var(--smn-ease) both; }
       .smn-policy-form { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+      .smn-policy-stack { display: flex; flex-direction: column; }
+      .smn-policy-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 16px 0; border-top: 1px solid var(--dsw-alias-border-l1); align-items: start; }
+      .smn-policy-row:first-child { padding-top: 0; border-top: 0; }
+      .smn-policy-row:last-child { padding-bottom: 0; }
+      .smn-policy-row-single { grid-template-columns: minmax(0, 1fr); }
       .smn-policy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
       .smn-policy-group { min-width: 0; margin: 0; padding: 0; border: 0; }
-      .smn-policy-legend { margin: 0; padding: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 1.4; }
+      .smn-policy-legend { margin: 0; padding: 0; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; line-height: 1.4; }
       .smn-policy-hint { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-policy-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
       .smn-policy-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -1554,27 +1559,48 @@ window.__ModuleLoader__.load({
       .smn-policy-gate-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
       .smn-policy-gate-label { flex: 0 0 48px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
       .smn-policy-checks { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+      .smn-policy-session-checks { margin-top: 12px; }
+      .smn-policy-note { margin-top: 12px; }
       .smn-policy-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.4; cursor: pointer; }
       .smn-policy-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-brand-primary); }
       .smn-policy-check input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .smn-policy-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
-      .smn-role-list { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; }
+      .smn-role-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
       .smn-role-catalog { margin-top: 16px; }
-      .smn-role-row { display: grid; grid-template-columns: minmax(120px, .7fr) minmax(0, 1.5fr) auto; gap: 10px; align-items: end; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
-      .smn-role-row:first-child { border-top: 0; padding-top: 0; }
-      .smn-role-row-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .smn-role-row { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
+      .smn-role-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+      .smn-role-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
       .smn-role-row-name strong { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; line-height: 1.4; }
+      .smn-role-row-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
       .smn-role-id-tag { padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.4; }
-      .smn-role-usage { grid-column: 1 / -1; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-role-usage { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+      .smn-role-usage-empty { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+      .smn-role-actions-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
       .smn-policy-save-hint { flex: 1 1 320px; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-budget { margin-top: 16px; }
       .smn-budget-alert { padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l1)); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 5%, var(--dsw-alias-bg-layer-1)); }
       .smn-budget-alert-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 1.5; }
       .smn-budget-alert-list { margin: 6px 0 0; padding: 0; list-style: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-budget-alert-list li + li { margin-top: 2px; }
-      .smn-budget-usage { display: flex; flex-direction: column; gap: 8px; }
-      .smn-budget-section-title { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 1.4; }
+      .smn-budget-usage { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
+      .smn-budget-usage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .smn-budget-section-title { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; line-height: 1.4; }
+      .smn-budget-usage-note { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+      .smn-budget-subsection { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .smn-budget-subtitle { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 1.4; }
       .smn-budget-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+      .smn-budget-project-list { gap: 0; }
+      .smn-budget-project-list .smn-budget-row:first-child { padding-top: 2px; border-top: 0; }
+      .smn-budget-table { display: flex; flex-direction: column; min-width: 0; }
+      .smn-budget-table-head, .smn-budget-seat-row { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)); align-items: baseline; gap: 12px; }
+      .smn-budget-table-head { padding: 8px 0; border-bottom: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
+      .smn-budget-table-head > span:not(:first-child) { text-align: right; }
+      .smn-budget-seat-row { padding: 8px 0; border-bottom: 1px solid var(--dsw-alias-border-l1); font-size: 12px; line-height: 1.5; }
+      .smn-budget-seat-row:last-child { border-bottom: 0; }
+      .smn-budget-seat-name { color: var(--dsw-alias-label-primary); font-weight: 500; overflow-wrap: anywhere; }
+      .smn-budget-seat-cell { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; min-width: 0; text-align: right; }
+      .smn-budget-cell-label { display: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+      .smn-budget-cell-value { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
       .smn-budget-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-budget-row > span:last-child { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
       .smn-budget-row strong { font-weight: 600; }
@@ -1777,6 +1803,7 @@ window.__ModuleLoader__.load({
       @media (max-width: 900px) {
         .smn-wb-grid { grid-template-columns: minmax(0, 1fr); }
         .smn-policy-grid { grid-template-columns: minmax(0, 1fr); }
+        .smn-policy-row { grid-template-columns: minmax(0, 1fr); }
         .smn-wb-flow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
         .smn-wb-objective-form, .smn-wb-item-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
         .smn-wb-objective-form .smn-btn, .smn-wb-item-form .smn-btn { grid-column: 1 / -1; justify-self: start; }
@@ -1819,8 +1846,16 @@ window.__ModuleLoader__.load({
         .smn-wb-inbox { padding: 16px; border-radius: 12px; }
         .smn-wb-inbox-actions { width: 100%; }
         .smn-policy-actions .smn-btn { width: 100%; }
-        .smn-role-row { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
-        .smn-role-row .smn-btn { width: 100%; }
+        .smn-budget-usage { gap: 12px; padding: 12px; }
+        .smn-budget-table-head { display: none; }
+        .smn-budget-seat-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 0; }
+        .smn-budget-seat-cell { justify-content: flex-start; text-align: left; }
+        .smn-budget-cell-label { display: inline; }
+        .smn-role-list { grid-template-columns: minmax(0, 1fr); }
+        .smn-role-row { padding: 12px; }
+        .smn-role-row-head { flex-wrap: wrap; }
+        .smn-role-row .smn-btn { width: auto; }
+        .smn-role-actions-buttons { width: 100%; }
         .smn-goal-head { flex-wrap: wrap; gap: 8px; }
         .smn-task { flex-wrap: wrap; gap: 8px; }
         .smn-task-title { flex-basis: calc(100% - 80px); }
@@ -4056,11 +4091,138 @@ window.__ModuleLoader__.load({
             h('span', { className: 'smn-policy-unit' }, unit)))
       }
 
+      const dispatchGroup = h('fieldset', { className: 'smn-policy-group' },
+        h('legend', { className: 'smn-policy-legend' }, '分派方式'),
+        h('p', { className: 'smn-policy-hint' }, '自动分派由引擎选席；手动由 owner 指定；领取模式由绑定席位通过 matrix_work 领取，超时释放。'),
+        h('div', { className: 'smn-policy-fields' },
+          h('label', { className: 'smn-policy-field' },
+            h('span', { className: 'smn-policy-label' }, '分派模式'),
+            h('select', {
+              className: 'smn-select',
+              value: form.assignmentMode,
+              disabled: busy,
+              'aria-label': '分派模式',
+              onChange: event => setField('assignmentMode', event.target.value),
+            },
+            h('option', { value: 'auto' }, '自动分派'),
+            h('option', { value: 'manual' }, '手动分派'),
+            h('option', { value: 'claim' }, '领取模式（claim）'))),
+          numberField('claimSec', '领取超时', 1, 86400, '秒')))
+
+      const gateGroup = h('fieldset', { className: 'smn-policy-group' },
+        h('legend', { className: 'smn-policy-legend' }, '审批门禁'),
+        h('p', { className: 'smn-policy-hint' }, '按风险级别设置执行前/完成后的 owner 批准；显式要求审批的工作项始终受控。'),
+        h('div', { className: 'smn-policy-gate-row' },
+          h('span', { className: 'smn-policy-gate-label' }, '执行前'),
+          h(RiskChecks, {
+            field: 'executionRisks',
+            group: '执行前',
+            selected: form.executionRisks,
+            busy,
+            onToggle: toggleRisk,
+          })),
+        h('div', { className: 'smn-policy-gate-row' },
+          h('span', { className: 'smn-policy-gate-label' }, '完成后'),
+          h(RiskChecks, {
+            field: 'completionRisks',
+            group: '完成后',
+            selected: form.completionRisks,
+            busy,
+            onToggle: toggleRisk,
+          })))
+
+      const retryGroup = h('fieldset', { className: 'smn-policy-group' },
+        h('legend', { className: 'smn-policy-legend' }, '重试与重派'),
+        h('p', { className: 'smn-policy-hint' }, '连续失败达到阈值后隔离席位并改派；隔离到期自动恢复。'),
+        h('div', { className: 'smn-policy-fields' },
+          numberField('maxAttempts', '最多重试次数', 0, 20, '次'),
+          numberField('backoffBaseSec', '首次退避', 1, 3600, '秒'),
+          numberField('backoffMaxSec', '最大退避', 1, 3600, '秒'),
+          numberField('quarantineAfter', '连续失败隔离阈值', 1, 20, '次'),
+          numberField('quarantineSec', '隔离时长', 1, 3600, '秒')))
+
+      const timeoutGroup = h('fieldset', { className: 'smn-policy-group' },
+        h('legend', { className: 'smn-policy-legend' }, '超时'),
+        h('p', { className: 'smn-policy-hint' }, '空闲且无汇报或结论时按超时处理；首次只催办一次，间隔后复查，仍活动则升级到收件箱。'),
+        h('div', { className: 'smn-policy-fields' },
+          numberField('executeSec', '执行超时', 1, 86400, '秒'),
+          numberField('reviewSec', '评审超时', 1, 86400, '秒'),
+          numberField('escalationSec', '催办后升级', 1, 86400, '秒')))
+
+      const reviewGroup = h('fieldset', { className: 'smn-policy-group' },
+        h('legend', { className: 'smn-policy-legend' }, '评审'),
+        h('p', { className: 'smn-policy-hint' }, '评审驳回达到轮次上限后进入异常收件箱。'),
+        h('div', { className: 'smn-policy-fields' },
+          numberField('maxCycles', '最多评审轮次', 1, 20, '次')))
+
+      const retentionGroup = h('fieldset', { className: 'smn-policy-group' },
+        h('legend', { className: 'smn-policy-legend' }, '事件保留'),
+        h('p', { className: 'smn-policy-hint' }, '超过保留期或数量上限时压缩为基线快照与摘要；0 表示关闭。'),
+        h('div', { className: 'smn-policy-fields' },
+          numberField('eventMaxAgeDays', '事件最长保留', 0, 3650, '天'),
+          numberField('eventMaxEvents', '事件数量上限', 0, 1000000, '条')))
+
+      const sessionGroup = h('fieldset', { className: 'smn-policy-group' },
+        h('legend', { className: 'smn-policy-legend' }, '会话与成员'),
+        h('p', { className: 'smn-policy-hint' }, '会话是上下文容器，席位是稳定身份；换会话不换成员。自动新增只在角色缺人时创建普通顶层会话。'),
+        h('div', { className: 'smn-policy-checks smn-policy-session-checks' },
+          h('label', { className: 'smn-policy-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: form.autoCreateSeats,
+              disabled: busy,
+              'aria-label': '允许自动新增成员席位',
+              onChange: event => setField('autoCreateSeats', event.target.checked),
+            }),
+            '允许自动新增成员席位'),
+          h('label', { className: 'smn-policy-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: form.allowReplacement,
+              disabled: busy,
+              'aria-label': '允许为已有席位创建替代会话',
+              onChange: event => setField('allowReplacement', event.target.checked),
+            }),
+            '允许为已有席位创建替代会话')),
+        h('div', { className: 'smn-policy-fields' },
+          h('label', { className: 'smn-policy-field' },
+            h('span', { className: 'smn-policy-label' }, '会话轮换'),
+            h('select', {
+              className: 'smn-select',
+              value: form.rotationMode,
+              disabled: busy,
+              'aria-label': '会话轮换策略',
+              onChange: event => setField('rotationMode', event.target.value),
+            },
+            h('option', { value: 'manual' }, '手动（换新会话继续）'),
+            h('option', { value: 'perWorkItem' }, '按工作项（推荐）'),
+            h('option', { value: 'perPhase' }, '按阶段（按显式阶段轮换）'))),
+          h('label', { className: 'smn-policy-field' },
+            h('span', { className: 'smn-policy-label' }, '新会话兜底预设'),
+            h('select', {
+              className: 'smn-select',
+              value: form.agentPreset,
+              disabled: busy,
+              'aria-label': '新会话 DSH 预设',
+              onChange: event => setField('agentPreset', event.target.value),
+            },
+            h('option', { value: '' }, 'DSH 默认预设'),
+            presets.map(preset => h('option', {
+              key: preset.id,
+              value: preset.id,
+              disabled: typeof preset.broken === 'string' && preset.broken.length > 0,
+            }, preset.name + (preset.isDefault ? '（默认）' : '') + (preset.broken ? '（不可用）' : ''))),
+            form.agentPreset && !presets.some(preset => preset.id === form.agentPreset)
+              ? h('option', { value: form.agentPreset }, form.agentPreset)
+              : null)),
+          numberField('sessionContextHighWater', '上下文高水位', 1, 100, '%')),
+        h('p', { className: 'smn-policy-hint smn-policy-note' }, '自动轮换仅在无活动 Run 的席位边界发生；上下文高水位在席位空闲后触发换新。新会话按角色同名预设 → 兜底预设 → DSH 默认选择；手动新建/换新不受“允许替代会话”限制。'))
+
       return h('section', { className: 'smn-wb-panel smn-policy', 'aria-label': '调度策略' },
         h('div', { className: 'smn-wb-panel-head' },
           h('div', { className: 'smn-policy-copy' },
             h('h3', { className: 'smn-wb-panel-title' }, '调度策略'),
-            h('p', { className: 'smn-muted' }, '控制自动推进的边界；策略与暂停状态重启后保留。')),
+            h('p', { className: 'smn-muted' }, '控制自动推进边界；策略与暂停状态重启后保留。')),
           h('div', { className: 'smn-policy-head-side' },
             h('span', {
               key: schedule,
@@ -4075,127 +4237,11 @@ window.__ModuleLoader__.load({
               onClick: () => { void toggleSchedule() },
             }, paused ? '恢复自动推进' : '暂停自动调度'))),
         h('form', { className: 'smn-policy-form', onSubmit: save },
-          h('div', { className: 'smn-policy-grid' },
-            h('fieldset', { className: 'smn-policy-group' },
-              h('legend', { className: 'smn-policy-legend' }, '分派方式'),
-              h('p', { className: 'smn-policy-hint' }, '自动分派由引擎选择席位；手动分派由 owner 在工作台指定；领取模式由绑定席位通过 matrix_work 领取就绪工作项，未开始执行的领取会在超时后释放。'),
-              h('div', { className: 'smn-policy-fields' },
-                h('label', { className: 'smn-policy-field' },
-                  h('span', { className: 'smn-policy-label' }, '分派模式'),
-                  h('select', {
-                    className: 'smn-select',
-                    value: form.assignmentMode,
-                    disabled: busy,
-                    'aria-label': '分派模式',
-                    onChange: event => setField('assignmentMode', event.target.value),
-                  },
-                  h('option', { value: 'auto' }, '自动分派'),
-                  h('option', { value: 'manual' }, '手动分派'),
-                  h('option', { value: 'claim' }, '领取模式（claim）'))),
-                numberField('claimSec', '领取超时', 1, 86400, '秒'))),
-            h('fieldset', { className: 'smn-policy-group' },
-              h('legend', { className: 'smn-policy-legend' }, '审批门禁'),
-              h('p', { className: 'smn-policy-hint' }, '按风险级别设置执行前或完成后的 owner 批准；显式要求审批的工作项始终受控。'),
-              h('div', { className: 'smn-policy-gate-row' },
-                h('span', { className: 'smn-policy-gate-label' }, '执行前'),
-                h(RiskChecks, {
-                  field: 'executionRisks',
-                  group: '执行前',
-                  selected: form.executionRisks,
-                  busy,
-                  onToggle: toggleRisk,
-                })),
-              h('div', { className: 'smn-policy-gate-row' },
-                h('span', { className: 'smn-policy-gate-label' }, '完成后'),
-                h(RiskChecks, {
-                  field: 'completionRisks',
-                  group: '完成后',
-                  selected: form.completionRisks,
-                  busy,
-                  onToggle: toggleRisk,
-                }))),
-            h('fieldset', { className: 'smn-policy-group' },
-              h('legend', { className: 'smn-policy-legend' }, '重试与重派'),
-              h('p', { className: 'smn-policy-hint' }, '连续失败达到阈值后隔离席位，后续工作项与重试改派到其它可用席位；隔离到期自动恢复。'),
-              h('div', { className: 'smn-policy-fields' },
-                numberField('maxAttempts', '最多重试次数', 0, 20, '次'),
-                numberField('backoffBaseSec', '首次退避', 1, 3600, '秒'),
-                numberField('backoffMaxSec', '最大退避', 1, 3600, '秒'),
-                numberField('quarantineAfter', '连续失败隔离阈值', 1, 20, '次'),
-                numberField('quarantineSec', '隔离时长', 1, 3600, '秒'))),
-            h('fieldset', { className: 'smn-policy-group' },
-              h('legend', { className: 'smn-policy-legend' }, '评审'),
-              h('p', { className: 'smn-policy-hint' }, '评审驳回达到轮次上限后进入异常收件箱。'),
-              h('div', { className: 'smn-policy-fields' },
-                numberField('maxCycles', '最多评审轮次', 1, 20, '次'))),
-            h('fieldset', { className: 'smn-policy-group' },
-              h('legend', { className: 'smn-policy-legend' }, '超时'),
-              h('p', { className: 'smn-policy-hint' }, '会话空闲且无汇报或结论时按超时处理；运行或等待审批的会话首次只催办一次，间隔后复查，仍活动则升级到收件箱。'),
-              h('div', { className: 'smn-policy-fields' },
-                numberField('executeSec', '执行超时', 1, 86400, '秒'),
-                numberField('reviewSec', '评审超时', 1, 86400, '秒'),
-                numberField('escalationSec', '催办后升级', 1, 86400, '秒'))),
-            h('fieldset', { className: 'smn-policy-group' },
-              h('legend', { className: 'smn-policy-legend' }, '事件保留'),
-              h('p', { className: 'smn-policy-hint' }, '事件超过保留期或数量上限时压缩为基线快照与摘要；0 表示关闭对应条件。'),
-              h('div', { className: 'smn-policy-fields' },
-                numberField('eventMaxAgeDays', '事件最长保留', 0, 3650, '天'),
-                numberField('eventMaxEvents', '事件数量上限', 0, 1000000, '条'))),
-            h('fieldset', { className: 'smn-policy-group' },
-              h('legend', { className: 'smn-policy-legend' }, '会话与成员'),
-              h('p', { className: 'smn-policy-hint' }, '会话是上下文容器，席位是稳定身份；换会话不换成员。自动新增只在角色缺人时创建普通顶层会话。'),
-              h('div', { className: 'smn-policy-checks' },
-                h('label', { className: 'smn-policy-check' },
-                  h('input', {
-                    type: 'checkbox',
-                    checked: form.autoCreateSeats,
-                    disabled: busy,
-                    'aria-label': '允许自动新增成员席位',
-                    onChange: event => setField('autoCreateSeats', event.target.checked),
-                  }),
-                  '允许自动新增成员席位'),
-                h('label', { className: 'smn-policy-check' },
-                  h('input', {
-                    type: 'checkbox',
-                    checked: form.allowReplacement,
-                    disabled: busy,
-                    'aria-label': '允许为已有席位创建替代会话',
-                    onChange: event => setField('allowReplacement', event.target.checked),
-                  }),
-                  '允许为已有席位创建替代会话')),
-              h('div', { className: 'smn-policy-fields' },
-                h('label', { className: 'smn-policy-field' },
-                  h('span', { className: 'smn-policy-label' }, '会话轮换'),
-                  h('select', {
-                    className: 'smn-select',
-                    value: form.rotationMode,
-                    disabled: busy,
-                    'aria-label': '会话轮换策略',
-                    onChange: event => setField('rotationMode', event.target.value),
-                  },
-                  h('option', { value: 'manual' }, '手动（换新会话继续）'),
-                  h('option', { value: 'perWorkItem' }, '按工作项（推荐）'),
-                  h('option', { value: 'perPhase' }, '按阶段（按显式阶段轮换）'))),
-                h('label', { className: 'smn-policy-field' },
-                  h('span', { className: 'smn-policy-label' }, '新会话兜底预设'),
-                  h('select', {
-                    className: 'smn-select',
-                    value: form.agentPreset,
-                    disabled: busy,
-                    'aria-label': '新会话 DSH 预设',
-                    onChange: event => setField('agentPreset', event.target.value),
-                  },
-                  h('option', { value: '' }, 'DSH 默认预设'),
-                  presets.map(preset => h('option', {
-                    key: preset.id,
-                    value: preset.id,
-                    disabled: typeof preset.broken === 'string' && preset.broken.length > 0,
-                  }, preset.name + (preset.isDefault ? '（默认）' : '') + (preset.broken ? '（不可用）' : ''))),
-                  form.agentPreset && !presets.some(preset => preset.id === form.agentPreset)
-                    ? h('option', { value: form.agentPreset }, form.agentPreset)
-                    : null)),
-                numberField('sessionContextHighWater', '上下文高水位', 1, 100, '%')),
-              h('p', { className: 'smn-policy-hint' }, '自动新增席位只在角色缺人时创建普通顶层会话；自动轮换只在无活动 Run 的席位边界发生，在途 Run 不迁移、不重投；按阶段轮换读取工作项的显式阶段字段，未填写阶段的旧工作项沿用运行边界；上下文高水位达到阈值时也会在席位空闲后触发换新。新会话先按角色同名匹配 DSH 预设（如 frontend → frontend），无同名预设时使用这里的兜底预设，仍为空则使用 DSH 默认预设；手动新建和“换新会话继续”不受“允许替代会话”开关限制。'))),
+          h('div', { className: 'smn-policy-stack' },
+            h('div', { className: 'smn-policy-row' }, dispatchGroup, gateGroup),
+            h('div', { className: 'smn-policy-row' }, retryGroup, timeoutGroup),
+            h('div', { className: 'smn-policy-row' }, reviewGroup, retentionGroup),
+            h('div', { className: 'smn-policy-row smn-policy-row-single' }, sessionGroup)),
           h('div', { className: 'smn-policy-actions' },
             h('p', { className: 'smn-policy-save-hint' },
               paused
@@ -4228,7 +4274,7 @@ window.__ModuleLoader__.load({
         setForm(current => ({ ...current, [name]: value }))
       }
 
-      function numberField(name, label, min, max, unit, help) {
+      function numberField(name, label, min, max, unit) {
         return h('label', { className: 'smn-policy-field' },
           h('span', { className: 'smn-policy-label' }, label),
           h('span', { className: 'smn-policy-input-row' },
@@ -4244,8 +4290,7 @@ window.__ModuleLoader__.load({
               'aria-label': label,
               onChange: event => setField(name, event.target.value),
             }),
-            h('span', { className: 'smn-policy-unit' }, unit)),
-          help ? h('span', { className: 'smn-policy-hint' }, help) : null)
+          h('span', { className: 'smn-policy-unit' }, unit)))
       }
 
       function usageRow(label, used, limit, percentText) {
@@ -4255,6 +4300,22 @@ window.__ModuleLoader__.load({
             h('strong', null, formatBudgetNumber(used) + ' / ' + (Number(limit) > 0 ? formatBudgetNumber(limit) : '不限制')),
             percentText ? ' · ' + percentText : null))
       }
+
+      const seatUsageRows = seats.map(seat => {
+        const usage = seatUsageById[seat.id] ?? {}
+        const contextText = Number(usage.contextWindow) > 0 && Number.isFinite(usage.pressureTokens)
+          ? Math.round(usage.pressureTokens / usage.contextWindow * 1000) / 10 + '%'
+          : '不可读'
+        return {
+          id: seat.id,
+          label: seat.label,
+          token: formatBudgetNumber(usage.tokens ?? 0) + ' / '
+            + (Number(seatLimits.dailyTokens) > 0 ? formatBudgetNumber(seatLimits.dailyTokens) : '不限制'),
+          wakeup: formatBudgetNumber(usage.wakeups ?? 0) + ' / '
+            + (Number(seatLimits.dailyWakeups) > 0 ? formatBudgetNumber(seatLimits.dailyWakeups) : '不限制'),
+          context: contextText,
+        }
+      })
 
       function save(event) {
         event.preventDefault()
@@ -4285,18 +4346,18 @@ window.__ModuleLoader__.load({
           h('div', { className: 'smn-policy-grid' },
             h('fieldset', { className: 'smn-policy-group' },
               h('legend', { className: 'smn-policy-legend' }, '项目预算与并发'),
-              h('p', { className: 'smn-policy-hint' }, '项目预算覆盖所有席位；并发上限超出时排队，不丢任务。'),
+              h('p', { className: 'smn-policy-hint' }, '项目预算覆盖所有席位；并发上限超出时排队，不丢任务。0 表示不限制。'),
               h('div', { className: 'smn-policy-fields' },
-                numberField('projectDailyTokens', '每日 Token 预算', 0, 1_000_000_000, 'Token', '0 表示不限制'),
-                numberField('projectDailyWakeups', '每日唤醒上限', 0, 1_000_000, '次', '0 表示不限制'),
-                numberField('projectMaxConcurrent', '项目并发上限', 1, 100, '个', '同时活跃的执行与评审运行数'))),
+                numberField('projectDailyTokens', '每日 Token 预算', 0, 1_000_000_000, 'Token'),
+                numberField('projectDailyWakeups', '每日唤醒上限', 0, 1_000_000, '次'),
+                numberField('projectMaxConcurrent', '项目并发上限', 1, 100, '个'))),
             h('fieldset', { className: 'smn-policy-group' },
               h('legend', { className: 'smn-policy-legend' }, '席位预算与上下文'),
-              h('p', { className: 'smn-policy-hint' }, '席位预算默认应用到每个席位；上下文达到高水位时暂停并提示调整。'),
+              h('p', { className: 'smn-policy-hint' }, '席位预算默认应用到每个席位；上下文达到高水位时暂停并提示调整。0 表示不限制，上下文高水位 0 表示关闭。'),
               h('div', { className: 'smn-policy-fields' },
-                numberField('seatDailyTokens', '每席位每日 Token', 0, 1_000_000_000, 'Token', '0 表示不限制'),
-                numberField('seatDailyWakeups', '每席位每日唤醒', 0, 1_000_000, '次', '0 表示不限制'),
-                numberField('contextHighWater', '上下文高水位', 0, 100, '%', '0 表示关闭')))),
+                numberField('seatDailyTokens', '每席位每日 Token', 0, 1_000_000_000, 'Token'),
+                numberField('seatDailyWakeups', '每席位每日唤醒', 0, 1_000_000, '次'),
+                numberField('contextHighWater', '上下文高水位', 0, 100, '%')))),
           alerts.length > 0
             ? h('div', { className: 'smn-budget-alert', role: 'status' },
                 h('p', { className: 'smn-budget-alert-title' }, exhausted ? '预算或上下文已达到上限' : '预算接近上限'),
@@ -4305,43 +4366,51 @@ window.__ModuleLoader__.load({
                 exhausted ? h('p', { className: 'smn-policy-hint' }, '自动推进已暂停；调整预算或清理上下文后，用上方“恢复自动推进”继续。') : null)
             : null,
           h('div', { className: 'smn-budget-usage' },
-            h('div', { className: 'smn-budget-section-title' }, '当前用量'),
-            h('ul', { className: 'smn-budget-list' },
-              usageRow(
-                '项目 Token',
-                projectUsage.tokens,
-                projectLimits.dailyTokens,
-                budgetPercentText(projectUsage.tokens, projectLimits.dailyTokens),
-              ),
-              usageRow(
-                '项目唤醒',
-                projectUsage.wakeups,
-                projectLimits.dailyWakeups,
-                budgetPercentText(projectUsage.wakeups, projectLimits.dailyWakeups),
-              ),
-              usageRow(
-                '项目活跃运行',
-                budget?.activeRuns ?? 0,
-                projectLimits.maxConcurrentRuns,
-                budgetPercentText(budget?.activeRuns ?? 0, projectLimits.maxConcurrentRuns),
-              )),
-            seats.length > 0
-              ? h('ul', { className: 'smn-budget-list' },
-                  seats.map(seat => {
-                    const usage = seatUsageById[seat.id] ?? {}
-                    const contextText = Number(usage.contextWindow) > 0 && Number.isFinite(usage.pressureTokens)
-                      ? Math.round(usage.pressureTokens / usage.contextWindow * 1000) / 10 + '%'
-                      : '不可读'
-                    return h('li', { key: seat.id, className: 'smn-budget-row' },
-                      h('span', null, seat.label),
-                      h('span', null,
-                        'Token ' + formatBudgetNumber(usage.tokens ?? 0) + ' / '
-                        + (Number(seatLimits.dailyTokens) > 0 ? formatBudgetNumber(seatLimits.dailyTokens) : '不限制')
-                        + ' · 唤醒 ' + formatBudgetNumber(usage.wakeups ?? 0) + ' / '
-                        + (Number(seatLimits.dailyWakeups) > 0 ? formatBudgetNumber(seatLimits.dailyWakeups) : '不限制')
-                        + ' · 上下文 ' + contextText))
-                  }))
-              : h('p', { className: 'smn-wb-empty-line' }, '绑定席位后显示席位用量与上下文水位。')),
+            h('div', { className: 'smn-budget-usage-head' },
+              h('div', { className: 'smn-budget-section-title' }, '当前用量'),
+              h('span', { className: 'smn-budget-usage-note' }, '按 UTC 日累计')),
+            h('div', { className: 'smn-budget-subsection' },
+              h('div', { className: 'smn-budget-subtitle' }, '项目用量'),
+              h('ul', { className: 'smn-budget-list smn-budget-project-list' },
+                usageRow(
+                  'Token',
+                  projectUsage.tokens,
+                  projectLimits.dailyTokens,
+                  budgetPercentText(projectUsage.tokens, projectLimits.dailyTokens),
+                ),
+                usageRow(
+                  '唤醒',
+                  projectUsage.wakeups,
+                  projectLimits.dailyWakeups,
+                  budgetPercentText(projectUsage.wakeups, projectLimits.dailyWakeups),
+                ),
+                usageRow(
+                  '活跃运行',
+                  budget?.activeRuns ?? 0,
+                  projectLimits.maxConcurrentRuns,
+                  budgetPercentText(budget?.activeRuns ?? 0, projectLimits.maxConcurrentRuns),
+                ))),
+            h('div', { className: 'smn-budget-subsection' },
+              h('div', { className: 'smn-budget-subtitle' }, '席位用量'),
+              seatUsageRows.length > 0
+                ? h('div', { className: 'smn-budget-table', role: 'table', 'aria-label': '席位预算用量' },
+                    h('div', { className: 'smn-budget-table-head', role: 'row' },
+                      h('span', { role: 'columnheader' }, '席位'),
+                      h('span', { role: 'columnheader' }, 'Token'),
+                      h('span', { role: 'columnheader' }, '唤醒'),
+                      h('span', { role: 'columnheader' }, '上下文')),
+                    seatUsageRows.map(row => h('div', { key: row.id, className: 'smn-budget-seat-row', role: 'row' },
+                      h('span', { className: 'smn-budget-seat-name', role: 'cell' }, row.label),
+                      h('span', { className: 'smn-budget-seat-cell', role: 'cell' },
+                        h('span', { className: 'smn-budget-cell-label' }, 'Token'),
+                        h('span', { className: 'smn-budget-cell-value' }, row.token)),
+                      h('span', { className: 'smn-budget-seat-cell', role: 'cell' },
+                        h('span', { className: 'smn-budget-cell-label' }, '唤醒'),
+                        h('span', { className: 'smn-budget-cell-value' }, row.wakeup)),
+                      h('span', { className: 'smn-budget-seat-cell', role: 'cell' },
+                        h('span', { className: 'smn-budget-cell-label' }, '上下文'),
+                        h('span', { className: 'smn-budget-cell-value' }, row.context)))))
+                : h('p', { className: 'smn-wb-empty-line' }, '绑定席位后显示席位用量与上下文水位。'))),
           h('div', { className: 'smn-policy-actions' },
             h('p', { className: 'smn-policy-save-hint' },
               valid
@@ -4436,7 +4505,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'smn-wb-panel-head' },
           h('div', { className: 'smn-policy-copy' },
             h('h3', { className: 'smn-wb-panel-title' }, '角色与能力目录'),
-            h('p', { className: 'smn-muted' }, '角色决定席位与工作项的匹配；界面用中文显示内置角色名称，角色 ID 与能力名称保留为内部标识，用于 DSH 预设、席位、约束与能力匹配。')),
+            h('p', { className: 'smn-muted' }, '角色决定席位与工作项的匹配。内置角色显示中文名称；角色 ID 与能力名称保留为内部标识，用于 DSH 预设与既有数据。')),
           h('span', { className: 'smn-wb-panel-meta' }, normalized.length + ' 个角色')),
         h('form', { className: 'smn-policy-form', onSubmit: save },
           h('div', { className: 'smn-role-list' },
@@ -4444,67 +4513,66 @@ window.__ModuleLoader__.load({
               const usage = usageText(row.id.trim())
               const blocked = usage.length > 0
               return h('div', { className: 'smn-role-row', key: row.key, 'data-role-row': true },
-                h('div', { className: 'smn-role-row-name' },
-                  h('strong', null, roleLabel(row.id.trim()) || '新角色'),
-                  row.id.trim() && row.id.trim() !== roleLabel(row.id.trim())
-                    ? h('span', { className: 'smn-role-id-tag' }, row.id.trim())
-                    : null),
-                h('label', { className: 'smn-policy-field' },
-                  h('span', { className: 'smn-policy-label' }, '角色 ID'),
-                  h('input', {
-                    className: 'smn-input',
-                    value: row.id,
-                    maxLength: 80,
-                    disabled: busy,
-                    'aria-label': '角色 ID',
-                    onChange: event => updateRow(row.key, 'id', event.target.value),
-                  })),
-                h('label', { className: 'smn-policy-field' },
-                  h('span', { className: 'smn-policy-label' }, '能力（逗号分隔）'),
-                  h('input', {
-                    className: 'smn-input',
-                    value: row.capabilities,
-                    maxLength: 2000,
-                    disabled: busy,
-                    'aria-label': '角色能力',
-                    onChange: event => updateRow(row.key, 'capabilities', event.target.value),
-                  })),
-                h('button', {
-                  type: 'button',
-                  className: 'smn-btn quiet',
-                  disabled: busy || rows.length <= 1 || blocked,
-                  title: blocked ? '该角色仍被直接引用，需先处理引用' : undefined,
-                  'aria-label': '移除角色 ' + (roleLabel(row.id.trim()) || '未命名'),
-                  onClick: () => removeRow(row.key),
-                }, '移除'),
+                h('div', { className: 'smn-role-row-head' },
+                  h('div', { className: 'smn-role-row-name' },
+                    h('strong', null, roleLabel(row.id.trim()) || '新角色'),
+                    row.id.trim() && row.id.trim() !== roleLabel(row.id.trim())
+                      ? h('span', { className: 'smn-role-id-tag' }, row.id.trim())
+                      : null),
+                  h('button', {
+                    type: 'button',
+                    className: 'smn-btn quiet',
+                    disabled: busy || rows.length <= 1 || blocked,
+                    title: blocked ? '该角色仍被直接引用，需先处理引用' : undefined,
+                    'aria-label': '移除角色 ' + (roleLabel(row.id.trim()) || '未命名'),
+                    onClick: () => removeRow(row.key),
+                  }, '移除')),
+                h('div', { className: 'smn-role-row-fields' },
+                  h('label', { className: 'smn-policy-field' },
+                    h('span', { className: 'smn-policy-label' }, '角色 ID'),
+                    h('input', {
+                      className: 'smn-input',
+                      value: row.id,
+                      maxLength: 80,
+                      disabled: busy,
+                      'aria-label': '角色 ID',
+                      onChange: event => updateRow(row.key, 'id', event.target.value),
+                    })),
+                  h('label', { className: 'smn-policy-field' },
+                    h('span', { className: 'smn-policy-label' }, '能力（逗号分隔）'),
+                    h('input', {
+                      className: 'smn-input',
+                      value: row.capabilities,
+                      maxLength: 2000,
+                      disabled: busy,
+                      'aria-label': '角色能力',
+                      onChange: event => updateRow(row.key, 'capabilities', event.target.value),
+                    }))),
                 usage
                   ? h('p', { className: 'smn-role-usage' }, '直接引用：' + usage + '。移除前需先处理这些引用。')
-                  : null)
+                  : h('p', { className: 'smn-role-usage smn-role-usage-empty' }, '无直接引用。'))
             })),
-          h('div', { className: 'smn-v3-card-actions' },
-            h('button', {
-              type: 'button',
-              className: 'smn-btn',
-              disabled: busy || rows.length >= 32,
-              onClick: addRow,
-            }, '添加角色')),
-          h('p', {
-            className: 'smn-policy-hint' + (invalidReason ? ' smn-project-error' : ''),
-            role: invalidReason ? 'alert' : undefined,
-          },
-            invalidReason || (missingBuiltin.length > 0
-              ? '当前目录缺少 ' + missingBuiltin.join(', ') + ' 能力；相应的工作项、评审或协调者席位可能无法分派。'
-              : '至少建议保留具备 execute、review、plan 能力的角色；已有业务引用时，保存会做安全校验。')),
           h('div', { className: 'smn-policy-actions' },
-            h('p', { className: 'smn-policy-save-hint' },
-              '保存会更新项目角色目录；移除仍被席位、约束或未完成工作项直接引用的角色会被拒绝。'),
-            h('button', {
-              className: 'smn-btn',
-              type: 'submit',
-              disabled: busy || !valid || !onUpdateRoles,
-            }, '保存角色目录'))))
+            h('p', {
+              className: 'smn-policy-save-hint' + (invalidReason ? ' smn-project-error' : ''),
+              role: invalidReason ? 'alert' : undefined,
+            },
+              invalidReason || (missingBuiltin.length > 0
+                ? '当前目录缺少 ' + missingBuiltin.join(', ') + ' 能力；相应的工作项、评审或协调者席位可能无法分派。'
+                : '保存会更新项目角色目录；仍被席位、约束或未完成工作项直接引用的角色不能移除。')),
+            h('div', { className: 'smn-role-actions-buttons' },
+              h('button', {
+                type: 'button',
+                className: 'smn-btn',
+                disabled: busy || rows.length >= 32,
+                onClick: addRow,
+              }, '添加角色'),
+              h('button', {
+                className: 'smn-btn',
+                type: 'submit',
+                disabled: busy || !valid || !onUpdateRoles,
+              }, '保存角色目录')))))
     }
-
     function ConstraintPanel({
       project,
       constraints,
@@ -6797,7 +6865,7 @@ window.__ModuleLoader__.load({
         label: '策略与自动化',
         heading: '策略与自动化',
         icon: 'sliders',
-        desc: '策略、预算与角色能力目录决定流程如何自动推进。保存后影响之后的分派与运行；在途运行沿用创建时的策略。',
+        desc: '策略、预算与角色目录决定流程如何自动推进；保存后影响后续分派，在途运行沿用创建时的策略。',
       },
       {
         id: 'rules',
@@ -6979,7 +7047,7 @@ window.__ModuleLoader__.load({
                 entry.label),
               h('span', { className: 'smn-settings-nav-meta' }, metaFor(entry.id))))),
             h('p', { className: 'smn-settings-nav-note' },
-              '只有 owner 可修改；Agent 只能读取自己适用的策略与规约。暂停/恢复与调度策略保存在“策略与自动化”；成员绑定与席位容量在工作台；门禁/异常处理在工作台收件箱。')),
+              '仅 owner 可修改；Agent 只能读取适用的策略与规约。暂停/恢复与调度策略在此页；成员绑定、席位容量与门禁处理在工作台。')),
           h('section', { className: 'smn-settings-main' },
             h('div', { className: 'smn-settings-head' },
               h('div', {},

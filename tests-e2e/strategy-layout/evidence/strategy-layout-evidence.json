@@ -1,0 +1,1206 @@
+{
+  "task": "strategy-layout",
+  "startedAt": "2027-01-02T09:25:28.633Z",
+  "generatedAt": "2027-01-02T09:25:57.170Z",
+  "environment": {
+    "node": "v24.24.0",
+    "dsh": "0.4.0-alpha.1",
+    "platform": "linux",
+    "arch": "x64",
+    "profile": "next-strategy-layout",
+    "isolation": "temporary DSH_HOME and project directory; loopback HTTP only; no launch token or cookie is written to evidence",
+    "command": "node tests-e2e/strategy-layout/run.mjs"
+  },
+  "projectId": "project_5dfdf7645973436caf19",
+  "layouts": {
+    "desktop1440": {
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "overflow": {
+        "document": false,
+        "root": false,
+        "main": false,
+        "panel": false,
+        "sizes": {
+          "document": [
+            1440,
+            1440
+          ],
+          "root": [
+            1160,
+            1160
+          ],
+          "main": [
+            884,
+            884
+          ],
+          "panel": [
+            884,
+            884
+          ]
+        }
+      },
+      "navigation": {
+        "navVisible": true,
+        "segmentsVisible": false,
+        "activeSegment": "策略与自动化"
+      },
+      "copy": {
+        "strategyDesc": "策略、预算与角色目录决定流程如何自动推进；保存后影响后续分派，在途运行沿用创建时的策略。"
+      },
+      "policy": {
+        "height": 972,
+        "rowCount": 4,
+        "rowColumns": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "rowChildCounts": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "sessionWidth": 842,
+        "sessionRowWidth": 842,
+        "visibleInputs": 24,
+        "checkboxLabel": "低"
+      },
+      "budget": {
+        "usageHeight": 430,
+        "tableExists": true,
+        "tableAriaLabel": "席位预算用量",
+        "tableHeadDisplay": "grid",
+        "headColumns": 4,
+        "seatRowCount": 5,
+        "seatRowColumnCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatRowCellCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatNames": [
+          "后端 1",
+          "后端 2",
+          "前端 1",
+          "评审 1",
+          "协调者"
+        ],
+        "cellLabelDisplay": "none",
+        "contextHighWaterVisible": true
+      },
+      "roles": {
+        "gridColumns": "415px 415px",
+        "gridColumnCount": 2,
+        "count": 6,
+        "cardWidths": [
+          415,
+          415
+        ],
+        "firstTwoTops": [
+          2225,
+          2225
+        ],
+        "firstTwoLefts": [
+          545,
+          972
+        ],
+        "headCount": 6,
+        "removeButtonWidth": 52,
+        "firstCardWidth": 415,
+        "roleIdInputVisible": true
+      },
+      "heights": {
+        "policy": 972,
+        "budget": 813,
+        "roles": 905,
+        "mainScrollHeight": 2784
+      },
+      "rootScrollHeight": 3082
+    },
+    "tablet768": {
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "overflow": {
+        "document": false,
+        "root": false,
+        "main": false,
+        "panel": false,
+        "sizes": {
+          "document": [
+            768,
+            768
+          ],
+          "root": [
+            712,
+            712
+          ],
+          "main": [
+            648,
+            648
+          ],
+          "panel": [
+            648,
+            648
+          ]
+        }
+      },
+      "navigation": {
+        "navVisible": false,
+        "segmentsVisible": true,
+        "activeSegment": "策略与自动化"
+      },
+      "copy": {
+        "strategyDesc": "策略、预算与角色目录决定流程如何自动推进；保存后影响后续分派，在途运行沿用创建时的策略。"
+      },
+      "policy": {
+        "height": 1260,
+        "rowCount": 4,
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "rowChildCounts": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "sessionWidth": 606,
+        "sessionRowWidth": 606,
+        "visibleInputs": 24,
+        "checkboxLabel": "低"
+      },
+      "budget": {
+        "usageHeight": 430,
+        "tableExists": true,
+        "tableAriaLabel": "席位预算用量",
+        "tableHeadDisplay": "grid",
+        "headColumns": 4,
+        "seatRowCount": 5,
+        "seatRowColumnCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatRowCellCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatNames": [
+          "后端 1",
+          "后端 2",
+          "前端 1",
+          "评审 1",
+          "协调者"
+        ],
+        "cellLabelDisplay": "none",
+        "contextHighWaterVisible": true
+      },
+      "roles": {
+        "gridColumns": "297px 297px",
+        "gridColumnCount": 2,
+        "count": 6,
+        "cardWidths": [
+          297,
+          297
+        ],
+        "firstTwoTops": [
+          2661,
+          2661
+        ],
+        "firstTwoLefts": [
+          109,
+          418
+        ],
+        "headCount": 6,
+        "removeButtonWidth": 52,
+        "firstCardWidth": 297,
+        "roleIdInputVisible": true
+      },
+      "heights": {
+        "policy": 1260,
+        "budget": 851,
+        "roles": 953,
+        "mainScrollHeight": 3158
+      },
+      "rootScrollHeight": 3517
+    },
+    "mobile640": {
+      "viewport": {
+        "width": 640,
+        "height": 900
+      },
+      "overflow": {
+        "document": false,
+        "root": false,
+        "main": false,
+        "panel": false,
+        "sizes": {
+          "document": [
+            640,
+            640
+          ],
+          "root": [
+            640,
+            640
+          ],
+          "main": [
+            608,
+            608
+          ],
+          "panel": [
+            608,
+            608
+          ]
+        }
+      },
+      "navigation": {
+        "navVisible": false,
+        "segmentsVisible": true,
+        "activeSegment": "策略与自动化"
+      },
+      "copy": {
+        "strategyDesc": "策略、预算与角色目录决定流程如何自动推进；保存后影响后续分派，在途运行沿用创建时的策略。"
+      },
+      "policy": {
+        "height": 1383,
+        "rowCount": 4,
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "rowChildCounts": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "sessionWidth": 574,
+        "sessionRowWidth": 574,
+        "visibleInputs": 24,
+        "checkboxLabel": "低"
+      },
+      "budget": {
+        "usageHeight": 732,
+        "tableExists": true,
+        "tableAriaLabel": "席位预算用量",
+        "tableHeadDisplay": "none",
+        "headColumns": 4,
+        "seatRowCount": 5,
+        "seatRowColumnCounts": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "seatRowCellCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatNames": [
+          "后端 1",
+          "后端 2",
+          "前端 1",
+          "评审 1",
+          "协调者"
+        ],
+        "cellLabelDisplay": "block",
+        "contextHighWaterVisible": true
+      },
+      "roles": {
+        "gridColumns": "574px",
+        "gridColumnCount": 1,
+        "count": 6,
+        "cardWidths": [
+          574,
+          574
+        ],
+        "firstTwoTops": [
+          3258,
+          3521
+        ],
+        "firstTwoLefts": [
+          33,
+          33
+        ],
+        "headCount": 6,
+        "removeButtonWidth": 52,
+        "firstCardWidth": 574,
+        "roleIdInputVisible": true
+      },
+      "heights": {
+        "policy": 1383,
+        "budget": 1245,
+        "roles": 1886,
+        "mainScrollHeight": 4608
+      },
+      "rootScrollHeight": 4987
+    },
+    "mobile390": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "overflow": {
+        "document": false,
+        "root": false,
+        "main": false,
+        "panel": false,
+        "sizes": {
+          "document": [
+            390,
+            390
+          ],
+          "root": [
+            390,
+            390
+          ],
+          "main": [
+            358,
+            358
+          ],
+          "panel": [
+            358,
+            358
+          ]
+        }
+      },
+      "navigation": {
+        "navVisible": false,
+        "segmentsVisible": true,
+        "activeSegment": "策略与自动化"
+      },
+      "copy": {
+        "strategyDesc": "策略、预算与角色目录决定流程如何自动推进；保存后影响后续分派，在途运行沿用创建时的策略。"
+      },
+      "policy": {
+        "height": 1847,
+        "rowCount": 4,
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "rowChildCounts": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "sessionWidth": 324,
+        "sessionRowWidth": 324,
+        "visibleInputs": 24,
+        "checkboxLabel": "低"
+      },
+      "budget": {
+        "usageHeight": 732,
+        "tableExists": true,
+        "tableAriaLabel": "席位预算用量",
+        "tableHeadDisplay": "none",
+        "headColumns": 4,
+        "seatRowCount": 5,
+        "seatRowColumnCounts": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "seatRowCellCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatNames": [
+          "后端 1",
+          "后端 2",
+          "前端 1",
+          "评审 1",
+          "协调者"
+        ],
+        "cellLabelDisplay": "block",
+        "contextHighWaterVisible": true
+      },
+      "roles": {
+        "gridColumns": "324px",
+        "gridColumnCount": 1,
+        "count": 6,
+        "cardWidths": [
+          324,
+          324
+        ],
+        "firstTwoTops": [
+          4034,
+          4298
+        ],
+        "firstTwoLefts": [
+          33,
+          33
+        ],
+        "headCount": 6,
+        "removeButtonWidth": 52,
+        "firstCardWidth": 324,
+        "roleIdInputVisible": true
+      },
+      "heights": {
+        "policy": 1847,
+        "budget": 1454,
+        "roles": 1904,
+        "mainScrollHeight": 5318
+      },
+      "rootScrollHeight": 5782
+    },
+    "desktopDark1440": {
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "overflow": {
+        "document": false,
+        "root": false,
+        "main": false,
+        "panel": false,
+        "sizes": {
+          "document": [
+            1440,
+            1440
+          ],
+          "root": [
+            1160,
+            1160
+          ],
+          "main": [
+            884,
+            884
+          ],
+          "panel": [
+            884,
+            884
+          ]
+        }
+      },
+      "navigation": {
+        "navVisible": true,
+        "segmentsVisible": false,
+        "activeSegment": "策略与自动化"
+      },
+      "copy": {
+        "strategyDesc": "策略、预算与角色目录决定流程如何自动推进；保存后影响后续分派，在途运行沿用创建时的策略。"
+      },
+      "policy": {
+        "height": 972,
+        "rowCount": 4,
+        "rowColumns": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "rowChildCounts": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "sessionWidth": 842,
+        "sessionRowWidth": 842,
+        "visibleInputs": 24,
+        "checkboxLabel": "低"
+      },
+      "budget": {
+        "usageHeight": 430,
+        "tableExists": true,
+        "tableAriaLabel": "席位预算用量",
+        "tableHeadDisplay": "grid",
+        "headColumns": 4,
+        "seatRowCount": 5,
+        "seatRowColumnCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatRowCellCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatNames": [
+          "后端 1",
+          "后端 2",
+          "前端 1",
+          "评审 1",
+          "协调者"
+        ],
+        "cellLabelDisplay": "none",
+        "contextHighWaterVisible": true
+      },
+      "roles": {
+        "gridColumns": "415px 415px",
+        "gridColumnCount": 2,
+        "count": 6,
+        "cardWidths": [
+          415,
+          415
+        ],
+        "firstTwoTops": [
+          2225,
+          2225
+        ],
+        "firstTwoLefts": [
+          545,
+          972
+        ],
+        "headCount": 6,
+        "removeButtonWidth": 52,
+        "firstCardWidth": 415,
+        "roleIdInputVisible": true
+      },
+      "heights": {
+        "policy": 972,
+        "budget": 813,
+        "roles": 905,
+        "mainScrollHeight": 2784
+      },
+      "rootScrollHeight": 3082
+    }
+  },
+  "checks": [
+    {
+      "name": "隔离项目已绑定 5 个席位并保留 6 个默认角色",
+      "passed": true,
+      "actual": {
+        "seatCount": 5,
+        "roleCount": 6
+      },
+      "expected": {
+        "seatCount": 5,
+        "roleCount": 6
+      }
+    },
+    {
+      "name": "1440 宽调度策略为三组双列加整行会话与成员",
+      "passed": true,
+      "actual": {
+        "rowCount": 4,
+        "rowColumns": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "rowChildCounts": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "sessionRowFullWidth": true
+      },
+      "expected": {
+        "rowCount": 4,
+        "rowColumns": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "rowChildCounts": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "sessionRowFullWidth": true
+      }
+    },
+    {
+      "name": "1440 宽页面无横向溢出",
+      "passed": true,
+      "actual": {
+        "document": false,
+        "root": false,
+        "main": false,
+        "panel": false,
+        "sizes": {
+          "document": [
+            1440,
+            1440
+          ],
+          "root": [
+            1160,
+            1160
+          ],
+          "main": [
+            884,
+            884
+          ],
+          "panel": [
+            884,
+            884
+          ]
+        }
+      },
+      "expected": {
+        "document": false,
+        "root": false,
+        "main": false,
+        "panel": false,
+        "sizes": {
+          "document": [
+            1440,
+            1440
+          ],
+          "root": [
+            1160,
+            1160
+          ],
+          "main": [
+            884,
+            884
+          ],
+          "panel": [
+            884,
+            884
+          ]
+        }
+      }
+    },
+    {
+      "name": "1440 宽角色目录为两列卡片且移除按钮不拉满卡片",
+      "passed": true,
+      "actual": {
+        "gridColumnCount": 2,
+        "firstTwoSameRow": true,
+        "removeButtonNotFullWidth": true,
+        "cardCount": 6
+      },
+      "expected": {
+        "gridColumnCount": 2,
+        "firstTwoSameRow": true,
+        "removeButtonNotFullWidth": true,
+        "cardCount": 6
+      }
+    },
+    {
+      "name": "1440 宽预算用量为带列头的席位表格",
+      "passed": true,
+      "actual": {
+        "tableExists": true,
+        "tableAriaLabel": "席位预算用量",
+        "headColumns": 4,
+        "seatRowCount": 5,
+        "seatRowCellCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatNames": [
+          "后端 1",
+          "后端 2",
+          "前端 1",
+          "评审 1",
+          "协调者"
+        ]
+      },
+      "expected": {
+        "tableExists": true,
+        "tableAriaLabel": "席位预算用量",
+        "headColumns": 4,
+        "seatRowCount": 5,
+        "seatRowCellCounts": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "seatNames": [
+          "后端 1",
+          "后端 2",
+          "前端 1",
+          "评审 1",
+          "协调者"
+        ]
+      }
+    },
+    {
+      "name": "1440 宽策略页关键字段仍可见",
+      "passed": true,
+      "actual": {
+        "policyInputs": true,
+        "budgetHighWaterVisible": true,
+        "roleIdInputVisible": true
+      },
+      "expected": {
+        "policyInputs": true,
+        "budgetHighWaterVisible": true,
+        "roleIdInputVisible": true
+      }
+    },
+    {
+      "name": "策略页“允许自动新增成员席位”仍可切换并恢复",
+      "passed": true,
+      "actual": {
+        "beforeCheckbox": false,
+        "afterCheckbox": true,
+        "restoredCheckbox": false
+      },
+      "expected": {
+        "beforeCheckbox": false,
+        "afterCheckbox": true,
+        "restoredCheckbox": false
+      }
+    },
+    {
+      "name": "768 宽页面无横向溢出且策略行转为单列",
+      "passed": true,
+      "actual": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              768,
+              768
+            ],
+            "root": [
+              712,
+              712
+            ],
+            "main": [
+              648,
+              648
+            ],
+            "panel": [
+              648,
+              648
+            ]
+          }
+        },
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "navVisible": false,
+        "activeSegment": "策略与自动化"
+      },
+      "expected": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              768,
+              768
+            ],
+            "root": [
+              712,
+              712
+            ],
+            "main": [
+              648,
+              648
+            ],
+            "panel": [
+              648,
+              648
+            ]
+          }
+        },
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "navVisible": false,
+        "activeSegment": "策略与自动化"
+      }
+    },
+    {
+      "name": "768 宽角色与预算布局按断点收敛",
+      "passed": true,
+      "actual": {
+        "roleColumnCount": 2,
+        "roleCardsStacked": false,
+        "removeButtonNotFullWidth": true,
+        "budgetHeadDisplay": "grid",
+        "budgetSeatRowColumns": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "budgetCellLabelDisplay": "none"
+      },
+      "expected": {
+        "roleColumnCount": 2,
+        "roleCardsStacked": false,
+        "removeButtonNotFullWidth": true,
+        "budgetHeadDisplay": "grid",
+        "budgetSeatRowColumns": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "budgetCellLabelDisplay": "none"
+      }
+    },
+    {
+      "name": "640 宽页面无横向溢出且策略行转为单列",
+      "passed": true,
+      "actual": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              640,
+              640
+            ],
+            "root": [
+              640,
+              640
+            ],
+            "main": [
+              608,
+              608
+            ],
+            "panel": [
+              608,
+              608
+            ]
+          }
+        },
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "navVisible": false,
+        "activeSegment": "策略与自动化"
+      },
+      "expected": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              640,
+              640
+            ],
+            "root": [
+              640,
+              640
+            ],
+            "main": [
+              608,
+              608
+            ],
+            "panel": [
+              608,
+              608
+            ]
+          }
+        },
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "navVisible": false,
+        "activeSegment": "策略与自动化"
+      }
+    },
+    {
+      "name": "640 宽角色与预算布局按断点收敛",
+      "passed": true,
+      "actual": {
+        "roleColumnCount": 1,
+        "roleCardsStacked": true,
+        "removeButtonNotFullWidth": true,
+        "budgetHeadDisplay": "none",
+        "budgetSeatRowColumns": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "budgetCellLabelDisplay": "block"
+      },
+      "expected": {
+        "roleColumnCount": 1,
+        "roleCardsStacked": true,
+        "removeButtonNotFullWidth": true,
+        "budgetHeadDisplay": "none",
+        "budgetSeatRowColumns": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "budgetCellLabelDisplay": "block"
+      }
+    },
+    {
+      "name": "390 宽页面无横向溢出且策略行转为单列",
+      "passed": true,
+      "actual": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              390,
+              390
+            ],
+            "root": [
+              390,
+              390
+            ],
+            "main": [
+              358,
+              358
+            ],
+            "panel": [
+              358,
+              358
+            ]
+          }
+        },
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "navVisible": false,
+        "activeSegment": "策略与自动化"
+      },
+      "expected": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              390,
+              390
+            ],
+            "root": [
+              390,
+              390
+            ],
+            "main": [
+              358,
+              358
+            ],
+            "panel": [
+              358,
+              358
+            ]
+          }
+        },
+        "rowColumns": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "navVisible": false,
+        "activeSegment": "策略与自动化"
+      }
+    },
+    {
+      "name": "390 宽角色与预算布局按断点收敛",
+      "passed": true,
+      "actual": {
+        "roleColumnCount": 1,
+        "roleCardsStacked": true,
+        "removeButtonNotFullWidth": true,
+        "budgetHeadDisplay": "none",
+        "budgetSeatRowColumns": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "budgetCellLabelDisplay": "block"
+      },
+      "expected": {
+        "roleColumnCount": 1,
+        "roleCardsStacked": true,
+        "removeButtonNotFullWidth": true,
+        "budgetHeadDisplay": "none",
+        "budgetSeatRowColumns": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "budgetCellLabelDisplay": "block"
+      }
+    },
+    {
+      "name": "1440 宽暗色主题布局与浅色一致且无横向溢出",
+      "passed": true,
+      "actual": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              1440,
+              1440
+            ],
+            "root": [
+              1160,
+              1160
+            ],
+            "main": [
+              884,
+              884
+            ],
+            "panel": [
+              884,
+              884
+            ]
+          }
+        },
+        "rowColumns": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "roleColumnCount": 2,
+        "tableHeadColumns": 4
+      },
+      "expected": {
+        "overflow": {
+          "document": false,
+          "root": false,
+          "main": false,
+          "panel": false,
+          "sizes": {
+            "document": [
+              1440,
+              1440
+            ],
+            "root": [
+              1160,
+              1160
+            ],
+            "main": [
+              884,
+              884
+            ],
+            "panel": [
+              884,
+              884
+            ]
+          }
+        },
+        "rowColumns": [
+          2,
+          2,
+          2,
+          1
+        ],
+        "roleColumnCount": 2,
+        "tableHeadColumns": 4
+      }
+    },
+    {
+      "name": "页面无 pageerror",
+      "passed": true,
+      "actual": [],
+      "expected": []
+    },
+    {
+      "name": "页面无 console error",
+      "passed": true,
+      "actual": [],
+      "expected": []
+    }
+  ],
+  "screenshots": [
+    "strategy-layout-desktop.png",
+    "strategy-layout-desktop-full.png",
+    "strategy-layout-settings.png",
+    "strategy-layout-640.png",
+    "strategy-layout-mobile.png",
+    "strategy-layout-mobile-budget.png",
+    "strategy-layout-mobile-roles.png",
+    "strategy-layout-dark.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "finishedAt": "2027-01-02T09:25:57.170Z",
+  "summary": {
+    "total": 16,
+    "passed": 16,
+    "failed": 0
+  }
+}
