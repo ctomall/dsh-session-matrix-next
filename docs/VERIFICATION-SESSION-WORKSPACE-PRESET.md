@@ -75,9 +75,7 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。
 - `tests-e2e/real-dsh-gaps/run.mjs`：**10 / 10** 通过。
 - `tests-e2e/proto-alignment/run.mjs`（Chromium）：**81 / 81** 通过，0 pageerror、0 console error；新增的设置页“新会话兜底预设”与团队“自动：按角色同名预设”文案未破坏既有引用和交互。
 - `tests-e2e/quick-create/run.mjs`（真实 DSH + Chromium）：**14 / 14** 通过，0 pageerror、0 console error。
-- 上述回归均使用隔离 DSH_HOME/profile；未创建新 Release，生产 profile 未改动。
-
-尚未创建新 Release，生产 profile 未改动。
+- 上述回归均使用隔离 DSH_HOME/profile，且在发布前完成；随后 owner 明确授权发布 v0.2.3 并更新生产 profile，详见 [VERIFICATION-RELEASE-V0.2.3.md](VERIFICATION-RELEASE-V0.2.3.md)。
 
 ## 限制与后续
 
@@ -85,4 +83,4 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。
 - 迁移只挂接未归属任何 DSH 工作区的会话；已属于其他工作区的不动。不存在或已无法读取的会话会跳过并记录警告，后续启动会再次尝试。
 - 工作区成员关系依赖 DSH 的 Workspace 服务；服务不可用或项目目录无法解析时，新会话回退为旧的 `cwd` 创建方式并保持“未分组”，同时记录警告。
 - 迁移在项目运行时打开时执行（启动或通过面板切换项目都会触发），不会后台轮询；新建/轮换/绑定/自动新增路径会即时归入工作区。
-- 发布 v0.2.3 与生产 profile OTA 前需 owner 明确授权；当前未创建 Release，公开最新版本仍为 v0.2.2，生产 profile 未更新。
+- 已获 owner 明确授权发布 v0.2.3；公开最新版本为 v0.2.3，生产 profile 已通过面板真实 OTA 更新，详见 [VERIFICATION-RELEASE-V0.2.3.md](VERIFICATION-RELEASE-V0.2.3.md)。
