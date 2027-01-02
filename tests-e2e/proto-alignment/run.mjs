@@ -1574,9 +1574,13 @@ async function main() {
     if (backendIndex < 0 || backendCapabilitiesBefore.length === 0) {
       throw new Error('角色与能力目录编辑器缺少默认 backend 角色')
     }
+    const roleNameTexts = await page.locator('.smn-role-row-name').allTextContents()
+    const hasChineseRoleNames = ['后端', '前端', '测试', '评审', '协调者', '成员']
+      .every(label => roleNameTexts.some(text => text.includes(label)))
     check('设置-策略页显示角色与能力目录编辑器', originalRoleValues.length >= 6
       && backendIndex >= 0
-      && backendCapabilitiesBefore.length > 0, { roles: originalRoleValues })
+      && backendCapabilitiesBefore.length > 0
+      && hasChineseRoleNames, { roles: originalRoleValues, roleNameTexts })
     const backendCapabilitiesWithDoc = backendCapabilitiesBefore.includes('documentation')
       ? backendCapabilitiesBefore
       : backendCapabilitiesBefore + ', documentation'

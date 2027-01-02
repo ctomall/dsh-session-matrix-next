@@ -558,6 +558,7 @@ async function main() {
   const panelText = await panel.innerText()
   const createButton = panel.getByRole('button', { name: '创建任务', exact: true })
   const roleOptions = await page.getByLabel('任务执行角色').locator('option').evaluateAll(options => options.map(option => option.value))
+  const roleOptionTexts = await page.getByLabel('任务执行角色').locator('option').evaluateAll(options => options.map(option => option.textContent.trim()))
   addCheck('面板预填当前输入并默认选中最新的高风险目标', {
     title: titleValue,
     brief: briefValue,
@@ -571,7 +572,13 @@ async function main() {
     createDisabled: true,
     gateHint: true,
   })
-  addCheck('执行角色只提供具备 execute 能力的角色', roleOptions, ['', 'backend', 'frontend', 'qa', 'member'])
+  addCheck('执行角色只提供具备 execute 能力的角色并显示中文角色名', {
+    values: roleOptions,
+    labels: roleOptionTexts,
+  }, {
+    values: ['', 'backend', 'frontend', 'qa', 'member'],
+    labels: ['不限角色', '后端', '前端', '测试', '成员'],
+  })
   addCheck('创建任务不会自动发送输入框内容', {
     draftStillPresent: (await editor2.innerText()).includes('补充说明：从主控会话创建'),
   }, {

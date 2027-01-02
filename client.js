@@ -43,6 +43,24 @@ window.__ModuleLoader__.load({
     }
 
     const RUN_KIND = { execute: '执行', review: '评审', plan: '计划' }
+    const ROLE_LABELS = Object.freeze({
+      backend: '后端',
+      frontend: '前端',
+      qa: '测试',
+      review: '评审',
+      coordinator: '协调者',
+      member: '成员',
+    })
+
+    function roleLabel(roleId) {
+      if (typeof roleId !== 'string') return String(roleId ?? '')
+      return Object.hasOwn(ROLE_LABELS, roleId) ? ROLE_LABELS[roleId] : roleId
+    }
+
+    function roleLabelsText(roles, separator = ', ') {
+      return (Array.isArray(roles) ? roles : []).map(roleLabel).join(separator)
+    }
+
     const ACTIVE_RUN_STATES = new Set(['queued', 'dispatching', 'delivered', 'active', 'reported'])
     const ALL_PROJECTS_VALUE = '__all__'
     const DEEP_LINK_PREFIX = '#smn-matrix?'
@@ -365,7 +383,7 @@ window.__ModuleLoader__.load({
     function constraintScopeText(scope) {
       const parts = []
       const roles = Array.isArray(scope?.roles) ? scope.roles : []
-      parts.push(roles.length ? '角色 ' + roles.join(', ') : '全部角色')
+      parts.push(roles.length ? '角色 ' + roleLabelsText(roles) : '全部角色')
       if (Array.isArray(scope?.taskTypes) && scope.taskTypes.length) parts.push('任务类型 ' + scope.taskTypes.join(', '))
       if (Array.isArray(scope?.actions) && scope.actions.length) parts.push('动作 ' + scope.actions.join(', '))
       if (Array.isArray(scope?.paths) && scope.paths.length) parts.push('路径 ' + scope.paths.join(', '))
@@ -1544,6 +1562,9 @@ window.__ModuleLoader__.load({
       .smn-role-catalog { margin-top: 16px; }
       .smn-role-row { display: grid; grid-template-columns: minmax(120px, .7fr) minmax(0, 1.5fr) auto; gap: 10px; align-items: end; padding: 12px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
       .smn-role-row:first-child { border-top: 0; padding-top: 0; }
+      .smn-role-row-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .smn-role-row-name strong { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; line-height: 1.4; }
+      .smn-role-id-tag { padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.4; }
       .smn-role-usage { grid-column: 1 / -1; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-policy-save-hint { flex: 1 1 320px; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
       .smn-budget { margin-top: 16px; }
@@ -2237,7 +2258,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'smn-wb-item-title smn-link', onClick: () => { if (typeof onOpenItem === 'function') onOpenItem(item.id) } }, item.title)),
           h('div', { className: 'smn-wb-item-meta' },
             h('span', null, state.label),
-            item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+            item.requiredRole ? h('span', null, '角色 ' + roleLabel(item.requiredRole)) : null,
             item.phase ? h('span', null, '阶段 ' + item.phase) : null,
             item.taskType ? h('span', null, '类型 ' + item.taskType) : null,
             requiredCapabilities.length ? h('span', null, '能力 ' + requiredCapabilities.join(', ')) : null,
@@ -2369,7 +2390,7 @@ window.__ModuleLoader__.load({
             onChange: event => setRequiredRole(event.target.value),
           },
           h('option', { value: '' }, '不限角色'),
-          roles.map(role => h('option', { key: role, value: role }, role))),
+          roles.map(role => h('option', { key: role, value: role }, roleLabel(role)))),
           h('button', {
             className: 'smn-btn',
             type: 'submit',
@@ -2429,7 +2450,7 @@ window.__ModuleLoader__.load({
                 return h('li', { key: seat.id, className: 'smn-wb-list-row' },
                   h('div', { className: 'smn-wb-list-title' }, seat.label),
                   h('div', { className: 'smn-wb-list-meta' },
-                    (title ? title + ' · ' : '') + shortSessionId(seat.sessionId) + ' · ' + seat.roles.join(', ')
+                    (title ? title + ' · ' : '') + shortSessionId(seat.sessionId) + ' · ' + roleLabelsText(seat.roles)
                     + ' · 并发 ' + (seat.capacity?.maxRuns ?? 1)
                     + (failureLabel ? ' · ' + failureLabel : '')))
               }))
@@ -2818,7 +2839,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'smn-v3-card-hint' }, '成员工作视图'),
             h('h2', { id: 'smn-v3-member-title', className: 'smn-v3-drawer-title' }, seat.label + ' · 在 ' + objective.title + ' 中的工作'),
             h('p', { className: 'smn-v3-drawer-sub' },
-              (seat.roles ?? []).join(', ') + ' · 容量 ' + (seat.capacity?.maxRuns ?? 1) + ' / ' + (seat.capacity?.maxRuns ?? 1)
+              roleLabelsText(seat.roles) + ' · 容量 ' + (seat.capacity?.maxRuns ?? 1) + ' / ' + (seat.capacity?.maxRuns ?? 1)
               + ' · 完成 ' + groups.done.length + ' / ' + groups.all.length)),
           h('button', { type: 'button', className: 'smn-btn quiet', autoFocus: true, onClick: onClose }, '关闭')),
         h('div', { className: 'smn-v3-drawer-body' },
@@ -3128,7 +3149,7 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'smn-v3-member-avatar', 'aria-hidden': true }, seat.label.slice(0, 1)),
                     h('span', { className: 'smn-v3-member-info' },
                       h('span', { className: 'smn-v3-member-name' }, seat.label),
-                      h('span', { className: 'smn-v3-member-meta' }, (seat.roles ?? []).join(', ') + ' · 当前 ' + groups.open + ' · 完成 ' + groups.done.length)))
+                      h('span', { className: 'smn-v3-member-meta' }, roleLabelsText(seat.roles) + ' · 当前 ' + groups.open + ' · 完成 ' + groups.done.length)))
                 })))),
         showWorkItemForm ? h('form', { className: 'smn-v3-form-card', onSubmit: submitWorkItem },
           h('div', { className: 'smn-v3-form-grid' },
@@ -3152,7 +3173,7 @@ window.__ModuleLoader__.load({
               h('input', { className: 'smn-input', value: workPhase, maxLength: 80, disabled: busy, placeholder: '如 design、build', 'aria-label': '阶段', onChange: event => setWorkPhase(event.target.value) })),
             h('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-end' } },
               h('select', { className: 'smn-select', value: workRole, disabled: busy, 'aria-label': '角色要求', onChange: event => setWorkRole(event.target.value) },
-                h('option', { value: '' }, '不限角色'), projectRoles.map(role => h('option', { key: role, value: role }, role))),
+                h('option', { value: '' }, '不限角色'), projectRoles.map(role => h('option', { key: role, value: role }, roleLabel(role)))),
               h('button', { className: 'smn-btn', type: 'submit', disabled: busy || !workTitle.trim() || !workAcceptance.trim() }, '添加')))) : null,
         h('div', { className: 'smn-v3-target-head' },
           h('div', { className: 'smn-v3-card-actions' },
@@ -3297,7 +3318,10 @@ window.__ModuleLoader__.load({
         if (!normalizedSearch) return true
         const session = sessionById.get(seat.sessionId)
         const sessionTitle = session?.projections?.values?.title ?? ''
-        return [seat.label, seat.sessionId, sessionTitle, ...(seat.roles ?? [])].join(' ').toLowerCase().includes(normalizedSearch)
+        return [seat.label, seat.sessionId, sessionTitle, ...(seat.roles ?? []), roleLabelsText(seat.roles)]
+          .join(' ')
+          .toLowerCase()
+          .includes(normalizedSearch)
       })
       const candidates = availableSessionItems.filter(session => !session.parentSessionId && !session.origin)
       const normalizedPicker = pickerSearch.trim().toLowerCase()
@@ -3447,7 +3471,7 @@ window.__ModuleLoader__.load({
             h('input', { className: 'smn-input', type: 'search', value: search, placeholder: '搜索席位、角色或会话', 'aria-label': '搜索席位', onChange: event => setSearch(event.target.value) }),
             h('select', { className: 'smn-select', value: roleFilter, 'aria-label': '按角色筛选席位', onChange: event => setRoleFilter(event.target.value) },
               h('option', { value: 'all' }, '全部角色'),
-              roleChoices.map(role => h('option', { key: role, value: role }, role)))),
+              roleChoices.map(role => h('option', { key: role, value: role }, roleLabel(role))))),
           filteredSeats.length === 0
             ? h('p', { className: 'smn-v3-empty' }, seats.length === 0 ? '还没有席位。点击“选择会话”或“新建会话”创建第一个席位。' : '没有符合筛选条件的席位。')
             : filteredSeats.map(seat => {
@@ -3461,7 +3485,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'smn-v3-team-row-main' },
                   h('span', { className: 'smn-v3-team-row-title' }, seat.label),
                   h('span', { className: 'smn-v3-team-row-meta' },
-                    (seat.roles ?? []).join(', ') + ' · 容量 ' + (seat.capacity?.maxRuns ?? 1)
+                    roleLabelsText(seat.roles) + ' · 容量 ' + (seat.capacity?.maxRuns ?? 1)
                     + ' · ' + (seat.quarantined ? '隔离中' : '可用')
                     + ' · ' + (sessionTitle(session) || shortSessionId(seat.sessionId)))),
                 h('span', { className: 'smn-v3-team-row-side' }, '执行中 ' + (activeRunsBySeat.get(seat.id) ?? 0) + ' · 详情'))
@@ -3564,7 +3588,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'smn-v3-card-hint' }, '团队 / 席位详情'),
                   h('h2', { id: 'smn-team-seat-title', className: 'smn-v3-drawer-title' }, selectedSeat.label),
                   h('p', { className: 'smn-v3-drawer-sub' },
-                    (selectedSeat.roles ?? []).join(', ') + ' · 容量 ' + (selectedSeat.capacity?.maxRuns ?? 1)
+                    roleLabelsText(selectedSeat.roles) + ' · 容量 ' + (selectedSeat.capacity?.maxRuns ?? 1)
                     + ' · ' + (selectedSeat.quarantined ? '隔离中' : '可用'))),
                 h('button', { type: 'button', className: 'smn-btn quiet', disabled: busy, autoFocus: true, onClick: closeOverlay }, '关闭')),
               h('div', { className: 'smn-v3-drawer-body' },
@@ -3884,7 +3908,7 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'smn-v3-drawer-item-main' },
                         h('span', { className: 'smn-v3-drawer-item-title' }, activeItem.title),
                         h('span', { className: 'smn-v3-drawer-item-meta' },
-                          (activeItemState?.label ?? '') + (activeRun ? ' · ' + (RUN_KIND[activeRun.kind] ?? activeRun.kind) + ' ' + (RUN_STATE[activeRun.state]?.label ?? activeRun.state) : '') + (activeItem.requiredRole ? ' · 角色 ' + activeItem.requiredRole : ''))))
+                          (activeItemState?.label ?? '') + (activeRun ? ' · ' + (RUN_KIND[activeRun.kind] ?? activeRun.kind) + ' ' + (RUN_STATE[activeRun.state]?.label ?? activeRun.state) : '') + (activeItem.requiredRole ? ' · 角色 ' + roleLabel(activeItem.requiredRole) : ''))))
                   : h('p', { className: 'smn-v3-empty' }, '该异常没有关联工作项。')),
               h('div', { className: 'smn-v3-drawer-section' },
                 h('div', { className: 'smn-v3-drawer-section-head' }, h('span', null, '决策'), h('span', null, activeKind.hint)),
@@ -4412,7 +4436,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'smn-wb-panel-head' },
           h('div', { className: 'smn-policy-copy' },
             h('h3', { className: 'smn-wb-panel-title' }, '角色与能力目录'),
-            h('p', { className: 'smn-muted' }, '角色决定席位与工作项的匹配；能力用于 requiredCapabilities、评审与协调者选择。')),
+            h('p', { className: 'smn-muted' }, '角色决定席位与工作项的匹配；界面用中文显示内置角色名称，角色 ID 与能力名称保留为内部标识，用于 DSH 预设、席位、约束与能力匹配。')),
           h('span', { className: 'smn-wb-panel-meta' }, normalized.length + ' 个角色')),
         h('form', { className: 'smn-policy-form', onSubmit: save },
           h('div', { className: 'smn-role-list' },
@@ -4420,6 +4444,11 @@ window.__ModuleLoader__.load({
               const usage = usageText(row.id.trim())
               const blocked = usage.length > 0
               return h('div', { className: 'smn-role-row', key: row.key, 'data-role-row': true },
+                h('div', { className: 'smn-role-row-name' },
+                  h('strong', null, roleLabel(row.id.trim()) || '新角色'),
+                  row.id.trim() && row.id.trim() !== roleLabel(row.id.trim())
+                    ? h('span', { className: 'smn-role-id-tag' }, row.id.trim())
+                    : null),
                 h('label', { className: 'smn-policy-field' },
                   h('span', { className: 'smn-policy-label' }, '角色 ID'),
                   h('input', {
@@ -4445,7 +4474,7 @@ window.__ModuleLoader__.load({
                   className: 'smn-btn quiet',
                   disabled: busy || rows.length <= 1 || blocked,
                   title: blocked ? '该角色仍被直接引用，需先处理引用' : undefined,
-                  'aria-label': '移除角色 ' + (row.id.trim() || '未命名'),
+                  'aria-label': '移除角色 ' + (roleLabel(row.id.trim()) || '未命名'),
                   onClick: () => removeRow(row.key),
                 }, '移除'),
                 usage
@@ -4759,7 +4788,7 @@ window.__ModuleLoader__.load({
               value: form.rolesText,
               maxLength: 300,
               disabled: busy,
-              placeholder: roles.length ? '留空=全部；' + roles.join(', ') : '留空=全部',
+              placeholder: roles.length ? '留空=全部；' + roleLabelsText(roles) : '留空=全部',
               'aria-label': '约束作用域角色',
               onChange: event => setField('rolesText', event.target.value),
             })),
@@ -5499,7 +5528,7 @@ window.__ModuleLoader__.load({
       const parts = [state.label]
       const waiting = waitingOnRowText(item)
       if (waiting) parts.push(waiting)
-      if (item.requiredRole) parts.push('角色 ' + item.requiredRole)
+      if (item.requiredRole) parts.push('角色 ' + roleLabel(item.requiredRole))
       if (assignee) parts.push('席位 ' + assignee.label)
       if (reviewer) parts.push('评审 ' + reviewer.label)
       if (lastRun) parts.push((RUN_KIND[lastRun.kind] ?? lastRun.kind) + ' ' + (RUN_STATE[lastRun.state]?.label ?? lastRun.state))
@@ -5638,7 +5667,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'smn-sheet-body' },
           row('目标', objective?.title ?? null),
           row('当前等待', waitingOnText(item)),
-          row('负责角色', item.requiredRole ?? '不限角色'),
+          row('负责角色', item.requiredRole ? roleLabel(item.requiredRole) : '不限角色'),
           row('阶段', item.phase ?? null),
           row('任务类型', item.taskType ?? null),
           row('涉及路径', Array.isArray(item.paths) && item.paths.length ? item.paths.join(' · ') : null),
@@ -5822,7 +5851,7 @@ window.__ModuleLoader__.load({
       const metaRows = [
         ['目标', objective?.title ?? null],
         ['当前等待', waitingOnText(item)],
-        ['负责角色', item.requiredRole ?? '不限角色'],
+        ['负责角色', item.requiredRole ? roleLabel(item.requiredRole) : '不限角色'],
         ['阶段', item.phase ?? null],
         ['任务类型', item.taskType ?? null],
         ['涉及路径', Array.isArray(item.paths) && item.paths.length ? item.paths.join(' · ') : null],
@@ -6204,7 +6233,7 @@ window.__ModuleLoader__.load({
             item.projectName ? h('span', { className: 'smn-v3-all-project-tag' }, item.projectName) : null),
           h('div', { className: 'smn-wb-item-meta' },
             h('span', null, state.label),
-            item.requiredRole ? h('span', null, '角色 ' + item.requiredRole) : null,
+            item.requiredRole ? h('span', null, '角色 ' + roleLabel(item.requiredRole)) : null,
             item.phase ? h('span', null, '阶段 ' + item.phase) : null,
             item.objectiveTitle ? h('span', null, '目标 ' + item.objectiveTitle) : null,
             waiting ? h('span', null, waiting) : null,
@@ -6282,7 +6311,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'smn-wb-dot tone-' + (seat.quarantined ? 'warn' : 'brand'), 'aria-hidden': true }),
                 h('span', { className: 'smn-v3-seat-name' }, seat.label),
                 h('span', { className: 'smn-v3-seat-state' }, status),
-                h('span', { className: 'smn-v3-seat-task' }, (seat.projectName ? seat.projectName + ' · ' : '') + (seat.currentWorkItemTitle ?? (seat.roles ?? []).join(', '))))
+                h('span', { className: 'smn-v3-seat-task' }, (seat.projectName ? seat.projectName + ' · ' : '') + (seat.currentWorkItemTitle ?? roleLabelsText(seat.roles))))
             })))
 
       const projectsCard = h('section', { className: 'smn-v3-card', 'aria-label': '项目状态' },
@@ -6724,7 +6753,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'smn-wb-dot tone-' + (seat.quarantined ? 'warn' : 'brand'), 'aria-hidden': true }),
                 h('span', { className: 'smn-v3-seat-name' }, seat.label),
                 h('span', { className: 'smn-v3-seat-state' }, activeRun ? (activeRun.kind === 'review' ? '待评审' : '执行中') : '空闲'),
-                h('span', { className: 'smn-v3-seat-task' }, activeItem?.title ?? (seat.roles ?? []).join(', ')))
+                h('span', { className: 'smn-v3-seat-task' }, activeItem?.title ?? roleLabelsText(seat.roles)))
             })))
       return h('div', {
         className: 'smn-v3-workbench' + (mobile ? ' smn-mobile' : ''),
@@ -8808,7 +8837,7 @@ window.__ModuleLoader__.load({
                 h('dd', null, seat.label ?? '—')),
               h('div', { className: 'smn-session-fact' },
                 h('dt', null, '角色'),
-                h('dd', null, roles.length > 0 ? roles.join(' / ') : '—')),
+                h('dd', null, roles.length > 0 ? roleLabelsText(roles, ' / ') : '—')),
               h('div', { className: 'smn-session-fact' },
                 h('dt', null, '并发'),
                 h('dd', null, String(seat.capacity?.maxRuns ?? '—'))))),
@@ -8855,7 +8884,7 @@ window.__ModuleLoader__.load({
                 onChange: event => setRoleId(event.target.value),
               },
               roles.length === 0 ? h('option', { value: '' }, '没有可用角色') : null,
-              roles.map(role => h('option', { key: role.id, value: role.id }, role.id))),
+              roles.map(role => h('option', { key: role.id, value: role.id }, roleLabel(role.id)))),
               h('p', { className: 'smn-session-field-hint' }, roleHint)),
             h('label', { className: 'smn-session-field' },
               h('span', { className: 'smn-session-field-label' }, '席位名称'),
@@ -9192,7 +9221,7 @@ window.__ModuleLoader__.load({
                   onChange: event => setRoleId(event.target.value),
                 },
                 h('option', { value: '' }, '不限角色'),
-                state.roles.map(role => h('option', { key: role, value: role }, role)))),
+                state.roles.map(role => h('option', { key: role, value: role }, roleLabel(role))))),
               h('label', { className: 'smn-qc-field smn-qc-span' },
                 h('span', { className: 'smn-qc-label' }, '任务标题'),
                 h('input', {

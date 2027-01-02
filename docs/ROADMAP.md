@@ -120,6 +120,10 @@
 
 - [x] **约束文件读取、在线编辑与同步** —— 根目录 `AGENTS.md` 的受管 JSON 约束块（`session-matrix-constraints/1`）作为文件源；项目打开时读取，`fs.watch`（250ms 防抖）与面板规则视图 4 秒轮询（`GET /core/constraints-file?refresh=1`）同步外部修改；文件存在且有块时替换聚合，缺失且聚合已有约束时自动导出，存在但无块时保留聚合与 `block_missing`，非法文件保留聚合与错误状态。新增 owner 命令 `constraints.replace` / 事件 `constraints.replaced`，整表替换、确定性 ID、50 条上限与版本递增；在线保存先原子写文件再提交事件，失败恢复原文件，同 `operationId` 重放不重写文件；旧 `constraint.create/update/delete` 在受管块存在时返回 `constraint_file_managed`。`guideline` 对 `AGENTS.md` 的自引用哈希按块外正文计算。面板保留结构化表单并新增“编辑约束块”原文 JSON 抽屉、来源/状态行、只读/错误禁用与外部变更变更检测。`pnpm test` **277 项**（新增 18 项）、`pnpm run check` 通过；隔离真实 DSH 脚本 `tests-e2e/constraints-file/run.mjs` **14/14**（0 pageerror/0 console error，未创建会话/未调用模型）；回归：原型对齐 81/81、真实 DSH 缺口 10/10、快速创建 14/14、会话工作区预设 20/20、M1-8 10 个场景 180 项、M3-2 27/27、M3-4 29/29、M3-5 21/21。M3-6 发布演练因仍硬编码最新公开 Release 为 v0.2.0（当前 v0.2.3）的既有基线漂移失败，与本次改动无关，未修改该演练。限制：仅根 `AGENTS.md` JSON 块、不自动转换自然语言正文、文件无块时不自动插入、无持久化的一次性导出标记（受管文件缺失时会恢复导出；带哈希的 `AGENTS.md` 自引用 `guideline` 会阻止自动重建并报 `constraint_file_self_reference`）、外部同步依赖进程内监听与规则视图轮询。未创建新 Release，生产 profile 未改动；证据见 [VERIFICATION-CONSTRAINTS-FILE.md](VERIFICATION-CONSTRAINTS-FILE.md)。
 
+## 角色中文显示（main，待发布）
+
+- [x] **内置角色中文显示** —— 增加 `backend→后端`、`frontend→前端`、`qa→测试`、`review→评审`、`coordinator→协调者`、`member→成员` 的界面映射，覆盖快速创建执行角色、工作台/目标页角色要求、团队角色筛选与席位搜索、会话内加入角色、席位列表/详情、成员卡、工作项卡片/详情、异常抽屉与约束作用域；“角色与能力目录”每个角色行显示中文名称并保留内部 ID 小标签。角色 ID/能力输入、API、存储值、DSH 角色同名预设匹配与能力校验保持不变，自定义角色仍显示其 ID。验证：快速创建真实 DSH 端到端 14/14（内部值不变，新增中文显示断言），原型对齐 81/81（角色目录中文名称覆盖六个内置角色），约束文件端到端 14/14 回归；`pnpm test` 277 项、`pnpm run check` 通过。限制：仅内置角色静态映射，不支持自定义角色独立中文显示名；能力名称与服务端错误信息未翻译。证据见 [VERIFICATION-ROLE-LABELS.md](VERIFICATION-ROLE-LABELS.md)。
+
 ## 对应关系
 
 - 插件面板里的开发目标与任务使用同一份清单；首版发布为 v0.1.0/v0.1.1；M0 基座（M0-1 至 M0-7）、M1 自动闭环（M1-1 至 M1-8）、M2-1、M2-2、M2-3、M2-4、M2-5、M2-6 与 M2-7、M3-1、M3-2、M3-3、M3-4、M3-5、M3-6 以及后续补齐任务 1–16 均已在仓库 `main` 完成并随 **v0.2.0** 发布；M2 策略与体验阶段已全部完成，M3 规模与生产化阶段已全部完成。

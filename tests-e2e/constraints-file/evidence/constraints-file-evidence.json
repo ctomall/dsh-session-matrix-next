@@ -1,7 +1,7 @@
 {
   "task": "constraints-file",
-  "startedAt": "2027-01-02T08:45:36.419Z",
-  "generatedAt": "2027-01-02T08:45:55.197Z",
+  "startedAt": "2027-01-02T09:02:05.635Z",
+  "generatedAt": "2027-01-02T09:02:24.323Z",
   "environment": {
     "node": "v24.24.0",
     "dsh": "0.4.0-alpha.1",
@@ -12,9 +12,9 @@
     "command": "node tests-e2e/constraints-file/run.mjs"
   },
   "projects": {
-    "a": "project_468fd2c65ac740b4b71c",
-    "b": "project_8b1093871f534c63a518",
-    "c": "project_87ec71156f56443ba0d4"
+    "a": "project_1ab2f840b1114defb8e5",
+    "b": "project_912b311641154f26a453",
+    "c": "project_9cf7eefbc3224bd5a0f9"
   },
   "checks": [
     {
@@ -227,7 +227,7 @@
   ],
   "pageErrors": [],
   "consoleErrors": [],
-  "finishedAt": "2027-01-02T08:45:55.197Z",
+  "finishedAt": "2027-01-02T09:02:24.323Z",
   "summary": {
     "total": 14,
     "passed": 14,
