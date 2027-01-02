@@ -53,4 +53,4 @@ DSH 版本：`0.4.0-alpha.1`；Node.js `v24.24.0`；Linux x64。
 - Release：`https://github.com/ctomall/dsh-session-matrix-next/releases/tag/v0.2.0`
 - 工作流：`https://github.com/ctomall/dsh-session-matrix-next/actions/runs/53253277496`
 - 生产 profile（更新后）：`/data/.dsh/profiles/web/package.json`（sha256 `846ec3d0…`）
-- 相关验证：[VERIFICATION-M3-6.md](VERIFICATION-M3-6.md)、[VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)、[VERIFICATION-SCALE-LIFECYCLE.md](VERIFICATION-SCALE-LIFECYCLE.md)
+- 相关验证：[VERIFICATION-M3-6.md](VERIFICATION-M3-6.md)、[VERIFICATION-REAL-DSH-GAPS.md](VERIFICATION-REAL-DSH-GAPS.md)、[VERIFICATION-SCALE-LIFECYCLE.md](VERIFICATION-SCALE-LIFECYCLE.md)；后续 v0.2.1 页面铺满/滚动修复见 [VERIFICATION-UI-SCROLL-V0.2.1.md](VERIFICATION-UI-SCROLL-V0.2.1.md)。
